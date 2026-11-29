@@ -21,6 +21,17 @@ def pdf_fixture(case):
             y = 650 - i * 70
             rows.extend([(72, y, 11, left), (72, y - 15, 11, right)])
         pages.append(rows)
+    elif case == "annotation-feedback":
+        rows = []
+        for i in range(12):
+            y = 740 - i * 58
+            word = "conviction" if i == 0 else "unaided" if i == 11 else "discussion"
+            rows.extend([
+                (72, y, 11, f"The researchers considered the {word} of their team"),
+                (72, y - 14, 11, "and examined the entire collection of samples before"),
+                (72, y - 28, 11, "sending the remaining material to the laboratory."),
+            ])
+        pages.append(rows)
     else:
         count = 9 if case == "range-edge" else 3
         for n in range(1, count + 1):

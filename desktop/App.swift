@@ -63,6 +63,7 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var readyFile: URL!
     private var lastRoute = "#/"
     private var readingStorage: ReadingStorage!
+    private var readerBootstrap: WKUserScript?
     private var sessionCookie: HTTPCookie?
     private var wakeCheckPending = false
     private var runtimeRegistration: Process?
@@ -120,6 +121,7 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         view.addItem(withTitle: "显示阅读窗口", action: #selector(showWindow), keyEquivalent: "0")
         let full = view.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "重新加载", action: #selector(reloadPage), keyEquivalent: "r").target = self
         view.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         view.addItem(.separator())
         view.addItem(withTitle: "保存体验记录…", action: #selector(exportDiagnostics), keyEquivalent: "")
@@ -183,6 +185,12 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         alert.addButton(withTitle: "好")
         alert.addButton(withTitle: "打开资料目录")
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(dataDirectory) }
+    }
+
+    @objc private func reloadPage() {
+        guard !terminating, !preparingQuit, let origin, isOwned(webView.url) else { return }
+        installReaderBootstrap(origin)
+        webView.reload()
     }
 
     @objc private func showWindow() {
@@ -356,11 +364,23 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
     }
 
     private func loadReader(_ url: URL) {
-        webView.configuration.userContentController.removeAllUserScripts()
         nativeInput?.detach()
         let native = NativeTrackpad()
         native.attach(to: webView, origin: url)
         nativeInput = native
+        installReaderBootstrap(url)
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.fragment = String(lastRoute.dropFirst())
+        webView.load(URLRequest(url: components.url!))
+    }
+
+    private func installReaderBootstrap(_ url: URL) {
+        let controller = webView.configuration.userContentController
+        if let readerBootstrap {
+            let remaining = controller.userScripts.filter { $0 !== readerBootstrap }
+            controller.removeAllUserScripts()
+            for script in remaining { controller.addUserScript(script) }
+        }
         let jsonOrigin = String(data: try! JSONSerialization.data(withJSONObject: [url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))]), encoding: .utf8)!
         let script = """
         (() => {
@@ -382,10 +402,9 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
           observer.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:['data-ready']});
         })();
         """
-        webView.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        components.fragment = String(lastRoute.dropFirst())
-        webView.load(URLRequest(url: components.url!))
+        let bootstrap = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        readerBootstrap = bootstrap
+        controller.addUserScript(bootstrap)
     }
 
     private func isOwned(_ url: URL?) -> Bool {
