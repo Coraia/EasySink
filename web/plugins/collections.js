@@ -216,10 +216,10 @@ export function install(ctx) {
             scope.signal.aborted ||
             request.signal.aborted ||
             current !== generation
-            )
-              return;
-            if (!redraw) overlay.set(state.feedback, adoptedExplanations(state));
-            unavailable(
+          )
+            return;
+          if (!redraw) overlay.set(state.feedback, adoptedExplanations(state));
+          unavailable(
             error.name === "AbortError"
               ? new Error("收藏记录加载已取消，请重试")
               : error,
