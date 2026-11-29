@@ -1039,7 +1039,6 @@ export class ReadingPages {
     clearTimeout(this.timer);
     this.wake();
     if (this.animating || this.preview || this.painter.scene) this.finishAnimation();
-    this.painter.invalidate({preserveSurface:keepDOM});
     // Explicit size/layout changes release word-action layout reservations.
     this.layout();
     const geometry = this.geometrySignature();
@@ -1049,6 +1048,10 @@ export class ReadingPages {
       this.wordReflow.dispose();
       keepDOM = false;
     }
+    // Retained annotation layout changes are already isolated by the new
+    // source generation. Leave old textures to the normal cache budget.
+    if (keepDOM) this.painter.pauseWarm();
+    else this.painter.invalidate();
     this.geometryIdentity = geometry;
     // Keep the currently visible source during font/density/column changes.
     // Replacing it with page one while seeking a late anchor causes a visible jump.

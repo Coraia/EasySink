@@ -315,6 +315,47 @@ for (const wheel of [false, true]) test(`word card blocks every paging entry (${
   await info.attach('word-card-paging-guard.json',{body:JSON.stringify({wheel,scrollTop,scrolled,checks,
     afterClose:await state(),scope:'Synthetic browser data; native phases are fixtures, not physical trackpad evidence'},null,2),contentType:'application/json'});
 });
+test('a right-page word annotation leaves the preceding prose untouched', async ({page, request}) => {
+  await page.setViewportSize({width: 1200, height: 739});
+  await request.patch('/api/profile', {data: {density: 0, vocab_size: 8000, l1_enabled: false}});
+  await prepared(page, request, 'double', {desktop: true, text: Array(48).fill(body.slice(0, 294)).join('\n\n')});
+  const leaves = page.locator('#article .page-leaf');
+  const word = leaves.nth(1).locator('[data-block]').nth(1).locator('[data-word="conviction"]').first();
+  await word.evaluate(() => {
+    const leaves = [...document.querySelectorAll('#article .page-leaf')];
+    const preceding = leaves[1].querySelector('[data-block]');
+    const left = leaves[0].querySelector('.reading-prose');
+    const blocks = [...left.querySelectorAll('[data-block]'), preceding];
+    const mutations = [];
+    const observer = new MutationObserver(records => mutations.push(...records.filter(record =>
+      !record.target.closest('.paragraph-actions'))));
+    observer.observe(leaves[0], {attributes: true, attributeFilter: ['class', 'style']});
+    observer.observe(left, {childList: true, subtree: true});
+    observer.observe(preceding, {childList: true, subtree: true});
+    const renderer = document.querySelector('.reader').__curlRendererTest;
+    window.__preceding = {blocks, mutations, observer, renderer, epoch: renderer.epoch};
+  });
+  await word.click();
+  const need = page.getByRole('button', {name: '需注释：后续该词或短语继续显示', exact: true});
+  await expect(need).toHaveAttribute('aria-pressed', 'false');
+  await need.click();
+  await expect(need).toHaveAttribute('aria-pressed', 'true');
+  await expect(word).toHaveClass(/reflow-target-annotated/);
+  await expect(page.locator('#article')).toHaveAttribute('data-reflow-phase', 'idle');
+  const unchanged = await page.evaluate(() => {
+    const {blocks, mutations, observer, renderer, epoch} = window.__preceding;
+    const [left, right] = document.querySelectorAll('#article .page-leaf');
+    const current = [...left.querySelectorAll('[data-block]'), right.querySelector('[data-block]')];
+    observer.disconnect();
+    return {
+      sameBlocks: current.length === blocks.length && current.every((block, index) => block === blocks[index]),
+      mutations: mutations.map(record => record.target.nodeName),
+      sameTextureEpoch: renderer.epoch === epoch,
+    };
+  });
+  expect(unchanged).toEqual({sameBlocks: true, mutations: [], sameTextureEpoch: true});
+});
+
 for (const complete of [false, true]) test(`real annotation reflow preserves the ${complete ? 'landed' : 'cancelled'} source window`, async ({page, request}, info) => {
   test.setTimeout(60000);
   await page.setViewportSize({width: 1200, height: 739});

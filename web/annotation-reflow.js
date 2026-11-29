@@ -670,6 +670,25 @@ export class AnnotationReflow {
     const drawStarted=performance.now();
     this.activatePrefix(state);
     const prefixReady=performance.now();
+    const retained = new Map();
+    for(let page=this.column;page<this.leaves.length;page++) {
+      const prose=this.leaves[page].querySelector('.reading-prose');
+      const mounted=new Map(this.canonicalState?.doms[page].filter(node=>node.parentNode===prose)
+        .map(node=>[node.dataset.fragment,node]));
+      state.doms[page]=state.doms[page].map(fragment=>{
+        const current=mounted.get(fragment.dataset.fragment);
+        if(!current || current===fragment || !current.isEqualNode(fragment))return fragment;
+        const pieces=current.querySelectorAll('[data-reflow-key]');
+        fragment.querySelectorAll('[data-reflow-key]').forEach((node,i)=>retained.set(node,pieces[i]));
+        return current;
+      });
+    }
+    for(const piece of state.suffixPieces) {
+      const node=retained.get(piece.template);
+      if(!node)continue;
+      piece.node=node;
+      piece.template=piece.word?this.units.get(piece.key).template:node;
+    }
     for(const piece of state.suffixPieces) if(piece.word) {
       const template=piece.template;
       let entry=this.units.get(piece.key);
@@ -694,12 +713,17 @@ export class AnnotationReflow {
       if(piece.node.classList.contains('reflow-moving')!==moving)piece.node.classList.toggle('reflow-moving',moving);
     }
     this.leaves.forEach((leaf,page)=>{
+      if(page<this.column)return;
       leaf.classList.add('annotation-reflow-leaf');
       leaf.dataset.reflowTextLeft=this.textBox.x-this.boxes[this.column].x;leaf.dataset.reflowTextWidth=this.textBox.width;
       const prose=leaf.querySelector('.reading-prose'),prefix=this.prefixState.doms[page];
-      for(const node of [...prose.childNodes]) if(!prefix.includes(node)) node.remove();
-      for(const node of prefix) if(!node.isConnected) prose.append(node);
-      prose.append(...state.doms[page]);
+      const children=[...prefix,...state.doms[page]],keep=new Set(children);
+      for(const node of [...prose.childNodes]) if(!keep.has(node)) node.remove();
+      let cursor=prose.firstChild;
+      for(const node of children) {
+        if(node===cursor)cursor=cursor.nextSibling;
+        else prose.insertBefore(node,cursor);
+      }
     });
     if(!this.targetNode.isConnected) this.targetNode=[...document.querySelectorAll("#article [data-word]")].find(n=>n.dataset.sourceBlock===this.anchor.block_id && +n.dataset.sourceStart===this.anchor.start);
     const focused=state.annotations.find(a=>a.block.id===this.anchor.block_id && a.start<=this.anchor.start && a.end>=this.anchor.end);
@@ -752,9 +776,9 @@ export class AnnotationReflow {
       return;
     }
     const baseSignature=this.signature;
-    const previous=this.before;
+    const prefix=new Set(this.prefix);
 
-    const old=new Map(previous.filter(n=>n.page<this.count).map(n=>[n.key,n])), box=document.querySelector('#article').getBoundingClientRect();
+    const old=new Map(this.before.filter(n=>n.page<this.count && !prefix.has(n)).map(n=>[n.key,n])), box=document.querySelector('#article').getBoundingClientRect();
     const grouped=new Map();
     const add=(item,frames,rect)=>{
       const band=Math.floor((rect.y-this.prose[Math.min(item.page,this.count-1)].y)/(this.lineHeight*2));
@@ -764,10 +788,9 @@ export class AnnotationReflow {
       if(!group) {group={frames,items:[]};grouped.set(key,group);}group.items.push({item,rect});
 
     };
-    for(const item of state.pieces.filter(n=>n.page<this.count)) {
+    for(const item of state.suffixPieces.filter(n=>n.page<this.count)) {
       const a=old.get(item.key), b=item.r;
       if(a && Math.abs(a.r.x-b.x)<.05 && Math.abs(a.r.y-b.y)<.05 && a.text===item.text) {old.delete(item.key);continue;}
-      if((item.order<this.pages.r.doc.blocks.findIndex(b=>b.id===this.anchor.block_id) || item.order===this.pages.r.doc.blocks.findIndex(b=>b.id===this.anchor.block_id)&&!item.gloss&&item.end<=this.anchor.end)) continue;
       const delta=value=>Math.round(value*20)/20;
       const transform=a?`translate(${delta(a.r.x-b.x)}px,${delta(a.r.y-b.y)}px)`:'none';
       const slide=a && !item.gloss && a.page===item.page && (Math.abs(a.r.y-b.y)<2 || Math.abs(a.r.x-b.x)<.1);

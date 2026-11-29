@@ -366,8 +366,6 @@ export async function reconcileRetainedWordLayout(pages, request) {
     const snapshots=captureAnnotationLayout(pages);
     if(!snapshots) {undo();throw new Error('阅读分页尚未准备完成，已保留原来的页面。');}
     pages.annotationLayout=snapshots;pages.clearPresentation();
-    const retired=pages.painter.invalidate({deferTextures:true,preserveSurface:true});
-    pages.wordReflow.retireTextures(retired);pages.wordReflow.releaseTextures();
     pages.r.collectionsController?.paint(request.owner);
     pages.r.notesController?.paint();pages.r.renderSelection?.();
     pages.navigationUI({geometry:false});

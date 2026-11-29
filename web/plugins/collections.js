@@ -262,7 +262,8 @@ export function install(ctx) {
             // A book list can remove a record in an already warmed neighbor.
             // Discard only bounded neighboring page packets, so handoff never
             // reuses their old seed. This is not a source redraw/reflow.
-            reader.pages?.invalidatePaint?.();
+            if (path !== '/usage-feedback' || !reader.pages?.wordReflow?.eligible())
+              reader.pages?.invalidatePaint?.();
             reader.pages?.clearRanges?.();
             if (!reader.pages?.wordReflow?.eligible()) reader.pages?.warmRanges?.();
           }
