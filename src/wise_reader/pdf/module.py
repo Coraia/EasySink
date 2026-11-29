@@ -37,6 +37,7 @@ class PDFModule:
         self.bridge_lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
         self.watcher = None
+        self.retained_replay = None
         self.closing = False
         self.started = False
         self.pending_repairs = {}
@@ -121,6 +122,7 @@ class PDFModule:
         await self.formulas.start()
         await self.enhancements.start()
         await self.workers.recover()
+        retained_ranges = []
         for source in self.originals.books():
             mapping = await asyncio.to_thread(self._ensure_book, source)
             if mapping["lifecycle"] != "active":
@@ -136,12 +138,32 @@ class PDFModule:
                     continue
                 for number in await asyncio.to_thread(self.workers.published_pages, task):
                     ranges[((number - 1) // RANGE_PAGES) * RANGE_PAGES + 1] = task["id"]
-            for number, task_id in ranges.items():
-                await self.publish_range(task_id, number, retained=True)
+            stored_ranges = {row["start_page"] for row in self.store.query(
+                "SELECT start_page FROM wr_pdf_range WHERE book_id=?", (mapping["book_id"],))}
+            if ranges.keys() <= stored_ranges:
+                retained_ranges.extend((task_id, number, mapping["generation"])
+                                       for number, task_id in ranges.items())
+            else:
+                for number, task_id in ranges.items():
+                    await self.publish_range(task_id, number, retained=True)
             self.enhancements.pages_available(mapping['book_id'], [
                 (row['page_number'], row['task_id']) for row in self.store.query(
                     'SELECT page_number,task_id FROM wr_pdf_page WHERE book_id=?', (mapping['book_id'],))])
+        if retained_ranges:
+            self.retained_replay = asyncio.create_task(self.replay_retained_ranges(retained_ranges))
+            self.retained_replay.add_done_callback(self.report_retained_replay)
         self.watcher = asyncio.create_task(self.watch_processing())
+
+    async def replay_retained_ranges(self, ranges):
+        for task_id, number, generation in ranges:
+            if self.closing:
+                return
+            await self.publish_range(task_id, number, retained=True, expected_generation=generation)
+
+    @staticmethod
+    def report_retained_replay(task):
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.error("PDF retained range recovery failed", exc_info=exc)
 
     def seed_accepted_pages(self, mapping, source):
         """One-time migration records only source pages already present in reader rows."""
@@ -161,9 +183,13 @@ class PDFModule:
         if self.watcher:
             self.watcher.cancel()
             await asyncio.gather(self.watcher, return_exceptions=True)
-        await self.formulas.close()
-        await self.enhancements.close()
-        await self.workers.close()
+        try:
+            if self.retained_replay:
+                await self.retained_replay
+        finally:
+            await self.formulas.close()
+            await self.enhancements.close()
+            await self.workers.close()
 
     async def watch_processing(self):
         while not self.closing:

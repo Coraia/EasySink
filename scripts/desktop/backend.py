@@ -17,6 +17,7 @@ import sys
 import tempfile
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
+from time import monotonic
 
 DESKTOP = Path(__file__).resolve().parent
 sys.path.insert(0, str(DESKTOP))  # Bundled Python runs this script with -I/-P.
@@ -150,15 +151,26 @@ def bind(data: Path):
 
 
 async def serve(args, sock):
+    phase = monotonic()
+
+    def startup_phase(name):
+        nonlocal phase
+        now = monotonic()
+        print(f"backend startup: {name} {(now - phase) * 1000:.0f} ms", file=sys.stderr, flush=True)
+        phase = now
+
     import httpx
     import uvicorn
     from wise_reader.app import create_app
     from wise_reader.settings import Settings
 
+    startup_phase("imports")
     authority = "127.0.0.1:" + str(sock.getsockname()[1])
     cookie_name = COOKIE + "_" + str(sock.getsockname()[1])
     url = "http://" + authority
     app = SessionGuard(create_app(Settings.desktop(args.data_dir)), authority, args.token, cookie_name)
+    startup_phase("app construction")
+
     class DesktopServer(uvicorn.Server):
         @contextlib.contextmanager
         def capture_signals(self):
@@ -195,6 +207,7 @@ async def serve(args, sock):
         if server.should_exit:
             await serving
             return
+        startup_phase("lifespan and listener")
         # Actual loopback HTTP after lifespan, with the same session policy as WKWebView.
         async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
             response = await client.get(url + "/health", headers={"Cookie": cookie_name + "=" + args.token})
@@ -202,6 +215,7 @@ async def serve(args, sock):
             if response.json().get("ok") is not True:
                 raise RuntimeError("Backend health did not confirm startup.")
         if not server.should_exit:
+            startup_phase("health probe")
             atomic_json(args.ready_file, {"url": url, "token": args.token, "pid": os.getpid(),
                                           "cookie_name": cookie_name})
         await serving

@@ -1,5 +1,7 @@
+import hashlib
 import subprocess
 import time
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -163,6 +165,58 @@ def import_pdf(client, case, count):
         assert book["task"]["state"] != "failed", book
         time.sleep(.05)
     pytest.fail(f"PDF publication did not finish: {book}")
+
+
+def test_retained_pdf_replay_does_not_block_startup(tmp_path, monkeypatch):
+    app = create_app()
+    pdf = app.state.pdf
+    raw = pdf_fixture("line-break")
+    original = tmp_path / "retained.pdf"
+    original.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    source, task, _ = pdf.originals.register(original, "Fixture", digest, len(raw), 1, 0)
+    pdf.originals.update(task["id"], state="paused")
+    mapping = pdf._ensure_book(source)
+    book_id = mapping["book_id"]
+    old = source_page(1, "Archive", "Reference", (("Previously saved text.",), 180))
+    new = source_page(1, "Archive", "Reference", (("Recovered reading text.",), 180))
+    monkeypatch.setattr(pdf.workers, "published_pages", lambda task: [1])
+    monkeypatch.setattr(pdf.workers, "result", lambda *args, **kwargs: {"pages": [new]})
+    for page in (old, new):
+        page.update(source_sha256=digest, conversion_task_id=task["id"])
+    text, blocks, previous = build_representation([old], book_id, digest)
+    prepared = pdf.engine.prepare_import("Fixture", text, blocks)
+    prepared["version"] = previous
+    with pdf.store.transaction():
+        doc_id = pdf.engine.persist_import(prepared)["id"]
+        pdf.store.execute("INSERT INTO wr_pdf_range VALUES(?,?,?,?,?,?,?,?)",
+                          (book_id, 1, 1, doc_id, "[1]", 1, previous, time.time()))
+
+    entered, release = Event(), Event()
+    read_representation = pdf._read_representation
+
+    def blocked_replay(*args):
+        entered.set()
+        assert release.wait(5), "Retained pages must not block app startup"
+        return read_representation(*args)
+
+    monkeypatch.setattr(pdf, "_read_representation", blocked_replay)
+    with TestClient(app) as client:
+        path = f"/api/documents/{doc_id}"
+        try:
+            assert entered.wait(5)
+            assert client.get("/health").raise_for_status().json()["ok"]
+            assert client.get(path).raise_for_status().json()["version"] == previous
+        finally:
+            release.set()
+
+        async def wait_for_replay():
+            await pdf.retained_replay
+
+        client.portal.call(wait_for_replay)
+        document = client.get(path).raise_for_status().json()
+        assert document["version"] != previous
+        assert any(block["text"] == "Recovered reading text." for block in document["blocks"])
 
 
 def test_real_import_and_projection_across_reader_ranges(digital_worker, monkeypatch):
