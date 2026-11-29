@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { enableAll, read, readerDefaults } from "./reader-helpers.js";
+import { execFileSync } from "node:child_process";
+import { enableAll, goPage, pageCount, pageIndex, read, readerDefaults } from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
 
@@ -40,6 +41,89 @@ test.afterEach(async ({ page, request }, info) => {
       contentType: "application/json",
     });
   }
+});
+
+test("PDF usage feedback updates glosses without reloading the reader", async ({ page, request }) => {
+  const capability = await (await request.get("/api/pdf/capabilities")).json();
+  test.skip(!capability.adapters?.some(engine => engine.id === "digital" && engine.available),
+    "local digital PDF worker unavailable");
+  const buffer = execFileSync(".venv/bin/python", ["-c",
+    "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('annotation-feedback'))"]);
+  const imported = await request.post("/api/pdf/imports", {multipart: {
+    engine: "digital", file: {name: "annotation-feedback.pdf", mimeType: "application/pdf", buffer},
+  }});
+  expect(imported.ok()).toBeTruthy();
+  const {book_id} = await imported.json();
+  const book = async () => (await (await request.get(`/api/pdf/books/${book_id}`)).json()).pdf;
+  await expect.poll(async () => (await book()).ready_pages).toBe(1);
+  const [{doc_id}] = (await book()).ranges;
+  await page.setViewportSize({width: 1060, height: 650});
+  await read(page, doc_id);
+  const start = await pageIndex(page), end = (await pageCount(page)) - 1;
+  expect(end).toBeGreaterThan(start);
+  const word = (target) => page.locator(`#article [data-word="${target}"]`);
+  const gloss = (target) => page.locator("#article").evaluate((article, target) => {
+    const annotated = article.querySelector(`[data-target="${target}"]`);
+    if (!annotated) return "";
+    const index = annotated.dataset.annotation;
+    return [...article.querySelectorAll(`.gloss[data-annotation="${index}"], [data-annotation="${index}"] .gloss`)]
+      .map(node => node.textContent).join("").trim().replace(/^[〈\s]+|[〉\s]+$/g, "");
+  }, target);
+  const need = page.locator('[data-usage-action="need"]');
+  const close = page.getByRole("button", {name: "关闭注释", exact: true});
+  const feedbackPath = "/api/collections/usage-feedback";
+  const mark = async (target) => {
+    await word(target).click();
+    await expect(need).toBeEnabled();
+    await page.getByRole("button", {name: "调整生效范围"}).click();
+    await page.getByLabel("生效范围", {exact: true}).selectOption("pending");
+    await need.click();
+  };
+  await word("conviction").click();
+  const known = page.locator('[data-usage-action="known"]');
+  await known.click();
+  await expect(known).toHaveAttribute("aria-pressed", "true");
+  await close.click();
+  expect(await gloss("conviction")).toBe("");
+  const statePath = `**/api/collections/state/${doc_id}`;
+  await page.route(statePath, route => route.fulfill({status: 503}));
+  const saved = page.waitForResponse(response => response.url().endsWith(feedbackPath));
+  await mark("conviction");
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  const {state: visible} = await response.json();
+  await expect.poll(() => gloss("conviction")).toBe(visible.preference_note);
+  expect(await pageIndex(page)).toBe(start);
+  await page.unroute(statePath);
+  await page.locator("[data-state-retry]").click();
+  await expect(need).toHaveAttribute("aria-pressed", "true");
+  await close.click();
+
+  await goPage(page, end);
+  expect(await gloss("unaided")).toBe("");
+  let release, intercept;
+  const held = new Promise(resolve => { release = resolve; });
+  const intercepted = new Promise(resolve => { intercept = resolve; });
+  await page.route(`**${feedbackPath}`, async route => {
+    intercept();
+    await held;
+    await route.continue();
+  }, {times: 1});
+  const offPageSave = page.waitForResponse(result => result.url().endsWith(feedbackPath));
+  try {
+    await mark("unaided");
+    await intercepted;
+    await close.click();
+    await goPage(page, start);
+    await expect(word("unaided")).toHaveCount(0);
+  } finally {
+    release();
+  }
+  const offPageResponse = await offPageSave;
+  expect(offPageResponse.ok()).toBeTruthy();
+  const {state: offPage} = await offPageResponse.json();
+  await goPage(page, end);
+  await expect.poll(() => gloss("unaided")).toBe(offPage.preference_note);
 });
 
 test("the source dictionary card opens a phrase member without changing the phrase or saving it", async ({

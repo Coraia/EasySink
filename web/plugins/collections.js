@@ -87,7 +87,7 @@ export function install(ctx) {
       initial = true;
     let annotationSignature = "[]",
       markSignature = "[]";
-    const publish = (payload, error = null) => {
+    const publish = (payload, error = null, redraw = true) => {
       if (scope.signal.aborted) return;
       if (!Array.isArray(payload?.items) || !Array.isArray(payload?.feedback))
         throw new Error("收藏记录返回格式不完整，请重试");
@@ -136,7 +136,7 @@ export function install(ctx) {
           state,
           ...(error ? { error } : {}),
         });
-        if (annotationsChanged)
+        if (annotationsChanged && redraw)
           reader.emit("annotations-change", {
             initial,
             feedback: state.feedback,
@@ -177,7 +177,7 @@ export function install(ctx) {
       applyAnnotations(baseblocks = reader.doc.blocks) {
         return overlay.apply(baseblocks);
       },
-      async reload() {
+      async reload({ redraw = true } = {}) {
         if (scope.signal.aborted) return;
         const current = ++generation,
           docId = reader.doc.id,
@@ -210,15 +210,16 @@ export function install(ctx) {
           // indexed fallback and let the user retry once UI mounting finishes.
           if (beforeLayout && !mounted && reader.pages)
             throw new Error("阅读准备尚未结束，请稍后重试收藏记录");
-          publish(result.payload);
+          publish(result.payload, null, redraw);
         } catch (error) {
           if (
             scope.signal.aborted ||
             request.signal.aborted ||
             current !== generation
-          )
-            return;
-          unavailable(
+            )
+              return;
+            if (!redraw) overlay.set(state.feedback, adoptedExplanations(state));
+            unavailable(
             error.name === "AbortError"
               ? new Error("收藏记录加载已取消，请重试")
               : error,
@@ -254,7 +255,7 @@ export function install(ctx) {
         });
         scope.cleanup(() => clearTimeout(refreshTimer));
         scope.on(store.events, "change", (event) => {
-          const path = event.detail.path;
+          const {path, result} = event.detail;
           if (["/resurface", "/export"].includes(path)) return;
           if (path === "" || path === "/adopt" || path === "/feedback" ||
               /^\/\d+/.test(path) || ["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
@@ -266,11 +267,10 @@ export function install(ctx) {
             if (!reader.pages?.wordReflow?.eligible()) reader.pages?.warmRanges?.();
           }
           if (["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
-            void controller.reload().then(() => {
-              if (path === '/usage-feedback' && reader.pages?.wordReflow?.eligible()) {
-                // The occurrence projection already updates the open spread.
-                // Reconcile adaptive whole-document metadata after the card
-                // closes, rather than rebuilding it twice per +/- click.
+            const usage = path === "/usage-feedback";
+            const needsGloss = usage && result.state.annotation_preference === "need";
+            void controller.reload({ redraw: !needsGloss }).then(() => {
+              if (usage && !needsGloss && reader.pages?.wordReflow?.eligible()) {
                 reader.annotationRefreshPending = true;
                 return;
               }

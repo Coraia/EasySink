@@ -120,6 +120,7 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         view.addItem(withTitle: "显示阅读窗口", action: #selector(showWindow), keyEquivalent: "0")
         let full = view.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "重新加载", action: #selector(reloadPage), keyEquivalent: "r").target = self
         view.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         view.addItem(.separator())
         view.addItem(withTitle: "保存体验记录…", action: #selector(exportDiagnostics), keyEquivalent: "")
@@ -183,6 +184,10 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         alert.addButton(withTitle: "好")
         alert.addButton(withTitle: "打开资料目录")
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(dataDirectory) }
+    }
+
+    @objc private func reloadPage() {
+        webView.reload()
     }
 
     @objc private func showWindow() {

@@ -182,7 +182,8 @@ export function mountCollectionWord(
       button.setAttribute('aria-pressed', String(active));
       const unavailable = button.dataset.usageAction === "need" ? !notes.dictionary
         : button.hasAttribute("data-retained") ? !feedback?.retained && !notes.local : false;
-      button.disabled = busy || !controller.loaded || (button.dataset.usageAction && !usageChoices) || unavailable;
+      button.disabled = busy || !controller.loaded ||
+        (button.dataset.usageAction && (controller.loading || !usageChoices)) || unavailable;
       if (unavailable) button.setAttribute("aria-describedby", availability.id);
       else button.removeAttribute("aria-describedby");
     }
@@ -254,7 +255,7 @@ export function mountCollectionWord(
             ? "已认识；后续不再自动标注（短语及明确保留的注释仍显示）"
             : "已设为需注释；后续继续显示词注",
         );
-        await controller.reload();
+        if (result.state.annotation_preference !== "need") await controller.reload();
       }
       else if (button.hasAttribute("data-collection-word")) {
         const senses = item.dictionary?.senses || [];
