@@ -314,7 +314,7 @@ export class Reader {
     this.doc.blocks = this.collectionsController?.applyAnnotations(this.sourceBlocks) || this.sourceBlocks;
     this.pages.indexSource({preserveAnnotations: liveReflow || Boolean(retained)});
     if (!liveReflow && !retained) this.pages.annotationLayout = layout
-      ? updateAnnotationLayout(layout, this.annotations)
+      ? updateAnnotationLayout(layout, this.annotations, this.doc)
       : null;
     const repack = layout && !this.pages.annotationLayout;
     const anchor = (repack && this.captureView().visibleAnchor) || this.pages.position();
@@ -327,7 +327,7 @@ export class Reader {
       : this.pages.reflow(anchor, {
         reason: preserveLayout ? "annotation" : "source",
         alignment: repack ? "source" : null,
-        signal,
+        signal: repack ? signal : null,
       });
     $("#annotation-meta").textContent =
       `${this.doc.annotation_count} 处辅助理解`;
