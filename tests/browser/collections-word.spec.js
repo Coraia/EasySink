@@ -212,6 +212,37 @@ test("a dense PDF with page furniture shows a saved gloss on the open spread", a
   await expect(annotation.locator(".gloss")).toBeVisible();
 });
 
+test("an EPUB blockquote immediately shows a saved gloss without closing the card", async ({ page, request }) => {
+  const buffer = execFileSync(".venv/bin/python", ["tests/browser/epub_fixtures.py", "nested-semantic"]);
+  const imported = await request.post("/api/import", {multipart: {
+    file: {name: "nested-semantic.epub", mimeType: "application/epub+zip", buffer},
+  }});
+  expect(imported.ok()).toBeTruthy();
+  const {chapters: [{doc_id}]} = await imported.json();
+  await page.setViewportSize({width: 1060, height: 650});
+  await read(page, doc_id);
+  await pageCount(page);
+  await expect(page.locator(".reader")).toHaveAttribute("data-page-layout", "single");
+  const word = page.locator('#article blockquote [data-word="statement"]');
+  await expect(word.locator("xpath=ancestor::*[@data-annotation-slot or @data-annotation]")).toHaveCount(0);
+  await word.click();
+  const card = page.locator(".annotation-pop");
+  const need = card.locator('[data-usage-action="need"]');
+  await expect(need).toBeEnabled();
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/collections/usage-feedback"));
+  await need.click();
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  const {state} = await response.json();
+  const marker = page.locator('#article blockquote [data-target="statement"]');
+  await expect(marker.locator(".gloss")).toContainText(state.preference_note);
+  await expect(marker.locator(".gloss")).toBeVisible();
+  await expect(marker).not.toHaveClass(/annotation-pending/);
+  await expect(card).toBeVisible();
+  await card.getByRole("button", {name: "关闭注释", exact: true}).click();
+  await expect(marker.locator(".gloss")).toBeVisible();
+});
+
 test("the source dictionary card opens a phrase member without changing the phrase or saving it", async ({
   page,
   request,
