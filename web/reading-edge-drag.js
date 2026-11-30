@@ -2,6 +2,7 @@
 import { movement, completes } from "./reading-gesture-policy.js";
 export function installReadingEdgeDrag(pages) {
   const scope = pages.r.scope;
+  const dragOptions = { allowOpenCard: true };
   let active = null;
   const consume = (ev) => {
     ev.preventDefault();
@@ -20,15 +21,18 @@ export function installReadingEdgeDrag(pages) {
   ]) {
     const el = document.getElementById(id);
     scope.on(el, "pointerdown", (ev) => {
-      if (!ev.isPrimary || ev.button !== 0 || active || !pages.canGrab())
+      if (!ev.isPrimary || ev.button !== 0 || active || !pages.canGrab(false, dragOptions))
         return;
-      const session = pages.beginTurn(direction, ev.clientY);
+      const cardOpen = Boolean(pages.r.popElement);
+      const session = pages.beginTurn(direction, ev.clientY, false, dragOptions);
+      if (cardOpen && !session) pages.r.closePop();
       consume(ev);
       el.setPointerCapture(ev.pointerId);
       active = {
         el,
         id: ev.pointerId,
         session,
+        cardOpen,
         direction,
         x: ev.clientX,
         y: ev.clientY,
@@ -62,19 +66,19 @@ export function installReadingEdgeDrag(pages) {
       active = null;
       consume(ev);
       const now = performance.now(),
-        tap = !g.moved && now - g.started < 240,
+        tap = !g.cardOpen && !g.moved && now - g.started < 240,
         flick =
           g.moved &&
           g.progress > 0.05 &&
           g.velocity > 0.55 &&
           now - g.lastAt < 90,
-        complete = completes(g, tap);
+        complete = (!g.cardOpen || g.moved) && completes(g, tap);
       if (g.session)
         g.session.release(
           complete,
           tap ? "tap" : flick ? "flick" : complete ? "distance" : "spring-back",
         );
-      else if (complete) pages.adjacent(direction);
+      else if (complete) pages.adjacent(direction, "tap", dragOptions);
       if (el.hasPointerCapture(g.id)) el.releasePointerCapture(g.id);
     });
     scope.on(el, "pointercancel", () => cancel("pointer-cancel"));

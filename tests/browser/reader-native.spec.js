@@ -322,11 +322,6 @@ for (const layout of ['single', 'double']) for (const wheel of [false, true]) te
     const edge=page.locator(`#reading-edge-${direction}`);
     await blocked(`button ${direction}`,()=>edge.click());
     await blocked(`keyboard button ${direction}`,async()=>{await edge.focus();await page.keyboard.press('Enter');});
-    await blocked(`drag ${direction}`,async()=>{
-      const box=await edge.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
-      await page.mouse.move(x,y);await page.mouse.down();
-      await page.mouse.move(x+(direction==='next'?-420:420),y,{steps:5});await page.mouse.up();
-    });
   }
   await blocked('forced and direct entries',()=>page.evaluate(async()=>{
     const p=document.querySelector('.reader').__curlRendererTest.pages;
@@ -355,6 +350,45 @@ for (const layout of ['single', 'double']) for (const wheel of [false, true]) te
   }
   await info.attach('word-card-paging-guard.json',{body:JSON.stringify({layout,wheel,scrollTop,scrolled,checks,
     afterClose:await state(),scope:'Synthetic browser data; native phases are fixtures, not physical trackpad evidence'},null,2),contentType:'application/json'});
+});
+for (const layout of ['single', 'double']) test(`${layout}: edge grip drag pages with an open word card`, async ({page, request}) => {
+  await prepared(page, request, layout);
+  const card = page.locator('.annotation-pop');
+  const openCard = async () => {
+    await page.locator('#article [data-word="conviction"]').first().click();
+    await expect(card).toBeVisible();
+  };
+  const state = () => page.evaluate(() => {
+    const painter = document.querySelector('.reader').__curlRendererTest;
+    return {
+      index: painter.pages.index,
+      scene: Boolean(painter.scene),
+      animating: painter.pages.animating,
+      card: Boolean(painter.pages.r.popElement),
+    };
+  });
+  const settled = {scene: false, animating: false};
+  const step = layout === 'double' ? 2 : 1;
+  await openCard();
+  await overCardBody(page, card);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(card).toBeVisible();
+  await expect.poll(state).toEqual({index: 0, ...settled, card: true});
+
+  for (const [direction, sign, index] of [['next', -1, step], ['prev', 1, 0]]) {
+    if (direction === 'prev') await openCard();
+    const edge = page.locator(`#reading-edge-${direction}`);
+    const box = await edge.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + sign * page.viewportSize().width / 2, y, {steps: 8});
+    await page.mouse.up();
+    await expect.poll(state).toEqual({index, ...settled, card: false});
+    await expect(card).toBeHidden();
+    await expect(page.locator('.reader')).toHaveAttribute('data-curl-warm', 'true');
+  }
 });
 test('a right-page word annotation leaves the preceding prose untouched', async ({page, request}) => {
   await page.setViewportSize({width: 1200, height: 739});
