@@ -241,6 +241,8 @@ export function mountCollectionWord(
         const result = await store.write('/usage-feedback', { doc_id: reader.doc.id, anchor, action,
           scope_id: chosenScope || 'pending', note: note || '', detail: '', target: item.target || anchor.quote });
         editorOpen = false;
+        if (result.state.annotation_preference !== "need") await controller.reload();
+        await reader.annotationDrawPromise;
         store.undo(
           result,
           action === "scope"
@@ -255,7 +257,7 @@ export function mountCollectionWord(
             ? "已认识；后续不再自动标注（短语及明确保留的注释仍显示）"
             : "已设为需注释；后续继续显示词注",
         );
-        if (result.state.annotation_preference !== "need") await controller.reload();
+        return;
       }
       else if (button.hasAttribute("data-collection-word")) {
         const senses = item.dictionary?.senses || [];

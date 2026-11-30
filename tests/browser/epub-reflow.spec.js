@@ -148,14 +148,21 @@ for (const [layout, size] of [['double', 22], ['single', 28]]) {
         await expect(button).toHaveAttribute('aria-pressed', 'true');
         await ready(+(await page.locator('.reader').getAttribute('data-document-id')), false);
         const state = await witness(`${stage}:${action}`);
-        const active = state.active.some(a => a.block === word.block && a.start <= word.start && a.end >= word.end);
-        const shown = state.glosses.some(a => a.block === word.block && a.start <= word.start && a.end >= word.end);
+        const matches = a => a.block === word.block && a.start <= word.start && a.end >= word.end;
+        const annotation = state.active.find(matches);
+        const active = Boolean(annotation);
+        const glosses = state.glosses.filter(matches);
+        const shown = Boolean(glosses.length);
         const need = action === 'need';
         if (active !== need || (!need && shown) || (requireGloss && need && !shown))
           check(stage, 'mark-state', { word, action, active, shown });
         for (const value of expected.values()) if (value.word.toLowerCase() === word.word.toLowerCase()) value.need = need;
         expected.set(`${state.doc}:${key(word)}`, { ...word, doc: state.doc, need });
         actions.push({ stage, word, action, active, shown });
+        if (stage === 'second-story:love' && need) {
+          expect.soft(glosses.map(gloss => gloss.text).join('').replace(/^〈|〉$/g, ''),
+            'love shows its full gloss when the save completes, before any other action').toBe(annotation?.note);
+        }
       }
     }
     const eligible = state => state.words.filter(w => /^[a-z]{4,}$/i.test(w.word) && !w.annotated && w.inside);
@@ -170,6 +177,13 @@ for (const [layout, size] of [['double', 22], ['single', 28]]) {
       for (const [i, word] of [first, second].entries()) {
         await open(word);
         await mark(word, ['need', 'known', 'need'], `${stage}:consecutive-line-${i}`, true);
+        await close();
+      }
+      if (size === 28 && stage === 'second-story') {
+        const love = eligible(await paper(page)).find(word => word.word === 'love');
+        expect(love, 'the original love occurrence is visible').toBeTruthy();
+        await open(love);
+        await mark(love, ['need', 'known', 'need', 'known'], `${stage}:love`, true);
         await close();
       }
       const lastWords = eligible(await paper(page)).filter(w => w.column === 0).reverse();

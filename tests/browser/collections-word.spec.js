@@ -126,6 +126,123 @@ test("PDF usage feedback updates glosses without reloading the reader", async ({
   await expect.poll(() => gloss("unaided")).toBe(offPage.preference_note);
 });
 
+test("a dense PDF with page furniture shows a saved gloss on the open spread", async ({ page, request }, info) => {
+  const capability = await (await request.get("/api/pdf/capabilities")).json();
+  test.skip(!capability.adapters?.some(engine => engine.id === "digital" && engine.available),
+    "local digital PDF worker unavailable");
+  const buffer = execFileSync(".venv/bin/python", ["-c",
+    "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('annotation-pending'))"]);
+  const imported = await request.post("/api/pdf/imports", {multipart: {
+    engine: "digital", file: {name: "annotation-pending.pdf", mimeType: "application/pdf", buffer},
+  }});
+  expect(imported.ok()).toBeTruthy();
+  const {book_id} = await imported.json();
+  const book = async () => (await (await request.get(`/api/pdf/books/${book_id}`)).json()).pdf;
+  await expect.poll(async () => (await book()).ready_pages).toBe(3);
+  const [{doc_id}] = (await book()).ranges;
+  const document = async () => (await (await request.get(`/api/documents/${doc_id}?compact=true`)).json());
+  expect((await document()).blocks.some(block => block.page_furniture?.length)).toBe(true);
+  await page.setViewportSize({width: 1060, height: 650});
+  await read(page, doc_id);
+  const start = await pageIndex(page);
+  const word = page.locator('#article [data-word="beyond"]').first();
+  const {source, inlineGap, reserved, firstWord} = await word.evaluate(node => {
+    const source = [node.dataset.sourceBlock, +node.dataset.sourceStart, +node.dataset.sourceEnd];
+    const next = document.querySelector(`#article [data-source-block="${source[0]}"][data-source-start="${source[2] + 1}"]`);
+    const here = node.getBoundingClientRect(), there = next.getBoundingClientRect();
+    const first = document.querySelector("#article [data-word]");
+    return {source, inlineGap: here.top === there.top ? there.left - here.right : Infinity,
+      reserved: Boolean(node.closest(".annotation-slot, .annotation")),
+      firstWord: [first.dataset.sourceBlock, first.dataset.sourceStart]};
+  });
+  expect(reserved).toBe(false);
+  expect(inlineGap).toBeLessThan(10);
+  const annotation = page.locator('#article [data-target="beyond"]').filter({has:
+    page.locator(`[data-source-block="${source[0]}"][data-source-start="${source[1]}"]`),
+  });
+  await page.evaluate(source => {
+    const article = document.querySelector("#article");
+    window.annotationTrace = [];
+    const observe = () => {
+      const word = article.querySelector(`[data-source-block="${source[0]}"][data-source-start="${source[1]}"][data-word]`);
+      const annotation = word?.closest(".annotation");
+      const state = {className: annotation?.className, gloss: annotation?.querySelector(".gloss")?.textContent};
+      if (JSON.stringify(state) !== JSON.stringify(window.annotationTrace.at(-1)?.state))
+        window.annotationTrace.push({ms: performance.now(), state});
+    };
+    observe();
+    new MutationObserver(observe).observe(article, {attributes: true, childList: true, subtree: true});
+  }, source);
+  const need = page.locator('[data-usage-action="need"]');
+  await word.click();
+  await expect(need).toBeEnabled();
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/collections/usage-feedback"));
+  await need.click();
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  const {state} = await response.json();
+  expect((await document()).blocks.find(block => block.id === source[0]).fragments)
+    .toContainEqual(expect.objectContaining({start: source[1], end: source[2], forced: true, note: state.preference_note}));
+  try {
+    await expect(annotation.locator(".gloss")).toBeVisible();
+    await expect(annotation.locator(".gloss")).toContainText(state.preference_note);
+    await expect(annotation).not.toHaveClass(/annotation-pending/);
+    expect(await pageIndex(page)).toBe(start);
+    expect(await page.locator("#article [data-word]").first().evaluate(node =>
+      [node.dataset.sourceBlock, node.dataset.sourceStart])).toEqual(firstWord);
+    expect(await annotation.locator(".gloss").evaluate(gloss => {
+      const ink = node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()];
+      };
+      return [...gloss.closest(".page-leaf").querySelectorAll("[data-word]")].some(word =>
+        ink(word).some(a => ink(gloss).some(b =>
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1)));
+    })).toBe(false);
+  } finally {
+    const close = page.getByRole("button", {name: "关闭注释", exact: true});
+    if (await close.isVisible()) await close.click();
+    await info.attach("visible-annotation-trace.json", {
+      body: JSON.stringify(await page.evaluate(() => window.annotationTrace)),
+      contentType: "application/json",
+    });
+  }
+  await expect(annotation.locator(".gloss")).toBeVisible();
+});
+
+test("an EPUB blockquote immediately shows a saved gloss without closing the card", async ({ page, request }) => {
+  const buffer = execFileSync(".venv/bin/python", ["tests/browser/epub_fixtures.py", "nested-semantic"]);
+  const imported = await request.post("/api/import", {multipart: {
+    file: {name: "nested-semantic.epub", mimeType: "application/epub+zip", buffer},
+  }});
+  expect(imported.ok()).toBeTruthy();
+  const {chapters: [{doc_id}]} = await imported.json();
+  await page.setViewportSize({width: 1060, height: 650});
+  await read(page, doc_id);
+  await pageCount(page);
+  await expect(page.locator(".reader")).toHaveAttribute("data-page-layout", "single");
+  const word = page.locator('#article blockquote [data-word="statement"]');
+  await expect(word.locator("xpath=ancestor::*[@data-annotation-slot or @data-annotation]")).toHaveCount(0);
+  await word.click();
+  const card = page.locator(".annotation-pop");
+  const need = card.locator('[data-usage-action="need"]');
+  await expect(need).toBeEnabled();
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/collections/usage-feedback"));
+  await need.click();
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  const {state} = await response.json();
+  const marker = page.locator('#article blockquote [data-target="statement"]');
+  await expect(marker.locator(".gloss")).toContainText(state.preference_note);
+  await expect(marker.locator(".gloss")).toBeVisible();
+  await expect(marker).not.toHaveClass(/annotation-pending/);
+  await expect(card).toBeVisible();
+  await card.getByRole("button", {name: "关闭注释", exact: true}).click();
+  await expect(marker.locator(".gloss")).toBeVisible();
+});
+
 test("the source dictionary card opens a phrase member without changing the phrase or saving it", async ({
   page,
   request,

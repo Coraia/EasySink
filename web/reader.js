@@ -305,10 +305,15 @@ export class Reader {
       .map((s, i) => (i % 2 ? `<mark class="search-hit">${e(s)}</mark>` : e(s)))
       .join("");
   }
-  draw({preserveLayout = false, signal = null} = {}) {
-    const liveReflow = preserveLayout && this.pages.wordReflow.eligible();
-    const retained = preserveLayout && !liveReflow ? captureRetainedWordLayout(this.pages) : null;
-    const layout = preserveLayout && !liveReflow && !retained
+  draw({preserveLayout = false, signal = null, refreshAnchor = null} = {}) {
+    const position = this.pages.position();
+    const cardAnchor = this.popElement && this.isAnchorVisible(this.popAnchor) ? this.popAnchor : null;
+    const displaced = preserveLayout && cardAnchor && !this.pages.displayPending &&
+      this.pages.validAnchor(position) && this.pages.spreadFor(position) !== this.pages.index &&
+      !this.isAnchorVisible(position);
+    const liveReflow = preserveLayout && !displaced && this.pages.wordReflow.eligible();
+    const retained = preserveLayout && !displaced && !liveReflow ? captureRetainedWordLayout(this.pages) : null;
+    const layout = preserveLayout && !displaced && !liveReflow && !retained
       ? captureAnnotationLayout(this.pages) || this.pages.annotationLayout
       : null;
     this.doc.blocks = this.collectionsController?.applyAnnotations(this.sourceBlocks) || this.sourceBlocks;
@@ -316,13 +321,20 @@ export class Reader {
     if (!liveReflow && !retained) this.pages.annotationLayout = layout
       ? updateAnnotationLayout(layout, this.annotations)
       : null;
+    const repack = displaced || (layout && !this.pages.annotationLayout);
+    const anchor = (!displaced && repack && (refreshAnchor || this.captureView().visibleAnchor)) || position;
     const prepared = this.handoff?.pages;
     const ready = retained ? reconcileRetainedWordLayout(this.pages, retained) : liveReflow ? this.pages.wordReflow.update().then(updated => {
       if (!updated && !signal?.aborted && !this.scope.signal.aborted)
         return this.pages.reflow(this.pages.position(), {reason: "annotation"});
     }) : prepared && !this.handoff.adopted
       ? (this.handoff.adopted = true, this.pages.adopt(prepared))
-      : this.pages.reflow(this.pages.position(), {reason: preserveLayout ? "annotation" : "source"});
+      : this.pages.reflow(anchor, {
+        reason: preserveLayout ? "annotation" : "source",
+        alignment: repack ? "source" : null,
+        keepVisible: repack ? cardAnchor : null,
+        signal: repack ? signal : null,
+      });
     $("#annotation-meta").textContent =
       `${this.doc.annotation_count} 处辅助理解`;
     $("#density-hint").textContent = this.doc.forced_count
@@ -336,7 +348,9 @@ export class Reader {
       b.classList.toggle("active", active);
       b.setAttribute("aria-pressed", String(active));
     });
-    return ready;
+    return refreshAnchor && !liveReflow && !repack
+      ? ready.then(() => this.restore(refreshAnchor, {automatic: true, signal}))
+      : ready;
   }
   async refresh(density, {pdfBackground = false, nextDocument = null, preserveLayout = false} = {}) {
     if (this.scope.signal.aborted) return;
@@ -373,10 +387,8 @@ export class Reader {
       this.sourceBlocks = doc.blocks;
       if (doc.pdf) this.emit("pdf-prose");
       const anchored = preserveLayout && this.pages.wordReflow.eligible();
-      await this.draw({preserveLayout, signal: refresh.signal});
+      await this.draw({preserveLayout, signal: refresh.signal, refreshAnchor: anchor});
       if (anchored && !this.popElement) await this.pages.wordReflow.flush({reconcile:true});
-      if (refresh.signal.aborted) return false;
-      if (!anchored) await this.restore(anchor, {automatic: true, signal: refresh.signal});
       if (refresh.signal.aborted) return false;
       restoredPosition = pdfBackground;
       return true;

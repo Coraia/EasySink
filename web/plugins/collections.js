@@ -270,7 +270,7 @@ export function install(ctx) {
           if (["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
             const usage = path === "/usage-feedback";
             const needsGloss = usage && result.state.annotation_preference === "need";
-            void controller.reload({ redraw: !needsGloss }).then(() => {
+            const refresh = controller.reload({ redraw: !needsGloss }).then(() => {
               if (usage && !needsGloss && reader.pages?.wordReflow?.eligible()) {
                 reader.annotationRefreshPending = true;
                 return;
@@ -279,6 +279,7 @@ export function install(ctx) {
             }).catch(error => {
               if (!scope.signal.aborted) reader.status(`辅助调整暂未更新：${error.message}`);
             });
+            if (needsGloss) reader.annotationDrawPromise = refresh;
           } else void controller.reload();
         });
         scope.cleanup(() => {

@@ -1003,11 +1003,11 @@ export class ReadingPages {
     this.waiters.splice(0).forEach((resolve) => resolve());
   }
   // Build exact pages cooperatively. The first completed page is usable immediately.
-  async reflow(anchor = this.position(), {keepDOM = false, reason = keepDOM ? "annotation" : "layout", reuseEpoch = false} = {}) {
+  async reflow(anchor = this.position(), {keepDOM = false, reason = keepDOM ? "annotation" : "layout", reuseEpoch = false, alignment = null, keepVisible = null, signal} = {}) {
     if (this.r.scope.signal.aborted) return;
     // A delayed metadata response can contain the exact annotation revision
     // already reconciled after a turn. Refresh bindings, not pagination.
-    if(reason==="annotation" && !keepDOM && this.complete && !this.canonicalDirty &&
+    if(reason==="annotation" && !alignment && !keepDOM && this.complete && !this.canonicalDirty &&
         this.canonicalSourceIdentity===this.sourceIdentity && this.canonicalAnnotationIdentity===this.annotationIdentity &&
         this.geometryIdentity===this.geometrySignature()) {
       this.render();
@@ -1113,7 +1113,7 @@ export class ReadingPages {
       if (retainedNavigation === this.navigation) this.anchor = anchor;
       landing = Promise.resolve(true);
     } else {
-      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':null});
+      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':alignment, keepVisible, signal});
       if(geometryIntent && this.geometryRestore===geometryIntent) geometryIntent.navigation=this.navigation;
     }
     Promise.all([this.flowReady, landing]).then(([complete, landed]) => {
@@ -1882,7 +1882,7 @@ export class ReadingPages {
       }else this.commitPage(index);
     }
   }
-  async restore(anchor, mark = true, {reflow = false, alignment = null, signal} = {}) {
+  async restore(anchor, mark = true, {reflow = false, alignment = null, keepVisible = null, signal} = {}) {
     if (signal?.aborted || this.r.scope.signal.aborted) return false;
     if (mark && anchor?.block_id) {
       const visible = [
@@ -1901,22 +1901,25 @@ export class ReadingPages {
       generation = this.generation,epoch=this.layoutEpoch,documentId=this.r.doc.id,version=this.r.doc.version;
     const publication=this.captureLayoutTicket();
     const stale = () => signal?.aborted || !this.isCurrent(publication);
-    const hasPage = () =>
-      anchor?.block_id &&
+    const contains = (part, point) => part.id === point.block_id &&
+      part.start <= point.start && point.start < part.end;
+    const hasPage = point =>
+      point?.block_id &&
       this.pages.some((p) =>
         p.some(
           (f) =>
-            f.id === anchor.block_id &&
-            (anchor.start || 0) >= f.start &&
-            ((anchor.start || 0) < f.end ||
+            f.id === point.block_id &&
+            (point.start || 0) >= f.start &&
+            ((point.start || 0) < f.end ||
               f.end === this.blocks.get(f.id)?.text.length),
         ),
       );
     while (
       !this.complete &&
-      (!this.pages.length || (!hasPage() &&
+      (!this.pages.length || (!hasPage(anchor) &&
         (anchor?.block_id || anchor?.quote || anchor?.ratio > 0)) ||
-        this.pages.length < this.pageFor(anchor) + this.count)
+        (keepVisible && !hasPage(keepVisible)) ||
+        this.pages.length < Math.max(this.pageFor(anchor), keepVisible ? this.pageFor(keepVisible) : 0) + this.count)
     ) {
       await new Promise((resolve) => {
         // Cancellation wakes only this restore, without waiting for more pages.
@@ -1933,7 +1936,7 @@ export class ReadingPages {
       if (stale()) return false;
     }
     if (stale()) return false;
-    const index = this.spreadFor(anchor);
+    let index = this.spreadFor(anchor);
     let view=null;
     if(alignment) {
       let from=this.validAnchor(anchor);
@@ -1945,6 +1948,10 @@ export class ReadingPages {
       const packet=await this.preparePresentation(1,{from});
       if(stale() || !packet) return false;
       view=packet.view;
+      if (keepVisible && !view.snapshots.some(page => page.fragments.some(part => contains(part, keepVisible)))) {
+        index = this.spreadFor(keepVisible);
+        view = null;
+      }
     }
     const visibleStart=this.annotationLayout && this.presentationPoints(this.annotationLayout).start;
     const sameWindow=!alignment && visibleStart?.block_id===anchor?.block_id && visibleStart?.start===anchor?.start;
@@ -1955,7 +1962,7 @@ export class ReadingPages {
       this.clearPresentation();
       this.presentedView=view;this.annotationLayout=view.snapshots;
       this.viewTrail=[view];this.viewTrailIndex=0;this.viewIdentity=view.identity;
-    } else if (!reflow && !sameWindow) {this.wordReflow.dispose();this.annotationLayout = null;this.clearPresentation();}
+    } else if (alignment || (!reflow && !sameWindow)) {this.wordReflow.dispose();this.annotationLayout = null;this.clearPresentation();}
     this.index = index;
     this.anchor = this.validAnchor(anchor) || this.firstAnchor();
     this.render();
