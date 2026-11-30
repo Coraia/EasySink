@@ -2,7 +2,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from wise_reader import page_translation
+from wise_reader import page_translation, reading_assist
 from wise_reader.app import create_app
 from wise_reader.content import put_content
 from wise_reader.reading_assist import ModelRequestError, utf16
@@ -27,6 +27,40 @@ def fetch(client, path, refs):
 
 def translation(item):
     return {"id": item["id"], "segments": [{"quote": item["source"], "zh": "译文"}]}
+
+
+@pytest.mark.parametrize(("selection", "quotes", "ranges"), [
+    (" in virtue of", [" in virtue of"], [(0, 13)]),
+    (" in virtue of", ["in virtue of"], [(1, 13)]),
+    ("in virtue of ", ["in virtue of "], [(0, 13)]),
+    ("in virtue of ", ["in virtue of"], [(0, 12)]),
+    (" in virtue of ", ["in virtue", "of"], [(1, 10), (11, 13)]),
+    (" in virtue of", ["by virtue of"], None),
+])
+def test_selection_translation_segment_whitespace(monkeypatch, selection, quotes, ranges):
+    async def model(app, request, prompt, payload, provider, diagnostic):
+        assert payload == {"task": "selection-translation", "source": selection}
+        return {"segments": [{"quote": quote, "zh": "凭借"} for quote in quotes]}
+
+    monkeypatch.setattr(reading_assist, "model_json", model)
+    prefix = "😀 God" if selection.startswith(" ") else "😀 God "
+    start = utf16(prefix)
+    with TestClient(create_app()) as client:
+        enable_ai(client)
+        doc = create(client, prefix + selection + ("the order." if selection.endswith(" ") else " the order."))
+        anchor = {"version": doc["version"], "block_id": doc["blocks"][0]["id"],
+                  "start": start, "end": start + utf16(selection), "quote": selection}
+        response = client.post(f"/api/documents/{doc['id']}/translate-selection", json={"anchor": anchor})
+        if ranges is None:
+            assert response.status_code == 502
+            assert "模型改动或遗漏了原文对应" in response.json()["detail"]
+        else:
+            assert response.is_success, response.text
+            assert response.json()["anchor"]["quote"] == selection
+            assert response.json()["payload"]["segments"] == [
+                {"start": start + a, "end": start + b, "quote": selection[a:b], "zh": "凭借"}
+                for a, b in ranges
+            ]
 
 
 def test_partial_batch_persists_and_retries_only_the_selected_failure(monkeypatch):

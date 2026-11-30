@@ -232,10 +232,14 @@ def translated_segments(target, items, limit=32):
         if not isinstance(item, dict):
             raise HTTPException(502, "译文格式不正确，请重试")
         quote, zh = item.get("quote"), item.get("zh")
-        while cursor < len(text) and text[cursor].isspace():
-            cursor += 1
-        if not isinstance(quote, str) or not quote or not isinstance(zh, str) or not zh.strip() or len(zh) > 12000 or not text.startswith(quote, cursor):
+        if not isinstance(quote, str) or not quote.strip() or not isinstance(zh, str) or not zh.strip() or len(zh) > 12000:
             raise HTTPException(502, "模型改动或遗漏了原文对应，请重试")
+        if not text.startswith(quote, cursor):
+            while cursor < len(text) and text[cursor].isspace():
+                cursor += 1
+            quote = quote.strip()
+            if not text.startswith(quote, cursor):
+                raise HTTPException(502, "模型改动或遗漏了原文对应，请重试")
         mapped = source_ranges(target, cursor, cursor + len(quote))
         if not mapped:
             raise HTTPException(502, "译文没有对应的原文，请重试")
