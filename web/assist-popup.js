@@ -10,6 +10,7 @@ const defaultContext = Object.freeze({ context_previous: false, context_next: fa
 function attemptMessage(attempt) {
   if (attempt.state === "pending") return "正在解释，可稍后查看结果。";
   if (attempt.state === "unknown") return attempt.error || "暂时无法确认解释结果，不会自动重试；可重新解释，可能再次计费。";
+  if (attempt.http_status === 502 && attempt.error) return attempt.error;
   return attempt.http_status === 429 ? "解释服务额度不足或繁忙，不会自动重试。" :
     "这次未能取得可用解释，不会自动重试。";
 }
@@ -19,7 +20,7 @@ function failureMessage(error) {
   if (error.code === "context_unknown") return error.message;
   if (!error.status) return "连接中断，尚未取得解释结果。请重新查看已保存结果，不会自动重新解释。";
   if ([400, 404, 410, 422].includes(error.status)) return "这处原文暂不可用，请重新打开词卡。";
-  return attemptMessage({ state: "failed", http_status: error.status });
+  return attemptMessage({ state: "failed", http_status: error.status, error: error.message });
 }
 
 function sameSelection(value, anchor) {

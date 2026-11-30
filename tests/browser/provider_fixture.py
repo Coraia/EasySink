@@ -64,6 +64,8 @@ class Provider:
                         source = selection["source"]
                         pieces = re.findall(r"[^,;.!?]+[,;.!?]*", source)
                         content = json.dumps({"segments": [{"quote": text.lstrip(), "zh": "测试译文：" + str(i + 1)} for i, text in enumerate(pieces) if text.strip()]})
+                        if p["model"] == "echo-selection":
+                            content = json.dumps({"segments": [{"quote": source, "zh": "凭借"}]})
                         if p["model"] == "bad-alignment":
                             content = '{"segments":[{"quote":"invented source","zh":"虚构对应"}]}'
                     elif task == "page-translation":

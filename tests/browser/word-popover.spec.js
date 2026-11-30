@@ -118,6 +118,27 @@ for (const kind of ["unknown", "connection"]) {
   });
 }
 
+test("word explanation keeps the 502 reason immediately and on reopening", async ({ page, request }) => {
+  const message = "模型改动或遗漏了原文对应";
+  let failed = false;
+  await page.route("**/context/preview", async route => {
+    const response = await route.fetch();
+    const plan = await response.json();
+    if (failed) plan.attempt = { state: "failed", error: message, http_status: 502 };
+    await route.fulfill({ response, json: plan });
+  });
+  await page.route("**/context", async route => {
+    failed = true;
+    await route.fulfill({ status: 502, json: { detail: message } });
+  });
+  const pop = await openWord(page, request);
+  await pop.locator("[data-context-generate]").click();
+  await expect(pop.locator("[data-context-status]")).toHaveText(message);
+  await page.keyboard.press("Escape");
+  await page.locator('.source-unit[data-word="prominent"]').first().click();
+  await expect(pop.locator("[data-context-status]")).toHaveText(message);
+});
+
 test("short word card consumes trackpad wheel without moving the background; closing restores pagination", async ({
   page,
   request,
