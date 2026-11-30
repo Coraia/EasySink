@@ -211,18 +211,15 @@ test('tools, zoom, Escape and disconnect do not commit a held page; a source sel
   await page.locator('#reading-edge-next').click();
   await expect(page.locator('.reader')).toHaveAttribute('data-page-index', '1');
 });
-for (const wheel of [false, true]) test(`word card blocks every paging entry (${wheel ? 'wheel compatibility' : 'native phases'})`, async ({page, request}, info) => {
+for (const layout of ['single', 'double']) for (const wheel of [false, true]) test(`${layout}: word card closes on horizontal paging (${wheel ? 'wheel compatibility' : 'native phases'})`, async ({page, request}, info) => {
   test.setTimeout(60000);
-  await prepared(page, request, 'single', {desktop: !wheel, wheel});
+  await prepared(page, request, layout, {desktop: !wheel, wheel});
+  const reader = page.locator('.reader');
+  await expect(reader).toHaveAttribute('data-page-layout', layout);
+  const step = layout === 'double' ? 2 : 1;
   await page.locator('#reading-edge-next').click();
-  await expect(page.locator('.reader')).toHaveAttribute('data-page-index', '1');
-  await expect(page.locator('.reader')).toHaveAttribute('data-curl-warm', 'true');
-  await page.evaluate(() => {
-    const painter=document.querySelector('.reader').__curlRendererTest;
-    const attach=painter.attach.bind(painter);
-    window.__cardGuardScenes=0;
-    painter.attach=(...args)=>{window.__cardGuardScenes++;return attach(...args);};
-  });
+  await expect(reader).toHaveAttribute('data-page-index', String(step));
+  await expect(reader).toHaveAttribute('data-curl-warm', 'true');
   const card = page.locator('.annotation-pop');
   const openCard=async()=>{
     if(!await card.count()) await page.locator('#article [data-word="conviction"]').first().click();
@@ -230,19 +227,44 @@ for (const wheel of [false, true]) test(`word card blocks every paging entry (${
   };
   const state=()=>page.evaluate(()=>{
     const painter=document.querySelector('.reader').__curlRendererTest,p=painter.pages;
-    const a=p.r.captureView().visibleAnchor;
-    return {index:p.index,block:a.block_id,start:a.start,scene:Boolean(painter.scene),
-      scenes:window.__cardGuardScenes,animating:p.animating,card:Boolean(p.r.popElement)};
+    return {index:p.index,anchor:p.r.captureView().visibleAnchor,scene:Boolean(painter.scene),
+      animating:p.animating,card:Boolean(p.r.popElement)};
   });
   const checks=[];
+  const settled = async () => {
+    await expect.poll(state).toMatchObject({scene: false, animating: false});
+    return state();
+  };
   const blocked=async(name,action)=>{
     await openCard();const before=await state();
-    await action();await page.waitForTimeout(350);
-    const after=await state();checks.push({name,before,after});
-    expect({index:after.index,block:after.block,start:after.start,scenes:after.scenes})
-      .toEqual({index:before.index,block:before.block,start:before.start,scenes:before.scenes});
-    expect(after.scene).toBe(false);expect(after.animating).toBe(false);
+    await action();
+    const after=await settled();checks.push({name,before,after});
+    expect(after).toMatchObject({index: before.index, anchor: before.anchor});
   };
+  const swipe = async dx => {
+    if (wheel) await page.mouse.wheel(dx, 0);
+    else { await phase(page, 1, dx); await phase(page, 8); }
+  };
+  await blocked('click inside card', async () => {
+    await overCardBody(page, card);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(card).toBeVisible();
+    expect((await state()).card).toBe(true);
+  });
+  for (const location of ['card', 'paper']) for (const direction of [1, -1]) {
+    await openCard();
+    const before = await state();
+    if (location === 'card') await overCardBody(page, card);
+    else await over(page);
+    await swipe(direction * 900);
+    await expect(reader).toHaveAttribute('data-page-index', String(before.index + direction * step));
+    await expect(reader).toHaveAttribute('data-trackpad-state', 'idle');
+    await expect(card).toBeHidden();
+    const after = await settled();
+    checks.push({name: `horizontal ${location} ${direction}`, before, after});
+    expect(after).toMatchObject({index: before.index + direction * step, card: false});
+  }
   await openCard();
   const save=card.locator('[data-collection-word]');
   await expect(save).toBeEnabled();await save.click();
@@ -262,18 +284,8 @@ for (const wheel of [false, true]) test(`word card blocks every paging entry (${
   await page.mouse.wheel(0, 180);
   await expect.poll(() => card.evaluate(element => element.scrollTop)).toBeGreaterThan(scrollTop);
   const scrolled=await card.evaluate(element=>element.scrollTop);
-  await expect(page.locator('.reader')).toHaveAttribute('data-page-index', '1');
+  await expect(reader).toHaveAttribute('data-page-index', String(step));
   await expect(card).toBeVisible();
-  if(!wheel) for(const location of ['card','paper']) for(const dx of [900,-900])
-    await blocked(`native ${location} ${dx}`,async()=>{
-      if(location==='card')await overCardBody(page,card);else await over(page);
-      await phase(page,1,dx,0,0,false);await phase(page,8,0,0,0,false);
-    });
-  for(const location of ['card','paper']) for(const dx of [900,-900])
-    await blocked(`wheel ${location} ${dx}`,async()=>{
-      if(location==='card')await overCardBody(page,card);else await over(page);
-      await page.mouse.wheel(dx,0);
-    });
   for(const key of ['ArrowRight','ArrowLeft','PageDown','PageUp','Space'])
     await blocked(`key ${key}`,async()=>{
       await page.locator('#reading-edge-next').focus();await page.keyboard.press(key);
@@ -296,23 +308,24 @@ for (const wheel of [false, true]) test(`word card blocks every paging entry (${
   expect(await page.evaluate(()=>window.__forcedCardTurn)).toBe(false);
   if(await card.count())await page.getByRole('button',{name:'关闭注释',exact:true}).click();
   await expect(card).toBeHidden();
-  for(const [direction,index] of [['next',2],['prev',1]]) {
+  for(const [direction,index] of [['next',2 * step],['prev',step]]) {
     await page.locator(`#reading-edge-${direction}`).click();
     await expect(page.locator('.reader')).toHaveAttribute('data-page-index',String(index));
     await expect(page.locator('.reader')).toHaveAttribute('data-curl-warm','true');
   }
-  for(const [key,index] of [['ArrowRight',2],['ArrowLeft',1]]) {
+  for(const [key,index] of [['ArrowRight',2 * step],['ArrowLeft',step]]) {
     await page.keyboard.press(key);
     await expect(page.locator('.reader')).toHaveAttribute('data-page-index',String(index));
     await expect(page.locator('.reader')).toHaveAttribute('data-curl-warm','true');
   }
-  for(const [dx,index] of [[900,2],[-900,1]]) {
+  for(const [dx,index] of [[900,2 * step],[-900,step]]) {
     await over(page);
-    if(wheel)await page.mouse.wheel(dx,0);else {await phase(page,1,dx);await phase(page,8);}
+    await swipe(dx);
     await expect(page.locator('.reader')).toHaveAttribute('data-page-index',String(index));
     await expect(page.locator('.reader')).toHaveAttribute('data-curl-warm','true');
+    await settled();
   }
-  await info.attach('word-card-paging-guard.json',{body:JSON.stringify({wheel,scrollTop,scrolled,checks,
+  await info.attach('word-card-paging-guard.json',{body:JSON.stringify({layout,wheel,scrollTop,scrolled,checks,
     afterClose:await state(),scope:'Synthetic browser data; native phases are fixtures, not physical trackpad evidence'},null,2),contentType:'application/json'});
 });
 test('a right-page word annotation leaves the preceding prose untouched', async ({page, request}) => {
