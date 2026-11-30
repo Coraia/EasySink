@@ -6,6 +6,7 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
   const desktop = config.desktop === true && window.wiseReaderDesktop?.nativeTrackpad === true;
   let socket, connected = desktop, monitorReady = desktop, stopped = false, attempts = 0, retry, handshake;
   let needsBegan = desktop;
+  let lastWheelAt = -Infinity;
   let discovering = false, lastDiscovery = -Infinity;
   let over = false, clientY = innerHeight * .55, active = null, flight = null, serial = 0;
   let provisional = { x: 0, y: 0, axis: null }, lastGate;
@@ -214,6 +215,18 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
       else { idle(g.pages); if (g.complete) g.pages.adjacent(g.direction, 'tap', { allowOpenCard: true }); }
     }
   }
+  function receiveDesktopWheel(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.buttons ||
+        Math.abs(e.dx) <= Math.abs(e.dy) || !Number.isFinite(e.nativeTime)) return;
+    const continuing = e.nativeTime - lastWheelAt < .24;
+    if (!continuing && !inPaper(document.elementFromPoint(e.clientX, e.clientY), true)) return;
+    lastWheelAt = e.nativeTime;
+    const pages = ctx.reader?.pages;
+    if (continuing || active || !allowed(pages) || pages.animating) return;
+    pages.adjacent(Math.sign(e.dx), 'wheel', { allowOpenCard: true }).catch(error => {
+      if (!pages.r.scope.signal.aborted) pages.r.status(error.message);
+    });
+  }
   function receiveDesktop(event) {
     const e = event.detail;
     if (stopped || !e || typeof e !== 'object') return;
@@ -228,8 +241,8 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
     if (e.source !== 'macOS-NSEvent' || !connected || !monitorReady) return;
     if (![e.phase, e.momentum, e.dx, e.dy, e.clientX, e.clientY].every(Number.isFinite) ||
         !Number.isInteger(e.phase) || e.phase < 0 || e.phase > 63 ||
-        !Number.isInteger(e.momentum) || e.momentum < 0 || e.momentum > 63 ||
-        !(e.phase || e.momentum)) return;
+        !Number.isInteger(e.momentum) || e.momentum < 0 || e.momentum > 63) return;
+    if (!e.phase && !e.momentum) { receiveDesktopWheel(e); return; }
     const horizontal = Boolean(active) || Boolean((e.phase & 1) && e.dx === 0 && e.dy === 0) || Math.abs(e.dx) > Math.abs(e.dy);
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.buttons || !allowed() ||
         !inPaper(document.elementFromPoint(e.clientX, e.clientY), horizontal)) {
