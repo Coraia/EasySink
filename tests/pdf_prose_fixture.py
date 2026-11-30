@@ -1,5 +1,7 @@
 """Small synthetic PDFs for the real digital import path."""
 
+from textwrap import wrap
+
 BEFORE = [
     "The patient researchers examined the entire collection of samples",
     "and wrote careful notes before sending the remaining material",
@@ -21,6 +23,24 @@ def pdf_fixture(case):
             y = 650 - i * 70
             rows.extend([(72, y, 11, left), (72, y - 15, 11, right)])
         pages.append(rows)
+    elif case == "annotation-pending":
+        passage = (
+            "The surveyors followed the contour of the coast beyond the headland until they reached the sheltered "
+            "inlet, where a narrow channel cut through the marsh and opened into a basin. They took soundings from "
+            "the boat and recorded the results in a ledger, taking particular care to account for the tide and the "
+            "unusually strong current. The position of each marker was checked from the ridge before the team "
+            "returned to camp, since the light was already failing and the route inland was difficult to follow. "
+            "By morning the wind had dropped, and the crew could compare the observations with the charts from "
+            "the previous expedition. A small discrepancy in the measurements was the first indication that the "
+            "seabed had shifted during the winter storms."
+        )
+        for number in range(1, 4):
+            rows = [(56, 759, 9, "COASTAL SURVEY FIELD REPORT"),
+                    (300, 26, 9, str(number))]
+            for paragraph in range(4):
+                rows.extend((56, 719 - paragraph * 164 - line * 14, 11, text)
+                            for line, text in enumerate(wrap(passage, width=92)))
+            pages.append(rows)
     elif case == "annotation-feedback":
         rows = []
         for i in range(12):

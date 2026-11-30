@@ -117,32 +117,12 @@ export function updateAnnotationLayout(layout, annotations) {
         slot.append(label);
       }
     }
-    // A new annotation has no inline space in the open spread. Mark its source
-    // immediately without inserting a gloss that would push the word away.
-    for (const {item, index} of indexed.values()) {
+    // A frozen face cannot make room for a new inline gloss.
+    for (const {item} of indexed.values()) {
       if ([...root.querySelectorAll("[data-annotation-slot]")].some(slot => slot.dataset.annotationSlot === key(item))) continue;
-      const units = [...root.querySelectorAll("[data-word]")].filter(unit =>
+      if ([...root.querySelectorAll("[data-word]")].some(unit =>
         unit.dataset.sourceBlock === item.block.id &&
-        +unit.dataset.sourceStart >= item.start && +unit.dataset.sourceEnd <= item.end);
-      if (!units.length) continue;
-      // Never split an existing phrase/word slot. Its dictionary remains
-      // reachable, and a clean reflow will show the new annotation normally.
-      if (units.some(unit => unit.closest("[data-annotation-slot]"))) continue;
-      const range = document.createRange();
-      range.setStartBefore(units[0]);
-      range.setEndAfter(units.at(-1));
-      const marker = document.createElement("span");
-      marker.className = "annotation annotation-slot annotation-pending";
-      marker.style.display = "inline";
-      marker.dataset.annotationSlot = key(item);
-      marker.dataset.annotation = index;
-      marker.dataset.target = item.target;
-      marker.dataset.kind = item.kind;
-      marker.setAttribute("role", "button");
-      marker.setAttribute("tabindex", "0");
-      marker.setAttribute("aria-label", `${item.text}：${item.note}`);
-      marker.append(range.extractContents());
-      range.insertNode(marker);
+        +unit.dataset.sourceStart >= item.start && +unit.dataset.sourceEnd <= item.end)) return null;
     }
   }
   return layout;
@@ -316,7 +296,6 @@ function commitRetainedSuffix(pages, request, state) {
     }
     const binding=target.closest('[data-annotation],[data-annotation-slot]') || target;
     save(binding);save(target);
-    binding.classList.remove('annotation-pending');
     target.classList.toggle('reflow-target-annotated',Boolean(state.focused) && binding===target);
     if(state.focused) {
       binding.dataset.annotation=pages.r.annotations.indexOf(state.focused);

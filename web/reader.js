@@ -316,13 +316,19 @@ export class Reader {
     if (!liveReflow && !retained) this.pages.annotationLayout = layout
       ? updateAnnotationLayout(layout, this.annotations)
       : null;
+    const repack = layout && !this.pages.annotationLayout;
+    const anchor = (repack && this.captureView().visibleAnchor) || this.pages.position();
     const prepared = this.handoff?.pages;
     const ready = retained ? reconcileRetainedWordLayout(this.pages, retained) : liveReflow ? this.pages.wordReflow.update().then(updated => {
       if (!updated && !signal?.aborted && !this.scope.signal.aborted)
         return this.pages.reflow(this.pages.position(), {reason: "annotation"});
     }) : prepared && !this.handoff.adopted
       ? (this.handoff.adopted = true, this.pages.adopt(prepared))
-      : this.pages.reflow(this.pages.position(), {reason: preserveLayout ? "annotation" : "source"});
+      : this.pages.reflow(anchor, {
+        reason: preserveLayout ? "annotation" : "source",
+        alignment: repack ? "source" : null,
+        signal,
+      });
     $("#annotation-meta").textContent =
       `${this.doc.annotation_count} 处辅助理解`;
     $("#density-hint").textContent = this.doc.forced_count

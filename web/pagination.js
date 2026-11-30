@@ -1003,11 +1003,11 @@ export class ReadingPages {
     this.waiters.splice(0).forEach((resolve) => resolve());
   }
   // Build exact pages cooperatively. The first completed page is usable immediately.
-  async reflow(anchor = this.position(), {keepDOM = false, reason = keepDOM ? "annotation" : "layout", reuseEpoch = false} = {}) {
+  async reflow(anchor = this.position(), {keepDOM = false, reason = keepDOM ? "annotation" : "layout", reuseEpoch = false, alignment = null, signal} = {}) {
     if (this.r.scope.signal.aborted) return;
     // A delayed metadata response can contain the exact annotation revision
     // already reconciled after a turn. Refresh bindings, not pagination.
-    if(reason==="annotation" && !keepDOM && this.complete && !this.canonicalDirty &&
+    if(reason==="annotation" && !alignment && !keepDOM && this.complete && !this.canonicalDirty &&
         this.canonicalSourceIdentity===this.sourceIdentity && this.canonicalAnnotationIdentity===this.annotationIdentity &&
         this.geometryIdentity===this.geometrySignature()) {
       this.render();
@@ -1113,7 +1113,7 @@ export class ReadingPages {
       if (retainedNavigation === this.navigation) this.anchor = anchor;
       landing = Promise.resolve(true);
     } else {
-      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':null});
+      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':alignment, signal});
       if(geometryIntent && this.geometryRestore===geometryIntent) geometryIntent.navigation=this.navigation;
     }
     Promise.all([this.flowReady, landing]).then(([complete, landed]) => {
