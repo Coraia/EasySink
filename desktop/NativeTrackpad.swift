@@ -118,7 +118,8 @@ final class NativeTrackpad {
         }
         guard event.type == .scrollWheel else { return }
         let phase = event.phase.rawValue, momentum = event.momentumPhase.rawValue
-        guard phase != 0 || momentum != 0 else { return }
+        let dx = -event.scrollingDeltaX, dy = -event.scrollingDeltaY
+        guard phase != 0 || momentum != 0 || abs(dx) > abs(dy) else { return }
         let point = webView.convert(event.locationInWindow, from: nil)
         guard webView.bounds.contains(point) else { interrupt("outside-webview"); return }
         let bounds = webView.bounds
@@ -126,7 +127,7 @@ final class NativeTrackpad {
             "source": "macOS-NSEvent", "nativeTime": event.timestamp,
             "phase": phase, "momentum": momentum,
             // Match scripts/trackpad_lab/PhaseMonitor.swift, including natural scroll.
-            "dx": -event.scrollingDeltaX, "dy": -event.scrollingDeltaY,
+            "dx": dx, "dy": dy,
             "viewX": point.x - bounds.minX,
             "viewY": webView.isFlipped ? point.y - bounds.minY : bounds.maxY - point.y,
             "pageZoom": webView.pageZoom, "magnification": webView.magnification,

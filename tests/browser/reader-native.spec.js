@@ -16,7 +16,7 @@ async function phase(page, phase, dx = 0, dy = 0, momentum = 0, handled = true) 
     window.dispatchEvent(new CustomEvent('wise-reader-native-trackpad', { detail: {
       source: 'macOS-NSEvent', phase: payload.phase, dx: payload.dx, dy: payload.dy,
       momentum: payload.momentum, clientX: point.clientX, clientY: point.clientY,
-      nativeTime: performance.now(), sequence: (window.__e2eNativeSequence = (window.__e2eNativeSequence || 0) + 1),
+      nativeTime: performance.now() / 1000, sequence: (window.__e2eNativeSequence = (window.__e2eNativeSequence || 0) + 1),
       ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, buttons: 0,
     } }));
   }, {phase, dx, dy, momentum});
@@ -210,6 +210,34 @@ test('tools, zoom, Escape and disconnect do not commit a held page; a source sel
   expect(await pageIndex(page)).toBe(0);
   await page.locator('#reading-edge-next').click();
   await expect(page.locator('.reader')).toHaveAttribute('data-page-index', '1');
+});
+test('desktop wheel bursts turn exactly one spread, close a word card, and leave phased swipes working', async ({page, request}) => {
+  await prepared(page, request, 'double', {desktop: true});
+  const reader = page.locator('.reader');
+  const card = page.locator('.annotation-pop');
+  const burst = async (dx) => {
+    for (let i = 0; i < 24; i++) await phase(page, 0, dx);
+  };
+  const landed = async (index) => {
+    await expect(reader).toHaveAttribute('data-page-index', String(index));
+    await expect(reader).not.toHaveAttribute('data-page-turning', 'true');
+  };
+
+  await burst(3);
+  await landed(2);
+
+  await page.locator('#article [data-word="conviction"]').first().click();
+  await expect(card).toBeVisible();
+  await overCardBody(page, card);
+  await page.waitForTimeout(250);
+  await burst(3);
+  await expect(card).toBeHidden();
+  await landed(4);
+
+  await over(page);
+  await phase(page, 1, -900);
+  await phase(page, 8);
+  await landed(2);
 });
 for (const layout of ['single', 'double']) for (const wheel of [false, true]) test(`${layout}: word card closes on horizontal paging (${wheel ? 'wheel compatibility' : 'native phases'})`, async ({page, request}, info) => {
   test.setTimeout(60000);
