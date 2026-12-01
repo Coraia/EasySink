@@ -162,13 +162,15 @@ async def serve(args, sock):
     import httpx
     import uvicorn
     from wise_reader.app import create_app
+    from wise_reader.reading_assist import stop_assistance
     from wise_reader.settings import Settings
 
     startup_phase("imports")
     authority = "127.0.0.1:" + str(sock.getsockname()[1])
     cookie_name = COOKIE + "_" + str(sock.getsockname()[1])
     url = "http://" + authority
-    app = SessionGuard(create_app(Settings.desktop(args.data_dir)), authority, args.token, cookie_name)
+    app = create_app(Settings.desktop(args.data_dir))
+    guarded_app = SessionGuard(app, authority, args.token, cookie_name)
     startup_phase("app construction")
 
     class DesktopServer(uvicorn.Server):
@@ -178,8 +180,12 @@ async def serve(args, sock):
             # ready-file cleanup. This process owns signals and exits normally.
             yield
 
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+            await stop_assistance(app)
+            await super().shutdown(sockets)
+
     server = DesktopServer(uvicorn.Config(
-        app, host="127.0.0.1", port=0, loop="asyncio", http="h11", ws="none",
+        guarded_app, host="127.0.0.1", port=0, loop="asyncio", http="h11", ws="none",
         lifespan="on", access_log=False, log_level="warning", proxy_headers=False,
         timeout_graceful_shutdown=15,
     ))
