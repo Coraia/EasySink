@@ -101,7 +101,7 @@ class Provider:
                         "paragraphs": selection.get("paragraphs"),
                         "sentences": selection.get("sentences"),
                     })
-                    if p["model"] == "slow-assist":
+                    if p["model"] in ("slow-assist", "slow-assist-rate-limit"):
                         time.sleep(1.2)
                     if p["model"] == "broken-json":
                         self.send(200, b"not json")
@@ -153,6 +153,9 @@ class Provider:
                             ],
                         }, ensure_ascii=False)
                     elif task == "source-grounded-draft-verification":
+                        if p["model"] == "slow-assist-rate-limit":
+                            self.send(429, b'{"error":"fixture rate limit"}')
+                            return
                         content = json.dumps(selection["draft"], ensure_ascii=False)
                     elif task == "reading-review":
                         content = '{"body":"AI 回顾草稿：保留读者的原始笔记，复习请求过的句子结构与词义。"}'
