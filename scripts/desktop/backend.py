@@ -162,7 +162,8 @@ async def serve(args, sock):
     import httpx
     import uvicorn
     from wise_reader.app import create_app
-    from wise_reader.reading_assist import stop_assistance
+    from wise_reader.page_translation import cancel_page_translation
+    from wise_reader.reading_assist import cancel_assistance
     from wise_reader.settings import Settings
 
     startup_phase("imports")
@@ -181,7 +182,9 @@ async def serve(args, sock):
             yield
 
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-            await stop_assistance(app)
+            app.state.provider_stopping = True
+            app.state.jobs.stop()
+            await asyncio.gather(cancel_assistance(app), cancel_page_translation(app))
             await super().shutdown(sockets)
 
     server = DesktopServer(uvicorn.Config(

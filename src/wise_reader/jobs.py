@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from contextlib import contextmanager
 
 from fastapi import HTTPException
 
@@ -28,12 +29,18 @@ def chunks(text, n=1400):
             yield part
 
 
+class _JobStopped(Exception):
+    pass
+
+
 class Jobs:
     def __init__(self, store, engine):
         self.store = store
         self.engine = engine
         self.stop_event = threading.Event()
         self.wake = threading.Event()
+        self._provider_lock = threading.Lock()
+        self._awaiting_provider = False
         store.executescript("""CREATE TABLE IF NOT EXISTS wr_job(
           id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, status TEXT NOT NULL,
           doc_ids TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL,
@@ -48,11 +55,33 @@ class Jobs:
         )
         self.thread.start()
 
-    def close(self):
-        self.stop_event.set()
+    def stop(self):
+        with self._provider_lock:
+            self.stop_event.set()
         self.wake.set()
+
+    def close(self):
+        self.stop()
+        with self._provider_lock:
+            if self._awaiting_provider:
+                # The daemon cannot return from _provider_wait to the Store after stop().
+                return
         if self.thread:
-            self.thread.join(timeout=35)
+            self.thread.join()
+
+    @contextmanager
+    def _provider_wait(self):
+        with self._provider_lock:
+            if self.stop_event.is_set():
+                raise _JobStopped
+            self._awaiting_provider = True
+        try:
+            yield
+        finally:
+            with self._provider_lock:
+                self._awaiting_provider = False
+                if self.stop_event.is_set():
+                    raise _JobStopped
 
     def payload(self, row):
         return {k: v for k, v in row.items() if k != "results"} | {
@@ -153,13 +182,14 @@ class Jobs:
                     raise ValueError("AI 已关闭，重新启用后可重试")
                 doc_id, text = units[index]
                 if row["kind"] == "translate":
-                    output = self.engine.llm.chat(
-                        "将英文忠实地译为流畅中文。保留段落，只输出译文。", text
-                    ).strip()
+                    with self._provider_wait():
+                        output = self.engine.llm.chat(
+                            "将英文忠实地译为流畅中文。保留段落，只输出译文。", text
+                        ).strip()
                     if not output:
                         raise ValueError("模型返回了空译文")
                 else:
-                    annos, stats = self.engine._l1(parse(text), text_hash(text))
+                    annos, stats = self.engine._l1(parse(text), text_hash(text), provider_wait=self._provider_wait)
                     if stats.get("failed"):
                         raise ValueError("模型注释失败，可重试")
                     output = [a.to_dict() for a in annos]
@@ -193,6 +223,8 @@ class Jobs:
                 "UPDATE wr_job SET status='complete' WHERE id=? AND status='running'",
                 (id,),
             )
+        except _JobStopped:
+            return
         except Exception as exc:
             # Keep credentials/provider response bodies out of user-visible errors.
             error = (

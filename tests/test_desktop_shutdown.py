@@ -9,6 +9,8 @@ from time import monotonic
 import httpx
 import pytest
 
+from wise_reader.l1 import PROMPT
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "fixture-" + 32 * "a"
@@ -17,6 +19,7 @@ TOKEN = "fixture-" + 32 * "a"
 @asynccontextmanager
 async def desktop_backend(root):
     ready_file = root / "ready.json"
+    ready_file.unlink(missing_ok=True)
     log = root / "backend.log"
     with log.open("w") as stderr:
         process = await asyncio.create_subprocess_exec(
@@ -53,8 +56,9 @@ with bind(root) as sock:
 
 
 @asynccontextmanager
-async def stalled_provider():
+async def stalled_provider(replies=()):
     received = asyncio.Queue()
+    replies = iter(replies)
 
     async def hold(reader, writer):
         try:
@@ -62,7 +66,13 @@ async def stalled_provider():
             length = next(int(line.split(b":", 1)[1]) for line in headers
                           if line.lower().startswith(b"content-length:"))
             await received.put(json.loads(await reader.readexactly(length)))
-            await reader.read()
+            reply = next(replies, None)
+            if reply is None:
+                await reader.read()
+            else:
+                body = json.dumps({"choices": [{"message": {"content": json.dumps(reply)}}]}).encode()
+                writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+                await writer.drain()
         finally:
             writer.close()
             await writer.wait_closed()
@@ -126,5 +136,84 @@ def test_desktop_shutdown_without_assistance(tmp_path):
         async with desktop_backend(tmp_path) as (process, _):
             process.stdin.close()
             assert await asyncio.wait_for(process.wait(), 5) == 0
+
+    asyncio.run(scenario())
+
+
+async def create_job_document(client, url):
+    (await client.put("/api/ai/config", json={"text": {
+        "enabled": True, "base_url": url, "model": "fixture", "api_key": "fixture",
+    }})).raise_for_status()
+    return (await client.post("/api/documents", json={
+        "title": "Shutdown", "text": "A prominent contribution matters.",
+    })).raise_for_status().json()
+
+
+def test_desktop_shutdown_preserves_interrupted_page_translation(tmp_path):
+    async def scenario():
+        async with stalled_provider() as (url, received):
+            async with desktop_backend(tmp_path) as (process, client):
+                doc = await create_job_document(client, url)
+                path = f"/api/documents/{doc['id']}/page-translation"
+                body = {"generate": True, "blocks": [{
+                    "doc_id": doc["id"], "version": doc["version"], "block_id": doc["blocks"][0]["id"],
+                }]}
+                batch = (await client.post(path, json=body)).raise_for_status().json()["batch"]["id"]
+                sent = await asyncio.wait_for(received.get(), 5)
+                assert json.loads(sent["messages"][1]["content"])["task"] == "page-translation"
+                start = monotonic()
+                process.stdin.close()
+                assert await asyncio.wait_for(process.wait(), 5) == 0
+                print(f"page-translation stopped in {monotonic() - start:.2f}s")
+
+            assert "Exception in ASGI application" not in (tmp_path / "backend.log").read_text()
+            with closing(sqlite3.connect(tmp_path / "user.db")) as database:
+                assert database.execute(
+                    "SELECT state, error_code FROM wr_page_translation_attempt WHERE id=?", (batch,)
+                ).fetchone() == ("unknown", "interrupted")
+
+            async with desktop_backend(tmp_path) as (process, client):
+                result = (await client.post(path, json=body)).raise_for_status().json()
+                assert result["batch"] is None
+                block, = result["blocks"]
+                assert (block["batch_id"], block["status"], block["error_code"]) == (batch, "unknown", "interrupted")
+                process.stdin.close()
+                assert await asyncio.wait_for(process.wait(), 5) == 0
+                assert received.empty()
+
+    asyncio.run(scenario())
+
+
+def test_desktop_shutdown_requeues_interrupted_legacy_job(tmp_path):
+    async def scenario():
+        async with stalled_provider(replies=(None, {"annotations": []})) as (url, received):
+            async with desktop_backend(tmp_path) as (process, client):
+                doc = await create_job_document(client, url)
+                job = (await client.post(f"/api/documents/{doc['id']}/analyze")).raise_for_status().json()
+                sent = await asyncio.wait_for(received.get(), 5)
+                assert sent["messages"][0]["content"] == PROMPT
+                start = monotonic()
+                process.terminate()
+                assert await asyncio.wait_for(process.wait(), 5) == 0
+                print(f"legacy wr_job stopped in {monotonic() - start:.2f}s")
+
+            with closing(sqlite3.connect(tmp_path / "user.db")) as database:
+                assert database.execute(
+                    "SELECT status, cursor FROM wr_job WHERE id=?", (job["id"],)
+                ).fetchone() == ("running", 0)
+
+            async with desktop_backend(tmp_path) as (process, client):
+                assert await asyncio.wait_for(received.get(), 5) == sent
+                async with asyncio.timeout(5):
+                    while True:
+                        resumed, = (await client.get("/api/jobs")).raise_for_status().json()
+                        assert resumed["id"] == job["id"]
+                        if resumed["status"] == "complete":
+                            assert resumed["cursor"] == 1
+                            break
+                        assert resumed["status"] in {"queued", "running"}
+                        await asyncio.sleep(.02)
+                process.stdin.close()
+                assert await asyncio.wait_for(process.wait(), 5) == 0
 
     asyncio.run(scenario())
