@@ -217,6 +217,7 @@ class Store:
             "wr_page_translation",
             "wr_page_translation_attempt",
             "wr_assist",
+            "wr_selection_assist_attempt",
             "wr_review",
             "wr_session_time",
             "wr_chapter",

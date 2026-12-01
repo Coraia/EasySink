@@ -48,7 +48,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
 
     @router.post("/api/documents/{doc_id}/translate-selection")
     async def translate_selection(doc_id: int, body: SelectionIn, request: Request):
-        return await assist(app, ctx, request, doc_id, "translation", body.anchor, body.request_id)
+        return await assist(app, ctx, request, doc_id, "translation", body)
 
     @router.get("/api/documents/{doc_id}/translation")
     def get_tr(doc_id: int, lang: str = "zh"):

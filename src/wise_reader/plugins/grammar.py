@@ -9,7 +9,7 @@ def register(app, ctx):
 
     @router.post("/api/documents/{doc_id}/grammar")
     async def grammar(doc_id: int, body: SelectionIn, request: Request):
-        return await assist(app, ctx, request, doc_id, "grammar", body.anchor, body.request_id)
+        return await assist(app, ctx, request, doc_id, "grammar", body)
 
     @router.post("/api/documents/{doc_id}/grammar/batch")
     async def batch(doc_id: int, body: GrammarBatchIn, request: Request):

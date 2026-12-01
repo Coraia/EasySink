@@ -12,6 +12,7 @@ export function setupReadingInteractions(r) {
   r.selectionActions = new Map();
   r.assists = [];
   r.pending = new Map();
+  const regenerateActions = new Set();
   r.emit = (name, detail) => r.events.dispatchEvent(new CustomEvent(name, {detail}));
   r.on = (name, fn) => r.scope.on(r.events, name, fn);
   r.status = (text, { notice = false } = {}) => {
@@ -227,7 +228,10 @@ export function setupReadingInteractions(r) {
         const name = { lookup: "查词", notes: "笔记", translation: "翻译", speech: "朗读", grammar: "语法", "collections-highlight": "划线", bookmarks: "书签", "pdf-source": "原版" }[id] || label;
         const glyph = { lookup: "lookup", "collections-highlight": "highlight", speech: "sound", bookmarks: "bookmark", "pdf-source": "source" }[id] || id;
         const pending = r.pending.has(id);
-        return `<button type="button" data-selection-action="${e(id)}" aria-label="${e(pending ? "取消" + label : label)}" title="${e(label)}">${actionIcon(pending ? "stop" : glyph)}<span class="reading-action-label">${e(pending ? "取消" : name)}</span></button>`;
+        return `<button type="button" data-selection-action="${e(id)}" aria-label="${e(pending ? "取消" + label : label)}" title="${e(label)}">${actionIcon(pending ? "stop" : glyph)}<span class="reading-action-label">${e(pending ? "取消" : name)}</span></button>` +
+          (!pending && regenerateActions.has(id)
+            ? `<button type="button" data-selection-regenerate="${e(id)}" title="将再次请求文本 AI，可能再次计费">重新生成${id === "translation" ? "译文" : "语法分析"}</button>`
+            : "");
       };
       el.innerHTML = `<div class="selection-quote">${image ? "已选原图" : "已选原文"} · ${e(r.selection.quote.length > 110 ? r.selection.quote.slice(0, 110) + "…" : r.selection.quote)}</div>
         <div class="selection-actions" role="toolbar" aria-label="所选原文操作">${ordered.map(button).join("")}
@@ -242,6 +246,7 @@ export function setupReadingInteractions(r) {
     r.emit("before-selection");
     for (const controller of r.pending.values()) controller.cancel();
     r.pending.clear();
+    regenerateActions.clear();
     r.selection = { ...anchor };
     const last = anchorSegments(anchor).at(-1);
     r.selectionPlacement = {
@@ -265,6 +270,7 @@ export function setupReadingInteractions(r) {
     r.emit("before-selection", { clearing: true });
     for (const controller of r.pending.values()) controller.cancel();
     r.pending.clear();
+    regenerateActions.clear();
     r.selection = null;
     r.selectionPlacement = null;
     if (native) getSelection()?.removeAllRanges();
@@ -283,7 +289,7 @@ export function setupReadingInteractions(r) {
     };
     return controller;
   };
-  r.requestAssist = async (kind, anchor) => {
+  r.requestAssist = async (kind, anchor, { regenerate = false } = {}) => {
     const old = r.pending.get(kind);
     if (old) {
       old.cancel();
@@ -292,25 +298,31 @@ export function setupReadingInteractions(r) {
       r.emit("assist-change");
       return null;
     }
+    const selection = r.selection;
     const controller = r.assistController();
     r.pending.set(kind, controller);
     r.renderSelection();
     r.emit("assist-change");
     try {
       const result = await api(
-        `/documents/${r.doc.id}/${{ translation: "translate-selection", grammar: "grammar", context: "context" }[kind]}`,
+        `/documents/${r.doc.id}/${{ translation: "translate-selection", grammar: "grammar" }[kind]}`,
         {
           method: "POST",
-          body: { anchor, request_id: controller.requestId },
+          body: { anchor, request_id: controller.requestId, regenerate },
           signal: controller.signal,
         },
       );
       if (controller.signal.aborted || r.scope.signal.aborted) return null;
+      if (r.selection === selection) regenerateActions.delete(kind);
       const index = r.assists.findIndex((a) => a.id === result.id);
       if (index < 0) r.assists.push(result);
       else r.assists[index] = result;
       return result;
     } catch (err) {
+      if (controller.signal.aborted || r.scope.signal.aborted) return null;
+      if (r.selection === selection &&
+          (err.code === "assist_regenerate_required" || err.status === 502))
+        regenerateActions.add(kind);
       if (err.name !== "AbortError" && !offerAISetup(r, anchor, err, kind))
         r.status(err.message, { notice: true });
       return null;
@@ -387,12 +399,12 @@ export function setupReadingInteractions(r) {
     r.emit("assist-change");
   });
   r.scope.on($("#reading-selection"), "click", (ev) => {
-    const action = ev.target.closest("[data-selection-action]");
+    const action = ev.target.closest("[data-selection-action], [data-selection-regenerate]");
     if (action && r.selection)
       Promise.resolve(
         r.selectionActions
-          .get(action.dataset.selectionAction)
-          ?.fn({ ...r.selection }),
+          .get(action.dataset.selectionAction || action.dataset.selectionRegenerate)
+          ?.fn({ ...r.selection }, { regenerate: Boolean(action.dataset.selectionRegenerate) }),
       ).catch((err) => r.status(err.message));
     if (ev.target.closest("[data-selection-clear]")) {
       r.clearSelection();
