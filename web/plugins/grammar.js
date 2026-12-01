@@ -3,11 +3,17 @@ import { openReadingAI } from "../ai-setup-guard.js";
 import { $, $$, api, e, local } from "../core.js";
 
 const PREFETCH_CONCURRENCY = 3;
+const PREFETCH_BATCH_SIZE = 5;
 const WINDOW_OPTIONS = [
   [0, "当前页"],
   [1, "前后 1 页"],
   [2, "前后 2 页"],
 ];
+
+const sentenceKey = anchor => JSON.stringify([
+  anchor.version, anchor.block_id, anchor.start, anchor.end, anchor.projection,
+  anchor.segments?.map(part => [part.doc_id, part.block_id, part.start, part.end]),
+]);
 
 export function install(ctx) {
   if (!document.querySelector("link[data-grammar-view]")) {
@@ -21,7 +27,7 @@ export function install(ctx) {
     const article = $("#article"), key = `grammar-open:${r.doc.id}:${r.doc.version}`;
     const expanded = new Set(local.get(key, [])), branches = new Map(), chosenResults = new Map();
     let pendingAnchor = null, locked = null, preview = null, requestEpoch = 0, locateEpoch = 0;
-    let modeOn = false, modeRun = null, lastWindowKey = "", hoverUnit = null;
+    let modeOn = false, modeRun = null, hoverUnit = null;
     let windowPages = Number(local.get("grammar-mode-window", 1));
     if (![0, 1, 2].includes(windowPages)) windowPages = 1;
     r.grammarInspecting = false;
@@ -177,18 +183,12 @@ export function install(ctx) {
         modeStatusEl.textContent = "";
       }
     };
-    const cancelModeRun = () => {
-      if (!modeRun) return;
-      const run = modeRun;
-      modeRun = null;
-      run.controller.abort();
-      for (const req of run.inflight) req.cancel();
-      run.inflight.clear();
-    };
     const stopMode = () => {
       modeOn = false;
-      lastWindowKey = "";
-      cancelModeRun();
+      const run = modeRun;
+      modeRun = null;
+      run?.window?.controller.abort();
+      if (run) for (const req of run.inflight.keys()) req.cancel();
       hideHoverCard();
       if (!panels().length) {
         preview = null;
@@ -226,37 +226,95 @@ export function install(ctx) {
       a.anchor.block_id === anchor.block_id &&
       a.anchor.start <= anchor.start &&
       a.anchor.end >= anchor.end);
-    const syncModeWindow = async (force = false) => {
-      if (!modeOn || r.scope.signal.aborted) return;
+    const modeActive = run => modeRun === run && !r.scope.signal.aborted;
+    const windowStatus = (run, window) => {
+      const total = window.items.length;
+      if (!total) {
+        setModeStatus("当前窗口无可分析句子");
+        return;
+      }
+      const done = window.items.filter(item => item.cached || run.completed.has(item.key)).length;
+      const failures = window.items.filter(item => run.failed.has(item.key) && !item.cached).length;
+      const pending = total - done - failures;
+      const progress = `本窗口 ${pending ? "分析中" : failures ? "完成" : "已就绪"} ${done}/${total}`;
+      const keys = new Set(window.items.map(item => item.key));
+      const batches = Math.ceil(window.queue.length / PREFETCH_BATCH_SIZE) +
+        [...run.inflight.values()].filter(batch => batch.some(item => keys.has(item.key))).length;
+      const detail = `本次已解析 ${run.completed.size} 句`;
+      setModeStatus(progress + (pending ? ` · 约 ${batches} 批` : failures ? `（${failures} 失败）` : ""), detail);
+    };
+    const prefetchBatch = async (run, req, batch) => {
+      try {
+        const { results } = await api(`/documents/${r.doc.id}/grammar/batch`, {
+          method: "POST",
+          body: { anchors: batch.map(item => item.selection || item.anchor), request_id: req.requestId },
+          signal: req.signal,
+        });
+        if (!modeActive(run)) return;
+        batch.forEach((item, i) => {
+          const { assist } = results[i];
+          if (!assist) {
+            run.failed.add(item.key);
+            return;
+          }
+          if (!r.assists.some(a => a.id === assist.id)) r.assists.push(assist);
+          run.completed.add(item.key);
+        });
+        if (hoverUnit?.isConnected) {
+          const pair = sourceNode(hoverUnit);
+          if (pair) { preview = pair; highlight(pair); showHoverCard(pair, hoverUnit); }
+        }
+      } catch (err) {
+        if (!modeActive(run) || req.signal.aborted) return;
+        if ([400, 401, 403, 503].includes(err.status)) {
+          r.status(err.message, { notice: true });
+          stopMode();
+          return;
+        }
+        batch.forEach(item => {
+          if (!run.completed.has(item.key)) run.failed.add(item.key);
+        });
+      } finally {
+        run.inflight.delete(req);
+        pumpMode(run);
+      }
+    };
+    const pumpMode = run => {
+      const window = run.window;
+      if (!modeActive(run) || !window?.items) return;
+      while (run.inflight.size < PREFETCH_CONCURRENCY && window.queue.length) {
+        const batch = window.queue.splice(0, PREFETCH_BATCH_SIZE);
+        const req = r.assistController(r.doc.id);
+        run.inflight.set(req, batch);
+        prefetchBatch(run, req, batch);
+      }
+      windowStatus(run, window);
+    };
+    const syncModeWindow = async () => {
+      const run = modeRun;
+      if (!run || !modeActive(run)) return;
       const blockIds = windowBlockIds();
-      const windowKey = `${windowPages}:${blockIds.join(",")}`;
-      if (!force && windowKey === lastWindowKey) return;
-      lastWindowKey = windowKey;
-      cancelModeRun();
-      const run = { controller: new AbortController(), inflight: new Set(), done: 0, total: 0, cached: 0, failed: 0 };
-      modeRun = run;
+      const visible = new Set($$("[data-block]", article).map(el => el.dataset.block).filter(Boolean));
+      const key = JSON.stringify([windowPages, blockIds, [...visible]]);
+      if (key === run.window?.key) return;
+      run.window?.controller.abort();
+      const window = { key, controller: new AbortController() };
+      run.window = window;
       setModeStatus("规划中…");
       let plan;
       try {
         plan = await api(`/documents/${r.doc.id}/grammar/plan`, {
           method: "POST",
           body: { block_ids: blockIds },
-          signal: run.controller.signal,
+          signal: window.controller.signal,
         });
       } catch (err) {
-        if (err.name === "AbortError" || modeRun !== run || r.scope.signal.aborted) return;
+        if (window.controller.signal.aborted || !modeActive(run)) return;
         r.status(err.message, { notice: true });
         stopMode();
         return;
       }
-      if (run.controller.signal.aborted || modeRun !== run || r.scope.signal.aborted) return;
-      run.total = plan.total_count;
-      run.cached = plan.cached_count;
-      run.done = plan.cached_count;
-      if (!plan.total_count) {
-        setModeStatus("当前窗口无可分析句子");
-        return;
-      }
+      if (window.controller.signal.aborted || !modeActive(run)) return;
       if (!plan.provider_available && plan.uncached_count > 0) {
         if (plan.cached_count === 0) {
           stopMode();
@@ -264,86 +322,36 @@ export function install(ctx) {
             .catch(err => r.status(err.message, { notice: true }));
           return;
         }
-        setModeStatus(`已缓存 ${plan.cached_count}/${plan.total_count}`, "未配置文本 AI，仅悬停查看已缓存句子");
+        setModeStatus(`本窗口已缓存 ${plan.cached_count}/${plan.total_count}`, "未配置文本 AI，仅悬停查看已缓存句子");
         return;
       }
-      const visibleBlocks = new Set($$("[data-block]", article).map(el => el.dataset.block).filter(Boolean));
-      const uncached = plan.sentences
-        .filter(s => !s.cached && !hasCachedAssist(s.anchor))
-        .sort((a, b) => {
-          const aVis = visibleBlocks.has(a.anchor.block_id) ? 0 : 1;
-          const bVis = visibleBlocks.has(b.anchor.block_id) ? 0 : 1;
-          if (aVis !== bVis) return aVis - bVis;
-          if (aVis === 1 && a.has_trigger !== b.has_trigger) return a.has_trigger ? -1 : 1;
-          return 0;
-        });
-      run.done = run.total - uncached.length;
-      const windowDesc = windowPages === 0 ? "当前页" : `前后 ${windowPages} 页`;
-      const planTitle = `窗口：${windowDesc} · 本次约 ${uncached.length} 次调用（已缓存 ${run.done} 句）`;
-      if (!uncached.length) {
-        setModeStatus(`已就绪 ${run.total}/${run.total}`, planTitle);
-        return;
-      }
-      setModeStatus(`分析中 ${run.done}/${run.total}`, planTitle);
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < uncached.length) {
-          if (run.controller.signal.aborted || !modeOn || modeRun !== run || r.scope.signal.aborted) return;
-          const item = uncached[cursor++];
-          if (hasCachedAssist(item.anchor)) {
-            run.done++;
-            setModeStatus(`分析中 ${run.done}/${run.total}`, planTitle);
-            continue;
-          }
-          const req = r.assistController(r.doc.id);
-          run.inflight.add(req);
-          try {
-            const result = await api(`/documents/${r.doc.id}/grammar`, {
-              method: "POST",
-              body: { anchor: item.selection || item.anchor, request_id: req.requestId },
-              signal: req.signal,
-            });
-            if (req.signal.aborted || run.controller.signal.aborted || !modeOn || modeRun !== run || r.scope.signal.aborted) return;
-            const index = r.assists.findIndex(a => a.id === result.id);
-            if (index < 0) r.assists.push(result);
-            else r.assists[index] = result;
-            run.done++;
-            setModeStatus(run.done < run.total ? `分析中 ${run.done}/${run.total}` : `已就绪 ${run.done}/${run.total}`, planTitle);
-            if (hoverUnit && hoverUnit.isConnected) {
-              const pair = sourceNode(hoverUnit);
-              if (pair) { preview = pair; highlight(pair); showHoverCard(pair, hoverUnit); }
-            }
-          } catch (err) {
-            if (err.name === "AbortError" || req.signal.aborted || run.controller.signal.aborted || modeRun !== run) return;
-            if ([400, 401, 403, 503].includes(err.status)) {
-              r.status(err.message, { notice: true });
-              stopMode();
-              return;
-            }
-            run.failed++;
-          } finally {
-            run.inflight.delete(req);
-          }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(PREFETCH_CONCURRENCY, uncached.length) }, worker));
-      if (run.controller.signal.aborted || !modeOn || modeRun !== run || r.scope.signal.aborted) return;
-      if (run.failed > 0) setModeStatus(`完成 ${run.done}/${run.total}（${run.failed} 失败）`, planTitle);
-      else setModeStatus(`已就绪 ${run.done}/${run.total}`, planTitle);
+      const busy = new Set([...run.inflight.values()].flatMap(batch => batch.map(item => item.key)));
+      const priority = item => (visible.has(item.anchor.block_id) ||
+        item.anchor.segments?.some(part => visible.has(part.block_id))) ? 0 : item.has_trigger ? 1 : 2;
+      window.items = plan.sentences.map(item => ({
+        ...item,
+        key: sentenceKey(item.anchor),
+        cached: item.cached || hasCachedAssist(item.anchor),
+      }));
+      // Replace only undispatched work; in-flight sentence keys carry across windows.
+      window.queue = window.items.filter(item => !item.cached && !busy.has(item.key) &&
+        !run.completed.has(item.key) && !run.failed.has(item.key)).sort((a, b) => priority(a) - priority(b));
+      pumpMode(run);
     };
 
     r.scope.on(modeToggleBtn, "click", () => {
       if (modeOn) { stopMode(); return; }
       modeOn = true;
+      modeRun = { window: null, inflight: new Map(), completed: new Set(), failed: new Set() };
       updateModeUI();
-      syncModeWindow(true);
+      syncModeWindow();
     });
     r.scope.on(modeWindowSelect, "change", () => {
       const next = Number(modeWindowSelect.value);
       if (![0, 1, 2].includes(next)) return;
       windowPages = next;
       local.set("grammar-mode-window", windowPages);
-      if (modeOn) syncModeWindow(true);
+      if (modeOn) syncModeWindow();
     });
 
     const updateActive = () => {
@@ -441,7 +449,7 @@ export function install(ctx) {
       if (!panels().length && r.grammarInspecting) inspect(false);
       updateActive();
       r.positionSelection();
-      if (modeOn) syncModeWindow(false);
+      if (modeOn) syncModeWindow();
     };
     const show = (result) => {
       chosenResults.set(result.anchor.block_id, result.id);

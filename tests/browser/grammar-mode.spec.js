@@ -38,7 +38,7 @@ async function read(page, id) {
 
 async function grammarCalls(request) {
   const value = await (await request.get(provider + "/observed")).json();
-  return value.chat.filter((v) => v.task === "grammar-map");
+  return value.chat.filter((v) => v.task === "grammar-map-batch");
 }
 
 test("grammar mode defaults off, prefetches window on toggle, and shows clause attribution & cross-sentence it reference on hover", async ({
@@ -69,7 +69,8 @@ test("grammar mode defaults off, prefetches window on toggle, and shows clause a
     "已就绪 3/3",
   );
   const afterPrefetch = (await grammarCalls(request)).length;
-  expect(afterPrefetch - before).toBe(3);
+  expect(afterPrefetch - before).toBe(1);
+  expect((await grammarCalls(request)).at(-1).sentences).toHaveLength(3);
 
   // Hover `which`: highlights clause and modified head (`The doctrine`), shows hover card.
   await page.locator('.source-unit[data-word="which"]').first().hover();
@@ -204,4 +205,62 @@ test("turning grammar mode off mid-flight cancels remaining prefetch and stops n
     await request.get(`/api/documents/${doc.id}/assists`)
   ).json();
   expect(saved).toEqual([]);
+});
+
+test("turning a page keeps the three in-flight batches and reprioritizes only undispatched sentences", async ({
+  page,
+  request,
+}) => {
+  await enableAI(request);
+  const doc = await create(request, Array.from(
+    { length: 80 },
+    (_, i) => `Paragraph ${i} states a clear doctrine about the world and its origins. It explains what a careful reader can conclude from the account in section ${i}.`,
+  ).join("\n\n"));
+  await page.addInitScript(() => {
+    localStorage.setItem("wr2:page-layout", '"single"');
+    localStorage.setItem("wr2:grammar-mode-window", "1");
+  });
+  await read(page, doc.id);
+  expect(await pageCount(page)).toBeGreaterThan(3);
+
+  const before = (await grammarCalls(request)).length;
+  const submitted = [];
+  const cancellations = [];
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  page.on("request", req => {
+    if (req.method() === "DELETE" && req.url().includes("/assist-requests/"))
+      cancellations.push(req.url());
+  });
+  await page.route("**/grammar/batch", async route => {
+    submitted.push(route.request().postDataJSON().anchors);
+    await held;
+    await route.continue();
+  });
+  const status = page.locator("[data-grammar-mode-status]");
+  await page.locator("[data-grammar-mode-toggle]").click();
+  try {
+    await expect.poll(() => submitted.length).toBe(3);
+    expect(submitted.map(batch => batch.length)).toEqual([5, 5, 5]);
+    const nextPlan = page.waitForResponse(resp => resp.url().endsWith("/grammar/plan"));
+    await page.locator("#reading-edge-next").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".reader")).toHaveAttribute("data-page-index", "1");
+    await nextPlan;
+    await expect(status).toContainText("本窗口 分析中");
+    expect(cancellations).toEqual([]);
+    expect(submitted).toHaveLength(3);
+  } finally {
+    release();
+  }
+
+  await expect(status).toContainText("已就绪");
+  const calls = (await grammarCalls(request)).slice(before);
+  const sent = calls.flatMap(call => call.sentences.map(item => item.source));
+  expect(calls.length).toBeGreaterThan(3);
+  expect(new Set(sent).size).toBe(sent.length);
+  const saved = await (await request.get(`/api/documents/${doc.id}/assists`)).json();
+  expect(saved.map(item => item.anchor.quote)).toEqual(expect.arrayContaining(
+    submitted.slice(0, 3).flatMap(batch => batch.map(anchor => anchor.quote)),
+  ));
+  expect(cancellations).toEqual([]);
 });

@@ -12,6 +12,52 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+def grammar_analysis(selection, model):
+    source = selection["source"]
+    tokens = list(re.finditer(r"\S+", source))
+    def bounds(quote):
+        start = source.find(quote)
+        end = start + len(quote)
+        indices = [i for i, m in enumerate(tokens) if m.start() < end and m.end() > start]
+        return {"first": indices[0], "last": indices[-1]} if indices else {"first": 0, "last": len(tokens)-1}
+    nodes = [{"id": "overview", "parent": None, "label": "整句", "explanation": "主干与原因，原因包含两个并列内容从句。", "kind": "clause", "ranges": [bounds(source)]}]
+    parts = [
+        ("main", "overview", "主干", "The reasoning of these two men did not carry conviction", "这两个人的论证未能令人信服。"),
+        ("cause", "overview", "原因：since", "since it was felt", "since 引出原因，it 是形式主语。"),
+        ("felt", "cause", "无人称表达", "it was felt", "不是指向某物的 it；后面两个 that 从句是认为的内容。"),
+        ("content-one", "cause", "第一项内容", "the Absolute or Inﬁnite does not necessarily exist outside of all relations, but can enter into various relations", "不一定在一切关系之外，也可进入关系。"),
+        ("content-two", "cause", "第二项内容", "the fact that we know things only in their relations does not mean that the knowledge so acquired is merely a relative or unreal knowledge", "the fact … does not mean that …"),
+        ("fact", "content-two", "同位语从句", "that we know things only in their relations", "说明 the fact 的内容。"),
+        ("modifier", "content-two", "过去分词后置修饰", "so acquired", "修饰 knowledge，以这种方式获得。"),
+        ("so", "modifier", "so 的回指", "so", "回指通过关系认识事物的方式。relative 不等于 unreal。"),
+    ]
+    for id, parent, label, quote, explanation in parts:
+        if quote in source:
+            node = {"id": id, "parent": parent, "label": label, "explanation": explanation, "kind": "reference" if id == "so" else "clause", "ranges": [bounds(quote), bounds("that we know things only in their relations")] if id == "so" else [bounds(quote)]}
+            if id == "felt":
+                node["role"] = "formal_it"
+                node["target_ranges"] = []
+            elif id == "fact":
+                node["role"] = "clause_modifier"
+                node["target_ranges"] = [bounds("the fact")]
+            nodes.append(node)
+    if "which reveals its origin" in source and "The doctrine" in source:
+        nodes.append({"id": "which-clause", "parent": "overview", "label": "定语从句：which", "explanation": "which 引导非限制性定语从句，修饰 The doctrine。", "kind": "clause", "role": "clause_modifier", "ranges": [bounds("which reveals its origin")], "target_ranges": [bounds("The doctrine")]})
+    if "It remains central" in source:
+        prev = selection.get("preceding_context") or ""
+        ref_node = {"id": "ref-it", "parent": "overview", "label": "代词回指：It", "explanation": "It 回指前句的 The doctrine。", "kind": "reference", "role": "referential", "ranges": [bounds("It")]}
+        if "The doctrine" in prev:
+            ref_node["antecedent_quote"] = "The doctrine"
+        nodes.append(ref_node)
+    if "It is clear that" in source:
+        nodes.append({"id": "formal-it-2", "parent": "overview", "label": "形式主语：It", "explanation": "形式主语，无先行词；真正主语是后面的 that 从句。", "kind": "reference", "role": "formal_it", "ranges": [bounds("It")], "target_ranges": []})
+    if len(nodes) == 1:
+        nodes.append({"id": "main", "parent": "overview", "label": "主干", "explanation": "确定性语法样例，仅供链路验收。", "kind": "clause", "ranges": [bounds(source)]})
+    if model == "bad-grammar":
+        nodes[-1]["parent"] = nodes[-1]["id"]
+    return {"summary": "先读主干，再读 since 引出的原因；两个 that 内容并列。", "nodes": nodes}
+
+
 class Provider:
     def __init__(self):
         self.observed = {"speech": [], "chat": []}
@@ -53,6 +99,7 @@ class Provider:
                         "focus_sources": selection.get("focus_sources"),
                         "traces": selection.get("traces"),
                         "paragraphs": selection.get("paragraphs"),
+                        "sentences": selection.get("sentences"),
                     })
                     if p["model"] == "slow-assist":
                         time.sleep(1.2)
@@ -110,49 +157,12 @@ class Provider:
                     elif task == "reading-review":
                         content = '{"body":"AI 回顾草稿：保留读者的原始笔记，复习请求过的句子结构与词义。"}'
                     elif task == "grammar-map":
-                        source = selection["source"]
-                        tokens = list(re.finditer(r"\S+", source))
-                        def bounds(quote):
-                            start = source.find(quote)
-                            end = start + len(quote)
-                            indices = [i for i, m in enumerate(tokens) if m.start() < end and m.end() > start]
-                            return {"first": indices[0], "last": indices[-1]} if indices else {"first": 0, "last": len(tokens)-1}
-                        nodes = [{"id": "overview", "parent": None, "label": "整句", "explanation": "主干与原因，原因包含两个并列内容从句。", "kind": "clause", "ranges": [bounds(source)]}]
-                        parts = [
-                            ("main", "overview", "主干", "The reasoning of these two men did not carry conviction", "这两个人的论证未能令人信服。"),
-                            ("cause", "overview", "原因：since", "since it was felt", "since 引出原因，it 是形式主语。"),
-                            ("felt", "cause", "无人称表达", "it was felt", "不是指向某物的 it；后面两个 that 从句是认为的内容。"),
-                            ("content-one", "cause", "第一项内容", "the Absolute or Inﬁnite does not necessarily exist outside of all relations, but can enter into various relations", "不一定在一切关系之外，也可进入关系。"),
-                            ("content-two", "cause", "第二项内容", "the fact that we know things only in their relations does not mean that the knowledge so acquired is merely a relative or unreal knowledge", "the fact … does not mean that …"),
-                            ("fact", "content-two", "同位语从句", "that we know things only in their relations", "说明 the fact 的内容。"),
-                            ("modifier", "content-two", "过去分词后置修饰", "so acquired", "修饰 knowledge，以这种方式获得。"),
-                            ("so", "modifier", "so 的回指", "so", "回指通过关系认识事物的方式。relative 不等于 unreal。"),
-                        ]
-                        for id, parent, label, quote, explanation in parts:
-                            if quote in source:
-                                node = {"id": id, "parent": parent, "label": label, "explanation": explanation, "kind": "reference" if id == "so" else "clause", "ranges": [bounds(quote), bounds("that we know things only in their relations")] if id == "so" else [bounds(quote)]}
-                                if id == "felt":
-                                    node["role"] = "formal_it"
-                                    node["target_ranges"] = []
-                                elif id == "fact":
-                                    node["role"] = "clause_modifier"
-                                    node["target_ranges"] = [bounds("the fact")]
-                                nodes.append(node)
-                        if "which reveals its origin" in source and "The doctrine" in source:
-                            nodes.append({"id": "which-clause", "parent": "overview", "label": "定语从句：which", "explanation": "which 引导非限制性定语从句，修饰 The doctrine。", "kind": "clause", "role": "clause_modifier", "ranges": [bounds("which reveals its origin")], "target_ranges": [bounds("The doctrine")]})
-                        if "It remains central" in source:
-                            prev = selection.get("preceding_context") or ""
-                            ref_node = {"id": "ref-it", "parent": "overview", "label": "代词回指：It", "explanation": "It 回指前句的 The doctrine。", "kind": "reference", "role": "referential", "ranges": [bounds("It")]}
-                            if "The doctrine" in prev:
-                                ref_node["antecedent_quote"] = "The doctrine"
-                            nodes.append(ref_node)
-                        if "It is clear that" in source:
-                            nodes.append({"id": "formal-it-2", "parent": "overview", "label": "形式主语：It", "explanation": "形式主语，无先行词；真正主语是后面的 that 从句。", "kind": "reference", "role": "formal_it", "ranges": [bounds("It")], "target_ranges": []})
-                        if len(nodes) == 1:
-                            nodes.append({"id": "main", "parent": "overview", "label": "主干", "explanation": "确定性语法样例，仅供链路验收。", "kind": "clause", "ranges": [bounds(source)]})
-                        if p["model"] == "bad-grammar":
-                            nodes[-1]["parent"] = nodes[-1]["id"]
-                        content = json.dumps({"summary": "先读主干，再读 since 引出的原因；两个 that 内容并列。", "nodes": nodes}, ensure_ascii=False)
+                        content = json.dumps(grammar_analysis(selection, p["model"]), ensure_ascii=False)
+                    elif task == "grammar-map-batch":
+                        content = json.dumps({"results": [
+                            {"id": sentence["id"], "analysis": grammar_analysis(sentence, p["model"])}
+                            for sentence in selection["sentences"]
+                        ]}, ensure_ascii=False)
                     else:
                         content = (
                         "OK"
