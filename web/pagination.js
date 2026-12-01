@@ -1955,13 +1955,12 @@ export class ReadingPages {
       }
     }
     const visibleStart=this.annotationLayout && this.presentationPoints(this.annotationLayout).start;
-    const sameWindow=!alignment && (this.annotationLayout
-      ? visibleStart?.block_id===anchor?.block_id && visibleStart?.start===anchor?.start
-      : index===this.index);
+    const sameWindow=!alignment && visibleStart?.block_id===anchor?.block_id && visibleStart?.start===anchor?.start;
+    const leavesWindow=alignment || (this.annotationLayout ? !sameWindow : index!==this.index);
     this.displayPending = false;
     if (index !== this.index) this.r.emit("before-page", {reflow});
     if (stale()) return false;
-    if(!reflow && !sameWindow && !this.leavePresentation(stale))return false;
+    if(!reflow && leavesWindow && !this.leavePresentation(stale))return false;
     if(view) {
       this.clearPresentation();
       this.presentedView=view;this.annotationLayout=view.snapshots;
