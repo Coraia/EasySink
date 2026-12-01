@@ -590,9 +590,13 @@ test("mobile AI configuration and bookmark markers fit and remain accessible", a
   page,
   request,
 }, testInfo) => {
+  await page.route("**/api/speech/status", (route) =>
+    route.fulfill({ json: { local: { available: false, voices: [] } } }),
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/ai");
   await expect(page.locator("#ai-text-form")).toBeVisible();
+  await page.unroute("**/api/speech/status");
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
