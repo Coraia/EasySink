@@ -311,6 +311,14 @@ export class ReadingPages {
     this.presentedView=null;this.viewTrail=null;this.viewTrailIndex=0;this.viewIdentity=null;
     this.presentationPrefetch=new Map();
   }
+  leavePresentation(stale) {
+    this.r.closePop();
+    this.r.cancelHighlight?.();
+    if(stale())return false;
+    this.r.selection = null;
+    getSelection()?.removeAllRanges();
+    return !stale();
+  }
   presentationPoints(snapshots) {
     const parts=snapshots.flatMap(page=>page.fragments).filter(f=>f.end>f.start || this.visualBlock(this.blocks.get(f.id)));
     const first=parts[0],last=parts.at(-1);
@@ -494,13 +502,10 @@ export class ReadingPages {
     if(stale())return false;
     this.r.emit('before-page');
     if(stale())return false;
-    this.r.closePop();this.r.cancelHighlight?.();
-    if(stale())return false;
-    this.r.selection=null;getSelection()?.removeAllRanges();
+    if(!this.leavePresentation(stale))return false;
     // A canonical index can identify a different visible source window. Each
     // presentation now owns a stable texture generation, so retain bounded LRU
     // textures for an actual history return instead of forcing every turn cold.
-    if(stale())return false;
     // No history or view mutation may precede a callback that can supersede it.
     if(intent.historyIndex!==undefined) {
       this.viewTrailIndex=intent.historyIndex;
@@ -1404,11 +1409,7 @@ export class ReadingPages {
     this.clearPresentation();
     this.wordReflow.dispose();
     this.annotationLayout = null;
-    this.r.closePop();
-    this.r.cancelHighlight?.();
-    if(stale())return false;
-    this.r.selection = null;
-    getSelection()?.removeAllRanges();
+    if(!this.leavePresentation(stale))return false;
     this.index = index;
     this.anchor = this.firstAnchor();
     this.render();
@@ -1954,10 +1955,13 @@ export class ReadingPages {
       }
     }
     const visibleStart=this.annotationLayout && this.presentationPoints(this.annotationLayout).start;
-    const sameWindow=!alignment && visibleStart?.block_id===anchor?.block_id && visibleStart?.start===anchor?.start;
+    const sameWindow=!alignment && (this.annotationLayout
+      ? visibleStart?.block_id===anchor?.block_id && visibleStart?.start===anchor?.start
+      : index===this.index);
     this.displayPending = false;
     if (index !== this.index) this.r.emit("before-page", {reflow});
     if (stale()) return false;
+    if(!reflow && !sameWindow && !this.leavePresentation(stale))return false;
     if(view) {
       this.clearPresentation();
       this.presentedView=view;this.annotationLayout=view.snapshots;
