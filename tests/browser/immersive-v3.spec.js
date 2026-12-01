@@ -258,7 +258,7 @@ test("partial selection translates only selected clause; grammar expands full se
   });
 });
 
-test("cancel requests has no late UI or saved result; malformed alignment and grammar fail safely", async ({
+test("cancel detaches selection assistance, reopening reuses it, and only regeneration resends", async ({
   page,
   request,
 }, info) => {
@@ -266,27 +266,51 @@ test("cancel requests has no late UI or saved result; malformed alignment and gr
   const d = await create(request);
   await read(page, d.id);
   await selectParagraph(page);
+  const count = async (task) => (await calls(request, task)).filter(v => v.source === sentence).length;
+  const grammar = await count("grammar-map");
+  const translation = await count("selection-translation");
   await page.locator('[data-selection-action="grammar"]').click();
+  await expect.poll(() => count("grammar-map")).toBe(grammar + 1);
   await page.locator("[data-grammar-cancel]").click();
   await page.locator('[data-selection-action="translation"]').click();
+  await expect.poll(() => count("selection-translation")).toBe(translation + 1);
   await page.locator('[data-selection-action="translation"]').click();
-  await page.waitForTimeout(1500);
+  const assists = async () => (await request.get(`/api/documents/${d.id}/assists`)).json();
+  await expect.poll(async () => (await assists()).length).toBe(2);
+  const retained = await assists();
   await expect(page.locator("[data-grammar-toggle]")).toHaveCount(0);
   await expect(page.locator("#translation-pane")).toBeHidden();
-  expect(
-    await (await request.get(`/api/documents/${d.id}/assists`)).json(),
-  ).toEqual([]);
+  await page.locator('[data-selection-action="grammar"]').click();
+  await expect(page.locator('[data-grammar-node="main"]')).toBeVisible();
+  expect(await count("grammar-map")).toBe(grammar + 1);
+  await page.getByRole("button", { name: "收起本段语法" }).click();
+  await selectParagraph(page);
+  await page.locator('[data-selection-action="translation"]').click();
+  await expect(page.locator("#translation-pane")).toBeVisible();
+  expect(await count("selection-translation")).toBe(translation + 1);
+
+  const invalid = await create(request);
+  await read(page, invalid.id);
+  await selectParagraph(page);
   await enableAI(request, "bad-alignment");
   await page.locator('[data-selection-action="translation"]').click();
   await expect(page.locator("#reader-save")).toContainText("模型改动或遗漏");
   await expect(page.locator("#article")).toContainText("The reasoning");
+  const failed = await count("selection-translation");
+  await page.locator('[data-selection-action="translation"]').click();
+  await expect(page.locator("#reader-save")).toContainText("上次请求已发送");
+  expect(await count("selection-translation")).toBe(failed);
+  await page.getByRole("button", { name: "重新生成译文" }).click();
+  await expect(page.locator("#reader-save")).toContainText("模型改动或遗漏");
+  expect(await count("selection-translation")).toBe(failed + 1);
   await enableAI(request, "bad-grammar");
   await page.locator('[data-selection-action="grammar"]').click();
   await expect(page.locator("#reader-save")).toContainText("语法层级循环");
   await expect(page.locator("[data-grammar-toggle]")).toHaveCount(0);
   expect(
-    await (await request.get(`/api/documents/${d.id}/assists`)).json(),
+    await (await request.get(`/api/documents/${invalid.id}/assists`)).json(),
   ).toEqual([]);
+  expect(await assists()).toEqual(retained);
   await info.attach("invalid-assistance-still-readable.png", {
     body: await page.screenshot(),
     contentType: "image/png",

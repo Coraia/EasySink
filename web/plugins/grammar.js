@@ -466,7 +466,7 @@ export function install(ctx) {
         if (overflow > 0) leaf.scrollTop += overflow;
       }
     };
-    r.selectionAction("grammar", "语法分析", async (anchor) => {
+    r.selectionAction("grammar", "语法分析", async (anchor, options) => {
       const token = ++requestEpoch;
       if (r.pending.has("grammar")) {
         await r.requestAssist("grammar", anchor);
@@ -477,7 +477,7 @@ export function install(ctx) {
       }
       pendingAnchor = anchor;
       inspect(true);
-      const result = await r.requestAssist("grammar", anchor);
+      const result = await r.requestAssist("grammar", anchor, options);
       if (token !== requestEpoch || r.scope.signal.aborted) return;
       pendingAnchor = null;
       if (result) show(result);

@@ -184,16 +184,16 @@ export function install(ctx) {
       request.epoch = r.pages.layoutEpoch;
       void preserveView(request, anchor, landing);
     };
-    const translate = async (anchor) => {
+    const translate = async (anchor, options) => {
       cancelNavigation();
       const generation = ++openGeneration;
       const documentId = r.doc.id, version = r.doc.version;
       if (!canonicalSelection(anchor)) return;
-      if (result && sameSelection(anchor, result.anchor)) {
+      if (!options?.regenerate && result && sameSelection(anchor, result.anchor)) {
         r.showTranslation(result);
         return;
       }
-      const pending = r.requestAssist("translation", anchor);
+      const pending = r.requestAssist("translation", anchor, options);
       openRequest = r.pending.get("translation") || null;
       const value = await pending;
       if (generation !== openGeneration || r.scope.signal.aborted ||
