@@ -86,8 +86,6 @@ export class AnnotationReflow {
     const order=this.pages.r.doc.blocks.findIndex(b=>b.id===anchor.block_id);
     this.prefix=this.base.filter(p=>p.order<order || p.order===order && (p.gloss?p.end<=anchor.start:p.end<=this.anchor.end));
     this.before=this.base;
-    this.prefixPages=this.pages.pages.slice(0,this.index).map(parts=>parts.map(p=>({...p})));
-    this.first=this.pages.pages[this.index][0];
     const extra=this.leaves.at(-1).cloneNode(false);
     extra.append(this.leaves.at(-1).querySelector('.leaf-heading').cloneNode(true));
     const extraProse=document.createElement('div');extraProse.className='reading-prose';extra.append(extraProse);

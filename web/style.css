@@ -732,6 +732,7 @@ small,
   max-width: 900px;
   margin: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
 }
 .setting-row {
