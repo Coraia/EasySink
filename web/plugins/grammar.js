@@ -124,12 +124,13 @@ export function install(ctx) {
     const modeBar = document.createElement("div");
     modeBar.className = "grammar-mode-bar";
     modeBar.dataset.grammarModeBar = "";
-    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后后台分析窗口内句子，悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><select class="grammar-window-select" data-grammar-window aria-label="语法分析范围" hidden>${WINDOW_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === windowPages ? "selected" : ""}>${label}</option>`).join("")}</select><span class="grammar-mode-status" data-grammar-mode-status hidden></span>`;
+    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后后台分析窗口内句子，悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><select class="grammar-window-select" data-grammar-window aria-label="语法分析范围" hidden>${WINDOW_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === windowPages ? "selected" : ""}>${label}</option>`).join("")}</select><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button>`;
     $(".reader-page-caption .caption-end")?.prepend(modeBar);
 
     const modeToggleBtn = $("[data-grammar-mode-toggle]", modeBar);
     const modeWindowSelect = $("[data-grammar-window]", modeBar);
     const modeStatusEl = $("[data-grammar-mode-status]", modeBar);
+    const modeRetryBtn = $("[data-grammar-retry]", modeBar);
 
     const hideHoverCard = () => {
       hoverUnit = null;
@@ -181,6 +182,7 @@ export function install(ctx) {
       if (!modeOn) {
         modeStatusEl.hidden = true;
         modeStatusEl.textContent = "";
+        modeRetryBtn.hidden = true;
       }
     };
     const stopMode = () => {
@@ -229,13 +231,14 @@ export function install(ctx) {
     const modeActive = run => modeRun === run && !r.scope.signal.aborted;
     const windowStatus = (run, window) => {
       const total = window.items.length;
+      const failures = window.items.filter(item => run.failed.has(item.key) && !item.cached).length;
+      const done = window.items.filter(item => item.cached || run.completed.has(item.key)).length;
+      const pending = total - done - failures;
+      modeRetryBtn.hidden = !failures || pending > 0;
       if (!total) {
         setModeStatus("当前窗口无可分析句子");
         return;
       }
-      const done = window.items.filter(item => item.cached || run.completed.has(item.key)).length;
-      const failures = window.items.filter(item => run.failed.has(item.key) && !item.cached).length;
-      const pending = total - done - failures;
       const progress = `本窗口 ${pending ? "分析中" : failures ? "完成" : "已就绪"} ${done}/${total}`;
       const keys = new Set(window.items.map(item => item.key));
       const batches = Math.ceil(window.queue.length / PREFETCH_BATCH_SIZE) +
@@ -300,6 +303,7 @@ export function install(ctx) {
       run.window?.controller.abort();
       const window = { key, controller: new AbortController() };
       run.window = window;
+      modeRetryBtn.hidden = true;
       setModeStatus("规划中…");
       let plan;
       try {
@@ -345,6 +349,17 @@ export function install(ctx) {
       modeRun = { window: null, inflight: new Map(), completed: new Set(), failed: new Set() };
       updateModeUI();
       syncModeWindow();
+    });
+    r.scope.on(modeRetryBtn, "click", () => {
+      const run = modeRun;
+      if (!run || !modeActive(run) || modeRetryBtn.hidden) return;
+      const window = run.window;
+      for (const item of window.items) {
+        if (!run.failed.delete(item.key) || item.cached || run.completed.has(item.key)) continue;
+        item.cached = hasCachedAssist(item.anchor);
+        if (!item.cached) window.queue.push(item);
+      }
+      pumpMode(run);
     });
     r.scope.on(modeWindowSelect, "change", () => {
       const next = Number(modeWindowSelect.value);
