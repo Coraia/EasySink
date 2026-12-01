@@ -496,7 +496,24 @@ class Collections:
             raise HTTPException(413, "本章记录过多，请使用分页收藏列表")
         from wise_reader.usage_feedback import project
         values = [item(r) for r in feedback]
-        return {"items": [item(r) for r in collections], "feedback": values, "usage_matches": project(self.store, doc_id, values, self.lexicon)}
+        items = [item(r) for r in collections]
+        current = self.store.query_one("SELECT version,blocks FROM wr_content WHERE doc_id=?", (doc_id,))
+        if current:
+            from wise_reader.pdf.text_normalization import whitespace_anchor
+            revisions = {}
+            blocks = json.loads(current["blocks"])
+            for saved in items:
+                anchor = saved["anchor"]
+                version = anchor["version"]
+                if version == current["version"] or not anchor.get("pdf_source"):
+                    continue
+                if version not in revisions:
+                    prior = self.store.query_one("SELECT blocks FROM wr_pdf_revision WHERE doc_id=? AND revision=?",
+                                                 (doc_id, version))
+                    revisions[version] = json.loads(prior["blocks"]) if prior else []
+                if mapped := whitespace_anchor(anchor, revisions[version], blocks, current["version"]):
+                    saved["display_anchor"] = mapped
+        return {"items": items, "feedback": values, "usage_matches": project(self.store, doc_id, values, self.lexicon)}
 
     def source(self, record_id):
         saved = item(self.row(record_id))

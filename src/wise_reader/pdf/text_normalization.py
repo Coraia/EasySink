@@ -12,6 +12,7 @@ import math
 import re
 import sqlite3
 import unicodedata
+from bisect import bisect_left
 from contextlib import closing
 from pathlib import Path
 
@@ -258,12 +259,89 @@ def verified_mapping(before, after):
         return False
 
 
-def reading_position(anchor, old_blocks, new_blocks, version, book_id, source_sha256):
-    """Prove a position, not a quotation, using retained text and deletion edits.
+def without_whitespace(text):
+    return ''.join(char for char in text if not char.isspace())
 
-    Inside a removed separator, land at its surviving left boundary. Reject
-    incomplete UTF-16 characters and ambiguous/missing source evidence.
-    """
+
+def whitespace_pages(old_blocks, new_blocks):
+    def signatures(blocks):
+        pages = {}
+        for block in blocks:
+            source = block.get('source', {})
+            pages.setdefault(source.get('page_number'), []).append(
+                (block['id'], block['type'], source.get('bbox'), without_whitespace(block['text'])))
+        return pages
+
+    old, new = signatures(old_blocks), signatures(new_blocks)
+    return {page for page, signature in old.items() if new.get(page) == signature}
+
+
+def whitespace_offsets(old, new, start, end):
+    old_chars = [i for i, char in enumerate(old) if not char.isspace()]
+    new_chars = [i for i, char in enumerate(new) if not char.isspace()]
+    if [old[i] for i in old_chars] != [new[i] for i in new_chars]:
+        return None
+    left = bisect_left(old_chars, start)
+    right = bisect_left(old_chars, end)
+    if start == end:
+        offset = new_chars[left] if left < len(new_chars) else len(new)
+        return offset, offset
+    if left == right:
+        return None
+    return new_chars[left], new_chars[right - 1] + 1
+
+
+def whitespace_anchor(anchor, old_blocks, new_blocks, version):
+    if anchor['version'] == version or anchor.get('kind') == 'image':
+        return None
+    before = {b['id']: b for b in old_blocks}
+    after = {b['id']: (i, b) for i, b in enumerate(new_blocks)}
+    pages = whitespace_pages(old_blocks, new_blocks)
+    segments = []
+    previous = None
+    parts = anchor.get('segments') or [anchor]
+    for i, part in enumerate(parts):
+        block_id = part['block_id']
+        a = before.get(block_id)
+        source = part.get('pdf_source')
+        if (not a or block_id not in after or not source or not source.get('source_sha256')
+                or source.get('page_number') not in pages):
+            return None
+        index, b = after[block_id]
+        if previous is not None and index != previous + 1:
+            return None
+        previous = index
+        if any(source.get(key) != block['source'].get(key)
+               for block in (a, b) for key in ('source_sha256', 'book_id', 'page_number', 'bbox')):
+            return None
+        if a['type'] != b['type']:
+            return None
+        old, new = a['text'], b['text']
+        encoded = old.encode('utf-16-le')
+        try:
+            start, end = (len(encoded[:part[key] * 2].decode('utf-16-le')) for key in ('start', 'end'))
+        except UnicodeError:
+            return None
+        if not 0 <= part['start'] < part['end'] <= len(encoded) // 2 or old[start:end] != part['quote']:
+            return None
+        if old != new:
+            offsets = whitespace_offsets(old, new, start, end)
+            if offsets is None:
+                return None
+            start, end = offsets
+            if i and part['start'] == 0:
+                start = 0
+            if i + 1 < len(parts) and part['end'] == len(encoded) // 2:
+                end = len(new)
+        segments.append({**part, 'start': _u16(new[:start]), 'end': _u16(new[:end]),
+                         'quote': new[start:end], 'prefix': new[max(0, start - 40):start],
+                         'suffix': new[end:end + 40], 'pdf_source': {**b['source'], 'revision': version}})
+    return {**anchor, **segments[0], 'version': version, 'quote': '\n\n'.join(p['quote'] for p in segments),
+            'segments': segments if anchor.get('segments') else [], 'projection': None, 'projection_gaps': []}
+
+
+def reading_position(anchor, old_blocks, new_blocks, version, book_id, source_sha256):
+    """Prove a position using retained source text, without adopting a quotation."""
     try:
         if (anchor.get('segments') or anchor.get('kind') == 'image'
                 or not source_sha256):
@@ -290,17 +368,22 @@ def reading_position(anchor, old_blocks, new_blocks, version, book_id, source_sh
         # decode is strict: an offset between surrogate halves is not a position.
         start = len(old.encode('utf-16-le')[:offset * 2].decode('utf-16-le'))
         if old != new:
-            if not verified_mapping(before, after):
+            spaces = whitespace_offsets(old, new, start, start) if (
+                source['page_number'] in whitespace_pages(old_blocks, new_blocks)) else None
+            if spaces is not None:
+                start = spaces[0]
+            elif not verified_mapping(before, after):
                 return None
-            removed = 0
-            mapped = start
-            for edit in after['normalization']['edits']:
-                lo, hi = edit['old_cp']
-                if start >= hi:
-                    removed += hi - lo
-                elif start > lo:
-                    mapped = lo
-            start = mapped - removed
+            else:
+                removed = 0
+                mapped = start
+                for edit in after['normalization']['edits']:
+                    lo, hi = edit['old_cp']
+                    if start >= hi:
+                        removed += hi - lo
+                    elif start > lo:
+                        mapped = lo
+                start = mapped - removed
         offset = _u16(new[:start])
         return {'version': version, 'block_id': after['id'], 'start': offset,
                 'end': offset, 'kind': 'text', 'quote': '',

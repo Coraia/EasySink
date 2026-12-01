@@ -11,7 +11,7 @@ from wise_reader.app import create_app
 from wise_reader.page_translation import BlockRef, align_batch, source_units
 from wise_reader.pdf.prose import PDFProse, Paragraph, SourceBlock
 from wise_reader.pdf.representation import build_representation
-from wise_reader.pdf.text_normalization import normalize_block, verified_mapping
+from wise_reader.pdf.text_normalization import normalize_block, reading_position, verified_mapping, whitespace_anchor
 from wise_reader.pdf_lab.worker import worker_python
 from wise_reader.reading_assist import projected_anchor, source_ranges
 
@@ -57,6 +57,27 @@ def test_native_spacing_needs_both_lexical_and_geometry_evidence():
     source = digital_block("The team kept the tools p", "repared.")
     source["source"].pop("glyphs")
     assert normalize_block(source) == (source["text"], None)
+
+
+@pytest.mark.parametrize("before,after,old_quote,new_quote,old_offset,new_offset", [
+    ("😀 realexistence.", "😀 real existence.", "realexistence", "real existence", 7, 8),
+    ("😀 real existence.", "😀 realexistence.", "real existence", "realexistence", 8, 7),
+])
+def test_retained_whitespace_proof_maps_utf16_ranges(before, after, old_quote, new_quote, old_offset, new_offset):
+    source = {"source_sha256": "original", "book_id": 1, "page_number": 1, "bbox": [0, 0, 20, 20]}
+    block = {"id": "body", "type": "paragraph", "source": source}
+    old, new = [{**block, "text": before}], [{**block, "text": after}]
+    anchor = {"version": "old", "block_id": "body", "pdf_source": source,
+              "quote": old_quote, "start": 3, "end": 3 + len(old_quote)}
+    mapped = whitespace_anchor(anchor, old, new, "new")
+    assert (mapped["version"], mapped["start"], mapped["end"], mapped["quote"]) == (
+        "new", 3, 3 + len(new_quote), new_quote)
+    position = reading_position({**anchor, "start": old_offset}, old, new, "new", 1, "original")
+    assert position["start"] == position["end"] == new_offset
+    new[0]["text"] = after.replace(".", "!")
+    assert whitespace_anchor(anchor, old, new, "new") is None
+    assert reading_position(anchor, old, new, "new", 1, "original") is None
+    assert whitespace_anchor({**anchor, "start": 1}, old, [{**block, "text": after}], "new") is None
 
 
 def source_page(number, header, footer, *rows):
@@ -266,6 +287,91 @@ def test_real_import_preserves_literal_spaces_in_tightly_spaced_text(digital_wor
         doc_id = book["pdf"]["reading_doc_id"]
         doc = client.get(f"/api/documents/{doc_id}").raise_for_status().json()
         assert [block["text"] for block in doc["blocks"]] == ["Some words  have two spaces."]
+
+
+@pytest.mark.parametrize("method,legacy,automatic", [
+    ("digital_text", "Somewords havetwospaces.", True),
+    ("digital_text", "Different words have two spaces.", False),
+    ("docling_ocr", "Somewords havetwospaces.", False),
+])
+def test_startup_only_upgrades_legacy_whitespace_and_reattaches_marks(
+        digital_worker, monkeypatch, method, legacy, automatic):
+    app = create_app()
+    pdf = app.state.pdf
+    source_id = None
+
+    def legacy_result(workers):
+        result = workers.result
+
+        def read(source, *args, **kwargs):
+            value = result(source, *args, **kwargs)
+            for page in value["pages"]:
+                if source_id is not None and page["conversion_task_id"] != source_id:
+                    continue
+                page.pop("literal_spaces_preserved", None)
+                page.update(extraction_method=method, text=legacy)
+                page["blocks"][0]["text"] = legacy
+            return value
+        monkeypatch.setattr(workers, "result", read)
+
+    legacy_result(pdf.workers)
+    with TestClient(app) as client:
+        book = import_pdf(client, "literal-spaces", 1)
+        source_id = book["task"]["id"]
+        book_id, doc_id = book["book_id"], book["pdf"]["reading_doc_id"]
+        path = f"/api/documents/{doc_id}"
+        old = client.get(path).raise_for_status().json()
+        block = old["blocks"][0]
+        assert block["text"] == legacy
+        quote = legacy.removesuffix(".")
+        anchor = {"version": old["version"], "block_id": block["id"], "pdf_source": block["source"],
+                  "start": 0, "end": len(quote), "quote": quote}
+        client.post("/api/notes", json={"doc_id": doc_id, "anchor": anchor, "quote": quote,
+                                      "body": "Retain me"}).raise_for_status()
+        client.post("/api/collections", json={"doc_id": doc_id, "kind": "excerpt",
+                                             "anchor": anchor}).raise_for_status()
+        word = {**anchor, "quote": "spaces", "start": legacy.index("spaces"),
+                "end": legacy.index("spaces") + len("spaces")}
+        client.post("/api/collections", json={"doc_id": doc_id, "kind": "word",
+                                             "anchor": word}).raise_for_status()
+    app = create_app()
+    pdf = app.state.pdf
+    legacy_result(pdf.workers)
+    with TestClient(app) as client:
+        async def upgraded():
+            await pdf.space_upgrade
+
+        client.portal.call(upgraded)
+        current = client.get(path).raise_for_status().json()
+        if not automatic:
+            assert [(b["id"], b["text"]) for b in current["blocks"]] == [(block["id"], legacy)]
+            assert current["version"] == old["version"]
+            tasks = pdf.originals.tasks(pdf.mapping(book_id)["source_id"])
+            automatic_tasks = [t for t in tasks if t["metrics"].get("space_upgrade")]
+            assert [t["engine"] for t in automatic_tasks] == ([] if method == "docling_ocr" else ["digital"])
+            return
+        assert current["blocks"][0]["text"] == "Some words  have two spaces."
+        assert current["version"] != old["version"]
+        retained = pdf.store.query_one("SELECT text FROM wr_pdf_revision WHERE doc_id=? AND revision=?",
+                                       (doc_id, old["version"]))
+        assert retained["text"] == legacy
+        note, = client.get(f"/api/notes?doc_id={doc_id}").raise_for_status().json()
+        assert note["quote"] == "Some words  have two spaces"
+        assert note["anchor"]["version"] == current["version"]
+        state = client.get(f"/api/collections/state/{doc_id}").raise_for_status().json()
+        assert {i["kind"] for i in state["items"]} == {"excerpt", "word"}
+        for item in state["items"]:
+            assert item["anchor"]["version"] == old["version"]
+            assert item["display_anchor"]["version"] == current["version"]
+            assert item["display_anchor"]["quote"] == (note["quote"] if item["kind"] == "excerpt" else "spaces")
+            resolved = client.get(f"/api/collections/{item['id']}/source").raise_for_status().json()
+            assert resolved["anchor"]["version"] == current["version"]
+        position = client.post(f"/api/pdf/documents/{doc_id}/resume-position",
+            json={"anchor": {**anchor, "start": legacy.index("spaces")}, "version": current["version"]})
+        assert position.raise_for_status().json()["anchor"]["start"] == current["blocks"][0]["text"].index("spaces")
+        override = f"/api/pdf/documents/{doc_id}/prose-override"
+        client.post(override, json={"revision": current["version"], "block_id": current["blocks"][0]["id"],
+                                   "action": "body"}).raise_for_status()
 
 
 def test_real_import_repairs_line_breaks_and_accepts_local_override(digital_worker):

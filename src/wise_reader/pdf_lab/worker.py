@@ -484,7 +484,7 @@ class LocalWorkers:
         job.add_done_callback(lambda done, tid=task_id: self.jobs.pop(tid, None)
                               if self.jobs.get(tid) is done else None)
 
-    async def start(self, book: dict, engine: str, start: int, end: int, force: bool = False):
+    async def start(self, book: dict, engine: str, start: int, end: int, force: bool = False, *, space_upgrade=False):
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= book["page_count"]:
             return None, {"code": "invalid_page_range", "message": "Conversion range must use valid source pages."}
         if engine == "omarchy" and (start, end) != (1, book["page_count"]):
@@ -504,10 +504,10 @@ class LocalWorkers:
             for old in reversed(self.store.tasks(book["id"])):
                 same = (old["engine"], old["start_page"], old["end_page"]) == (engine, start, end)
                 if old["state"] in ACTIVE_STATES:
-                    if same and not force:
+                    if same and not force and not old["metrics"].get("space_upgrade"):
                         return old, None
                     return None, {"code": "task_conflict", "message": "This book already has an active local task."}
-                if same and not force and old["state"] in {"paused", "cancelled", "completed"}:
+                if same and not force and not old["metrics"].get("space_upgrade") and old["state"] in {"paused", "cancelled", "completed"}:
                     if engine == 'mineru_source':
                         try:
                             previous_config = load_json(self.store.output(old) / 'result.json').get('configuration_identity')
@@ -528,10 +528,10 @@ class LocalWorkers:
                     return self.store.task(old["id"]), None
             current_book = self.store.book(book["id"])
             initial = self.store.task(current_book["latest_task_id"])
-            if not force and initial["state"] == "preparing" and (start, end) == (1, book["page_count"]):
+            if not force and not space_upgrade and initial["state"] == "preparing" and (start, end) == (1, book["page_count"]):
                 task = self.store.update(initial["id"], state="queued", engine=engine, error=None)
             else:
-                task = self.store.new_task(book, engine, start, end)
+                task = self.store.new_task(book, engine, start, end, space_upgrade=space_upgrade)
             self.schedule(task["id"])
             return task, None
 

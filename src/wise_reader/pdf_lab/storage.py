@@ -117,15 +117,17 @@ class LabStore:
         book = self.book(book_id)
         return book, self.task(book["latest_task_id"]), reused
 
-    def new_task(self, book: dict, engine: str, start: int, end: int):
+    def new_task(self, book: dict, engine: str, start: int, end: int, *, space_upgrade=False):
         now, task_id = time.time(), uuid.uuid4().hex
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""INSERT INTO tasks
-                (id, book_id, state, engine, start_page, end_page, created_at, updated_at)
-                VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)""",
-                       (task_id, book["id"], engine, start, end, now, now))
-            db.execute("UPDATE books SET latest_task_id = ? WHERE id = ?", (task_id, book["id"]))
+                (id, book_id, state, engine, start_page, end_page, created_at, updated_at, metrics)
+                VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
+                       (task_id, book["id"], engine, start, end, now, now,
+                        json.dumps({"space_upgrade": True} if space_upgrade else {})))
+            if not space_upgrade:
+                db.execute("UPDATE books SET latest_task_id = ? WHERE id = ?", (task_id, book["id"]))
         return self.task(task_id)
 
     def select_task(self, book_id: str, task_id: str):

@@ -43,6 +43,53 @@ async function importPDF(request, name, count) {
   return book();
 }
 
+test("a refreshed PDF edition paints reattached notes and collection marks", async ({page, request}) => {
+  const book = await importPDF(request, "literal-spaces", 1);
+  const docId = book.pdf.reading_doc_id;
+  const path = `/api/documents/${docId}`;
+  const doc = await (await request.get(path)).json();
+  const block = doc.blocks[0];
+  const oldText = "Somewords havetwospaces.";
+  const oldVersion = "a".repeat(64);
+  const anchor = (version, text, quote) => ({version, block_id: block.id, quote,
+    start: text.indexOf(quote), end: text.indexOf(quote) + quote.length, pdf_source: block.source});
+  let upgraded = false;
+  await page.route(new RegExp(`${path}(?:\\?|$)`), async route => {
+    if (upgraded) return route.continue();
+    const response = await route.fetch();
+    const value = await response.json();
+    value.version = oldVersion;
+    value.pdf.revision = oldVersion;
+    value.blocks[0].text = oldText;
+    await route.fulfill({response, json: value});
+  });
+  await page.route(/\/api\/pdf\/books\/\d+$/, async route => {
+    const response = await route.fetch();
+    if (upgraded) return route.fulfill({response});
+    const value = await response.json();
+    value.pdf.revision = oldVersion;
+    await route.fulfill({response, json: value});
+  });
+  await page.route(/\/api\/notes\?/, route => {
+    const selected = upgraded ? anchor(doc.version, block.text, "Some words") :
+      anchor(oldVersion, oldText, "Somewords");
+    return route.fulfill({json: [{id: 1, doc_id: docId, body: "Keep this note", quote: selected.quote, anchor: selected}]});
+  });
+  await page.route(`**/api/collections/state/${docId}`, route => {
+    const saved = anchor(oldVersion, oldText, "havetwospaces");
+    const items = ["excerpt", "word"].map((kind, i) => ({id: i + 1, kind, anchor: saved,
+      ...(upgraded && {display_anchor: anchor(doc.version, block.text, kind === "word" ? "spaces" : "have two")})}));
+    return route.fulfill({json: {items, feedback: []}});
+  });
+  await read(page, docId);
+  await expect(page.locator("#article .note-marker").first()).toBeVisible();
+  upgraded = true;
+  await expect(page.locator("#article")).toContainText(/Some words\s+have two spaces/);
+  await expect(page.locator("#article .note-marker").first()).toBeVisible();
+  await expect(page.locator("#article .collections-mark-word").first()).toHaveText("spaces");
+  await expect(page.locator("#article .collections-mark-excerpt").first()).toHaveText(/have/);
+});
+
 test("PDF reader keeps furniture separate, restores roles, and aligns translation across source ranges", async ({page, request}) => {
   const book = await importPDF(request, "range-edge", 9);
   const [left, right] = book.pdf.ranges;
