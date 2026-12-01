@@ -31,6 +31,63 @@ def _enable_ai(c: TestClient, base_url: str = "http://127.0.0.1:19999/v1") -> No
     assert resp.status_code == 200
 
 
+def test_batch_is_partial_and_shares_single_sentence_cache(tmp_path, monkeypatch):
+    from wise_reader import reading_assist
+
+    c = _client(tmp_path, monkeypatch)
+    _enable_ai(c)
+    doc = c.post("/api/documents", json={
+        "title": "Batch grammar", "text": "A bird sings. 🐦 It waits. The notes fade. The air is still. This is omitted.",
+    }).json()
+    url = f"/api/documents/{doc['id']}"
+    block = c.get(url).json()["blocks"][0]
+    plan = c.post(url + "/grammar/plan", json={"block_ids": [block["id"]]}).json()
+    anchors = [item["anchor"] for item in plan["sentences"]]
+    assert len(anchors) == 5
+    calls = []
+
+    def analysis(item):
+        return {"summary": "结构", "nodes": [{
+            "id": "root", "parent": None, "label": "整句", "explanation": "主干",
+            "ranges": [{"first": 0, "last": len(item["tokens"]) - 1}],
+        }]}
+
+    async def fake_model(app, request, system, user, provider, diagnostic, **kwargs):
+        calls.append(user)
+        if user["task"] == "grammar-map":
+            return analysis(user)
+        by_id = {item["id"]: item for item in user["sentences"]}
+        assert list(by_id) == [1, 2, 3, 4]  # The first sentence is cached.
+        assert by_id[1]["preceding_context"] == "A bird sings."
+        invalid = analysis(by_id[2])
+        invalid["nodes"][0]["ranges"][0]["last"] = 200
+        return {"results": [
+            {"id": 3, "analysis": analysis(by_id[3])},
+            {"id": 2, "analysis": invalid},
+            {"id": 1, "analysis": analysis(by_id[1])},
+        ]}
+
+    monkeypatch.setattr(reading_assist, "model_json", fake_model)
+    solo = c.post(url + "/grammar", json={"anchor": anchors[0]}).raise_for_status().json()
+    body = {"anchors": anchors, "request_id": "batch-grammar"}
+    results = c.post(url + "/grammar/batch", json=body).raise_for_status().json()["results"]
+    assert results["0"]["assist"] == {**solo, "cached": True}
+    assert results["1"]["assist"]["payload"]["nodes"][0]["ranges"][0]["quote"] == anchors[1]["quote"]
+    assert results["1"]["assist"]["anchor"]["start"] == anchors[1]["start"]
+    assert "error" in results["2"]
+    assert results["3"]["assist"]["anchor"]["quote"] == anchors[3]["quote"]
+    assert "error" in results["4"]
+    assert c.post(url + "/grammar/batch", json={**body, "anchors": anchors * 2}).status_code == 422
+
+    # A manual analysis can reuse the batch record; cancelling the batch only
+    # removes its unretained records, not pre-existing or reused cache entries.
+    reused = c.post(url + "/grammar", json={"anchor": anchors[1]}).raise_for_status().json()
+    assert reused == {**results["1"]["assist"], "cached": True}
+    assert len(calls) == 2
+    c.delete(url + "/assist-requests/batch-grammar").raise_for_status()
+    assert [row["id"] for row in c.get(url + "/assists").json()] == [solo["id"], reused["id"]]
+
+
 def test_grammar_plan_splits_sentences_and_matches_assist_cache(tmp_path: Path, monkeypatch):
     c = _client(tmp_path, monkeypatch)
     _enable_ai(c)
@@ -277,4 +334,3 @@ def test_cross_sentence_and_cross_block_antecedent_resolution(tmp_path: Path, mo
     assert nodes2["ref-it-2"]["target_ranges"] == [
         {"block_id": blocks[0]["id"], "start": 0, "end": 12, "quote": "The doctrine"}
     ]
-
