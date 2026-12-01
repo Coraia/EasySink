@@ -260,6 +260,14 @@ def test_real_import_and_projection_across_reader_ranges(digital_worker, monkeyp
         assert plan["sentences"][0]["selection"]["block_id"] == tail["id"]
 
 
+def test_real_import_preserves_literal_spaces_in_tightly_spaced_text(digital_worker):
+    with TestClient(create_app()) as client:
+        book = import_pdf(client, "literal-spaces", 1)
+        doc_id = book["pdf"]["reading_doc_id"]
+        doc = client.get(f"/api/documents/{doc_id}").raise_for_status().json()
+        assert [block["text"] for block in doc["blocks"]] == ["Some words  have two spaces."]
+
+
 def test_real_import_repairs_line_breaks_and_accepts_local_override(digital_worker):
     with TestClient(create_app()) as client:
         book = import_pdf(client, "line-break", 1)

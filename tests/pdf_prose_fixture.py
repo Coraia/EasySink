@@ -11,7 +11,9 @@ AFTER = "to the laboratory for a second round of testing. The report arrived the
 
 def pdf_fixture(case):
     pages = []
-    if case == "line-break":
+    if case == "literal-spaces":
+        pages.append([(72, 650, 11, "Some words  have two spaces.")])
+    elif case == "line-break":
         rows = []
         for i, (left, right) in enumerate((
             ("Before the next trial the researchers carefully p", "repared the instruments."),
@@ -67,8 +69,9 @@ def pdf_fixture(case):
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"",
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
+    word_spacing = "-1.4 Tw " if case == "literal-spaces" else ""
     for rows in pages:
-        stream = "\n".join(f"BT /F1 {size} Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET" for x, y, size, s in rows).encode()
+        stream = "\n".join(f"BT /F1 {size} Tf {word_spacing}1 0 0 1 {x} {y} Tm ({s}) Tj ET" for x, y, size, s in rows).encode()
         index = len(objects) + 1
         kids.append(f"{index} 0 R")
         objects.extend([

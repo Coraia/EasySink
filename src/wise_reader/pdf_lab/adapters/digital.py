@@ -244,7 +244,8 @@ class DigitalAdapter:
             c['size'] = c['bottom'] - c['top']
             c['doctop'] = c['top']
             chars.append(c)
-        lines = chars_to_textmap(chars, layout=False, x_tolerance_ratio=.2).extract_text_lines(return_chars=True) if chars else []
+        lines = chars_to_textmap(chars, layout=False, x_tolerance_ratio=.2,
+                                 keep_blank_chars=True).extract_text_lines(return_chars=True) if chars else []
         return clipped, lines
 
     def raster_markers(self, page_number, images, lines, crop, width, height, covered):
