@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { enableAll, read, readerDefaults } from './reader-helpers.js';
+import { enableAll, focus, pageCount, pageIndex, read, readerDefaults, selectParagraph, tools } from './reader-helpers.js';
 
 for (const reflow of [false, true]) for (const precise of [true, false]) {
   test(`drag selection has one paint in ${reflow ? 'reflow' : 'plain'} layout with ${precise ? 'custom highlights' : 'word fallback'}`, async ({ page, request }) => {
@@ -90,3 +90,42 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     if (precise) expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
   });
 }
+
+test('selection survives reflow but does not come back after seeking away and back', async ({ page, request }) => {
+  await readerDefaults(page);
+  await page.addInitScript(() => localStorage.setItem('wr2:page-layout', JSON.stringify('double')));
+  await enableAll(request);
+  await request.patch('/api/profile', { data: { density: 0, vocab_size: 8000 } });
+  const quote = 'The reading window starts with a sentence that is easy to recognize.';
+  const text = [quote, ...Array.from({ length: 48 }, (_, index) =>
+    `Paragraph ${index + 1}. The story carries the meaning forward while the reader moves from one page to the next.`)].join('\n\n');
+  const doc = await (await request.post('/api/documents', { data: { title: 'Selection after restoring', text } })).json();
+  await read(page, doc.id);
+  await expect(page.locator('#article')).toHaveAttribute('data-layout', 'double');
+  expect(await pageCount(page)).toBeGreaterThan(2);
+  await selectParagraph(page);
+
+  const painted = () => page.evaluate(() =>
+    [...(CSS.highlights.get('reader-selection') || [])].map(range => range.toString()).join(''));
+  const menu = page.locator('#reading-selection');
+  await expect.poll(painted).toBe(quote);
+
+  const leaf = await page.locator('#article .page-leaf').first().elementHandle();
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await expect.poll(() => leaf.evaluate(node => node.isConnected)).toBe(false);
+  await expect.poll(painted).toBe(quote);
+  await expect(menu).toBeVisible();
+
+  const start = await pageIndex(page);
+  await tools(page, 'progress');
+  await page.locator('#reading-seek').fill('750');
+  await expect.poll(() => pageIndex(page)).toBeGreaterThan(start);
+  await page.locator('#seek-return').click();
+  await expect.poll(() => pageIndex(page)).toBe(start);
+  await focus(page);
+
+  await expect.poll(() => page.evaluate(() => CSS.highlights.get('reader-selection')?.size ?? 0)).toBe(0);
+  await expect(page.locator('#article .source-unit.is-selected')).toHaveCount(0);
+  await expect(menu).toBeHidden();
+  expect(await page.evaluate(() => getSelection().toString())).toBe('');
+});
