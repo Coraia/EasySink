@@ -264,3 +264,46 @@ test("turning a page keeps the three in-flight batches and reprioritizes only un
   ));
   expect(cancellations).toEqual([]);
 });
+
+test("retry resubmits only failed grammar sentences without turning off grammar mode", async ({
+  page,
+  request,
+}) => {
+  await enableAI(request);
+  const doc = await create(request,
+    "A bird sings. The wind settles. The sky clears. The sun rises. The waves recede. A sailor wakes.",
+  );
+  await read(page, doc.id);
+
+  let unavailable = true;
+  let failedQuotes;
+  const submitted = [];
+  await page.route("**/grammar/batch", async route => {
+    const quotes = route.request().postDataJSON().anchors.map(anchor => anchor.quote);
+    submitted.push(quotes);
+    if (unavailable && quotes.length === 5) {
+      failedQuotes = quotes;
+      await route.fulfill({ status: 502, json: { detail: "Provider unavailable" } });
+    } else {
+      await route.continue();
+    }
+  });
+  const before = (await grammarCalls(request)).length;
+  const toggle = page.locator("[data-grammar-mode-toggle]");
+  const status = page.locator("[data-grammar-mode-status]");
+  const retry = page.getByRole("button", { name: "重试失败项" });
+  await toggle.click();
+  await expect(status).toContainText("1/6（5 失败）");
+  await expect(retry).toBeVisible();
+  expect(submitted).toHaveLength(2);
+
+  unavailable = false;
+  await retry.click();
+  await expect(status).toContainText("已就绪 6/6");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(retry).toBeHidden();
+  expect(submitted.slice(2)).toEqual([failedQuotes]);
+  const calls = (await grammarCalls(request)).slice(before);
+  expect(calls.map(call => call.sentences.length)).toEqual([1, 5]);
+  expect(new Set(calls.flatMap(call => call.sentences.map(item => item.source))).size).toBe(6);
+});
