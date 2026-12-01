@@ -216,20 +216,20 @@ def unique_quote(store, doc_id, saved, version, blocks):
 
 
 def normalized_snapshot(store, doc_id, saved, version, blocks):
-    """Map a single unchanged range using retained old text and explicit edits.
-
-    This produces a read-only return anchor, never modifies the saved snapshot or
-    copies its explanation/feedback to another version. Multi-block ranges retain
-    the existing conservative fallback rather than guessing across missing pages.
-    """
+    """Map a retained range without changing its saved snapshot or explanation."""
     old_anchor = saved["anchor"]
-    if old_anchor.get("segments") or not exists(store, "wr_pdf_revision"):
+    if not exists(store, "wr_pdf_revision"):
         return None
     retained = store.query_one("SELECT blocks FROM wr_pdf_revision WHERE doc_id=? AND revision=?",
                                (doc_id, old_anchor.get("version")))
     if not retained:
         return None
     old_blocks = json.loads(retained["blocks"])
+    from .pdf.text_normalization import verified_mapping, whitespace_anchor
+    if mapped := whitespace_anchor(old_anchor, old_blocks, blocks, version):
+        return validate(store, doc_id, Anchor.model_validate(mapped))
+    if old_anchor.get("segments"):
+        return None
     previous = [b for b in old_blocks if b["id"] == old_anchor.get("block_id")]
     current = [b for b in blocks if b["id"] == old_anchor.get("block_id")]
     if len(previous) != 1 or len(current) != 1:
@@ -245,7 +245,6 @@ def normalized_snapshot(store, doc_id, saved, version, blocks):
         return None
     normalization = after.get("normalization")
     if normalization is not None:
-        from .pdf.text_normalization import verified_mapping
         if not verified_mapping(before, after):
             return None
         if any(start < hi and end > lo for lo, hi in (c["old_cp"] for c in normalization["changes"])):

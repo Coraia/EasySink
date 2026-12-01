@@ -70,7 +70,13 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
             sql += " WHERE n.doc_id = ?"
             params = (doc_id,)
         rows = ctx.store.query(sql + " ORDER BY n.id DESC", params)
-        return [{**with_anchor(ctx.store, "note", r), "source_available": bool(r["source_available"])} for r in rows]
+        notes = [{**with_anchor(ctx.store, "note", r), "source_available": bool(r["source_available"])} for r in rows]
+        pdf = getattr(app.state, "pdf", None)
+        if pdf:
+            for note in notes:
+                if anchor := pdf.note_anchor(note["doc_id"], note["anchor"]):
+                    note.update(anchor=anchor, quote=anchor["quote"])
+        return notes
 
     @router.post("/api/notes")
     def add_note(body: NoteIn):

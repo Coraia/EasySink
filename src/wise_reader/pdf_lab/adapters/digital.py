@@ -320,7 +320,8 @@ class DigitalAdapter:
         result = {'page_number': page_number, 'width': width, 'height': height, 'text': '', 'blocks': [],
                   'rotation': page.rotation, 'crop_box': raw_crop, 'media_box': media,
                   'coordinate_space': 'rotated_crop_top_left', 'extraction_method': 'digital_text',
-                  'quality_state': 'candidate', 'warnings': [], 'non_content_objects': []}
+                  'quality_state': 'candidate', 'warnings': [], 'non_content_objects': [],
+                  'literal_spaces_preserved': True}
         blocks = result['blocks']
         def append(kind, text, bbox, asset=None, **extra):
             blocks.append({'id': f'p{page_number:06d}-b{len(blocks)+1:05d}', 'type': kind, 'text': text,

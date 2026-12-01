@@ -19,12 +19,13 @@ export function createMarkPainter(reader) {
   const set = (items) => {
     byBlock = new Map();
     for (const item of items) {
-      if (item.anchor?.kind === "image") continue;
-      for (const part of anchorSegments(item.anchor)) {
+      const anchor = item.display_anchor || item.anchor;
+      if (anchor?.kind === "image") continue;
+      for (const part of anchorSegments(anchor)) {
         if (!byBlock.has(part.block_id)) byBlock.set(part.block_id, []);
         byBlock
           .get(part.block_id)
-          .push({ ...part, version: item.anchor.version, kind: item.kind });
+          .push({ ...part, version: anchor.version, kind: item.kind });
       }
     }
     revision++;

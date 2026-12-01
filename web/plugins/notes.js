@@ -162,6 +162,14 @@ export class ReaderNotes {
     r.scope.on(this.back, "click", () => this.returnToSource());
     r.scope.cleanup(noteStore.subscribe((entry) => this.changed(entry)));
     r.on("draw", () => this.paint());
+    let version = r.doc.version;
+    r.on("pdf-prose", () => {
+      if (r.doc.version === version) return;
+      version = r.doc.version;
+      this.reload().catch(error => {
+        if (error.name !== "AbortError") r.status(error.message);
+      });
+    });
     r.scope.on($("#article"), "click", (ev) => {
       const marker = ev.target.closest("[data-open-note-block]");
       if (marker) {

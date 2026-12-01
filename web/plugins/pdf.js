@@ -956,9 +956,22 @@ class PDFReading {
         JSON.stringify(a.source.bbox) !== JSON.stringify(b.source.bbox) ||
         !Number.isInteger(anchor.start) || anchor.start < 0 || anchor.start > a.text.length ||
         !boundary(a.text, anchor.start)) return null;
-    if (a.text === b.text) return {version: doc.version, block_id: b.id,
-      start: anchor.start, end: anchor.start, kind: "text", quote: "",
-      ratio: anchor.ratio, pdf_source: {...b.source, revision: doc.version}};
+    let start = anchor.start;
+    const letters = /[^\p{White_Space}\u001c-\u001f]/gu;
+    const oldChars = a.text.match(letters) || [];
+    const newChars = [...b.text.matchAll(letters)];
+    const page = a.source.page_number;
+    const pageText = edition => edition.blocks.filter(block => block.source?.page_number === page)
+      .map(block => [block.id, block.type, block.source.bbox, (block.text.match(letters) || []).join("")]);
+    if (a.text === b.text || (oldChars.join("") === newChars.map(match => match[0]).join("") &&
+        JSON.stringify(pageText(old)) === JSON.stringify(pageText(doc)))) {
+      if (a.text !== b.text) {
+        const index = (a.text.slice(0, start).match(letters) || []).length;
+        start = newChars[index]?.index ?? b.text.length;
+      }
+      return {version: doc.version, block_id: b.id, start, end: start, kind: "text", quote: "",
+        ratio: anchor.ratio, pdf_source: {...b.source, revision: doc.version}};
+    }
     if (!map || map.version !== "pdf-line-wrap-v1" ||
         !Array.isArray(map.edits) || !map.edits.length ||
         a.source?.source_sha256 !== old.pdf.source_sha256 ||
@@ -967,7 +980,7 @@ class PDFReading {
         JSON.stringify(a.source.bbox) !== JSON.stringify(b.source.bbox) ||
         a.text.length !== map.old_length_utf16 || b.text.length !== map.new_length_utf16 ||
         !Number.isInteger(anchor.start) || anchor.start < 0 || anchor.start > a.text.length) return null;
-    let cursor = 0, text = "", removed = 0, start = anchor.start;
+    let cursor = 0, text = "", removed = 0;
     for (const edit of map.edits) {
       const [lo, hi] = edit.old_utf16 || [];
       if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < cursor ||

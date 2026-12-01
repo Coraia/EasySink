@@ -17,7 +17,7 @@ from wise_reader.store import _now
 
 from .representation import build_representation
 from .prose import RANGE_PAGES
-from .text_normalization import intersects_change
+from .text_normalization import intersects_change, reading_position, whitespace_anchor, whitespace_pages, without_whitespace
 from .formulas import FormulaService
 from .enhancements import EnhancementService
 from .enhancement_publication import prepare_page as prepare_enhancement_page
@@ -38,6 +38,7 @@ class PDFModule:
         self.control_lock = asyncio.Lock()
         self.watcher = None
         self.retained_replay = None
+        self.space_upgrade = None
         self.closing = False
         self.started = False
         self.pending_repairs = {}
@@ -153,6 +154,59 @@ class PDFModule:
             self.retained_replay = asyncio.create_task(self.replay_retained_ranges(retained_ranges))
             self.retained_replay.add_done_callback(self.report_retained_replay)
         self.watcher = asyncio.create_task(self.watch_processing())
+        if self.enabled():
+            self.space_upgrade = asyncio.create_task(self.upgrade_spaces())
+            self.space_upgrade.add_done_callback(self.report_retained_replay)
+
+    async def upgrade_spaces(self):
+        if self.retained_replay:
+            await asyncio.shield(self.retained_replay)
+        scopes = self.store.query("""SELECT r.*, b.source_id FROM wr_pdf_range r
+            JOIN wr_pdf_book b ON b.book_id=r.book_id WHERE b.lifecycle='active'
+            ORDER BY r.published_at DESC""")
+        for scope in scopes:
+            if self.closing or not self.enabled():
+                return
+            source = self.originals.book(scope["source_id"])
+            mapping = self.mapping(scope["book_id"])
+            tasks = self.originals.tasks(source["id"])
+            if any(t["state"] in {"queued", "running"} for t in tasks):
+                continue
+            attempted = {n for t in tasks if t["metrics"].get("space_upgrade") and t["state"] == "completed"
+                         for n in range(t["start_page"], t["end_page"] + 1)}
+            numbers = await asyncio.to_thread(self.legacy_digital_pages, source, scope)
+            ranges = []
+            for number in sorted(numbers - attempted):
+                if ranges and ranges[-1][1] == number - 1:
+                    ranges[-1] = (ranges[-1][0], number)
+                else:
+                    ranges.append((number, number))
+            for first, last in ranges:
+                async with self.control_lock:
+                    if self.closing or not self.enabled() or self.mapping(scope["book_id"]) != mapping:
+                        break
+                    task, failure = await self.workers.start(source, "digital", first, last, force=True, space_upgrade=True)
+                    if failure:
+                        if failure["code"] != "task_conflict":
+                            log.warning("PDF spacing upgrade unavailable: %s", failure["message"])
+                        break
+                    self._bind_task(mapping, task)
+                    job = self.workers.jobs[task["id"]]
+                await asyncio.shield(job)
+                await self.publish_range(task["id"], first, expected_generation=mapping["generation"])
+
+    def legacy_digital_pages(self, source, scope):
+        rows = self.store.query("""SELECT page_number,task_id FROM wr_pdf_page
+            WHERE book_id=? AND page_number BETWEEN ? AND ?""",
+            (scope["book_id"], scope["start_page"], scope["end_page"]))
+        eligible = set()
+        for task_id in {r["task_id"] for r in rows}:
+            numbers = {r["page_number"] for r in rows if r["task_id"] == task_id}
+            result = self.workers.result(source, min(numbers), max(numbers), task_ids={task_id})
+            eligible.update(p["page_number"] for p in result["pages"] if p["page_number"] in numbers
+                            and p.get("extraction_method") == "digital_text"
+                            and not p.get("literal_spaces_preserved"))
+        return eligible
 
     async def replay_retained_ranges(self, ranges):
         for task_id, number, generation in ranges:
@@ -180,6 +234,9 @@ class PDFModule:
 
     async def close(self):
         self.closing = True
+        if self.space_upgrade:
+            self.space_upgrade.cancel()
+            await asyncio.gather(self.space_upgrade, return_exceptions=True)
         if self.watcher:
             self.watcher.cancel()
             await asyncio.gather(self.watcher, return_exceptions=True)
@@ -278,7 +335,6 @@ class PDFModule:
 
     def resume_position(self, doc_id, anchor, version):
         """Read-only cold resume proof; never updates semantic saved references."""
-        from .text_normalization import reading_position
         scope = self.store.query_one("SELECT * FROM wr_pdf_range WHERE doc_id=?", (doc_id,))
         current = self.store.query_one("SELECT version,blocks FROM wr_content WHERE doc_id=?", (doc_id,))
         if not scope or not current or current['version'] != version:
@@ -298,6 +354,16 @@ class PDFModule:
                                     scope['book_id'], source['file_sha256'])
         except (ValueError, TypeError):
             return None
+
+    def note_anchor(self, doc_id, anchor):
+        if not anchor or not anchor.get('pdf_source'):
+            return None
+        row = self.store.query_one(
+            "SELECT r.blocks AS old_blocks,c.blocks,c.version FROM wr_pdf_revision r"
+            " JOIN wr_content c ON c.doc_id=r.doc_id WHERE r.doc_id=? AND r.revision=? AND r.revision<>c.version",
+            (doc_id, anchor['version']))
+        if row:
+            return whitespace_anchor(anchor, json.loads(row['old_blocks']), json.loads(row['blocks']), row['version'])
 
     def prepare_document(self, doc_id):
         # Background publication prepared lexical analysis before the short commit.
@@ -456,6 +522,8 @@ class PDFModule:
                 ledger = ledger_by_page.get(number)
                 if ledger and ledger["task_id"] == task_id:
                     pages[number] = page
+        upgrades = {}
+        upgrading = override is None and candidate["metrics"].get("space_upgrade")
         for page in results[candidate["id"]]["pages"] if override is None else ():
             number = page["page_number"]
             if not start <= number <= end:
@@ -465,12 +533,16 @@ class PDFModule:
                            > self.enhancements.task_intent_time(candidate)):
                 continue  # resumed base work cannot replace a newer localized result
             if (page["blocks"] or page["text"].strip()) and page.get("quality_state") != "rejected":
-                pages[number] = page
+                if upgrading:
+                    previous = pages.get(number)
+                    if previous and self.space_upgrade_matches(previous, page):
+                        upgrades[number] = page
+                else:
+                    pages[number] = page
         if any(start <= n <= end and n not in pages for n in ledger_by_page):
             raise ValueError("Previously accepted source-page material is unavailable; prior reader content retained.")
-        result = {"pages": [pages[n] for n in sorted(pages)]}
         prefix = f"/api/pdf-lab/books/{source['id']}/"
-        for page in result["pages"]:
+        for page in [*pages.values(), *upgrades.values()]:
             for block in page["blocks"]:
                 # Inline formulas are registered task assets just like figures.
                 # Rewrite only the declared resources, never arbitrary strings.
@@ -492,11 +564,54 @@ class PDFModule:
                 overrides.pop(key, None)
             else:
                 overrides[key] = override[3]
-        text, blocks, revision = build_representation(result["pages"], mapping["book_id"],
-            source["file_sha256"], (start, end), source["page_count"], overrides)
-        return text, blocks, revision, [(p["page_number"], p["conversion_task_id"]) for p in result["pages"]
+        def project():
+            return build_representation([pages[n] for n in sorted(pages)], mapping["book_id"],
+                source["file_sha256"], (start, end), source["page_count"], overrides)
+        text, blocks, revision = project()
+        if upgrading:
+            current = self.store.query_one("""SELECT c.blocks FROM wr_content c
+                JOIN wr_pdf_range r ON r.doc_id=c.doc_id WHERE r.book_id=? AND r.start_page=?""",
+                (mapping["book_id"], start))
+            if not current:
+                return "", [], "", []
+            old = json.loads(current["blocks"])
+            adopted = False
+            def page_text(edition, number, *, outside=False):
+                return [(b["id"], b["text"]) for b in edition
+                        if (b["source_page"] != number) == outside]
+
+            if [(b["id"], b["text"]) for b in blocks] != [(b["id"], b["text"]) for b in old]:
+                return "", [], "", []
+            for number, page in upgrades.items():
+                previous = pages[number]
+                if any(key[0] == number for key in overrides):
+                    continue
+                pages[number] = page
+                projected = project()
+                new = projected[1]
+                if (not {b["source_page"] for b in [*old, *new]} <= whitespace_pages(old, new)
+                        or page_text(blocks, number, outside=True) != page_text(new, number, outside=True)
+                        or page_text(old, number) == page_text(new, number)):
+                    pages[number] = previous
+                    continue
+                adopted = True
+                text, blocks, revision = projected
+            if not adopted:
+                return "", [], "", []
+        return text, blocks, revision, [(p["page_number"], p["conversion_task_id"]) for p in
+            (pages[n] for n in sorted(pages))
             if start <= p["page_number"] <= end and (p["blocks"] or p["text"].strip())
             and p.get("quality_state") != "rejected"]
+
+    @staticmethod
+    def space_upgrade_matches(previous, current):
+        if (previous.get("extraction_method") != "digital_text" or previous.get("literal_spaces_preserved")
+                or current.get("extraction_method") != "digital_text" or not current.get("literal_spaces_preserved")):
+            return False
+        def signature(page):
+            return [(b.get("id"), b["type"], b["source"]["bbox"], without_whitespace(b.get("text", "")), b.get("asset"))
+                    for b in [*page["blocks"], *page.get("non_content_objects", [])]]
+        return signature(previous) == signature(current)
 
     async def publish_range(self, task_id, page_number, retained=False, *, expected_generation=None,
                             publication_guard=None, override=None, expected_revision=None):
@@ -526,6 +641,8 @@ class PDFModule:
                     return 'stale'
             if task['state'] in {'queued', 'preparing'}:
                 return 'deferred'
+            if task["metrics"].get("space_upgrade") and task["state"] != "completed":
+                return 'done'
             if task['state'] not in allowed:
                 return 'stale'
             source = self.originals.book(task["book_id"])
@@ -583,9 +700,9 @@ class PDFModule:
         if failure and failure["task_id"] == task_id and failure["start_page"] == start:
             self.bridge_errors.pop(book_id, None)
 
-    @staticmethod
-    def anchor_states(anchors, blocks, revision):
+    def anchor_states(self, anchors, blocks, revision):
         states = []
+        retained = {}
         for record in anchors:
             anchor = json.loads(record["payload"])
             quote = anchor.get("quote", "")
@@ -604,6 +721,19 @@ class PDFModule:
                     candidate = next(b for b in candidates if quote in b["text"])
                     start = candidate["text"].index(quote)
                     reliable = not intersects_change(candidate, start, start + len(quote))
+                if not reliable and old_source.get("source_sha256"):
+                    key = (record["doc_id"], anchor["version"])
+                    if key not in retained:
+                        prior = self.store.query_one(
+                            "SELECT blocks FROM wr_content WHERE doc_id=? AND version=? UNION ALL"
+                            " SELECT blocks FROM wr_pdf_revision WHERE doc_id=? AND revision=? LIMIT 1",
+                            (*key, *key))
+                        retained[key] = json.loads(prior["blocks"]) if prior else []
+                    if record["owner"] == "progress":
+                        reliable = reading_position(anchor, retained[key], blocks, revision, old_source.get("book_id"),
+                                                    old_source["source_sha256"]) is not None
+                    else:
+                        reliable = whitespace_anchor(anchor, retained[key], blocks, revision) is not None
             states.append((record["owner"], record["owner_id"], record["doc_id"], revision,
                            "mapped" if reliable else "uncertain"))
         return states
@@ -716,7 +846,8 @@ class PDFModule:
                     raise error(409, "omarchy_scope_unsupported",
                                 "Omarchy 目前仅支持整书处理；局部重新识别请选择当前电脑。")
                 cached = next((t for t in reversed(self.originals.tasks(source["id"]))
-                    if t["state"] == "completed" and (t["engine"], t["start_page"], t["end_page"]) == (engine, start, end)), None)
+                    if t["state"] == "completed" and not t["metrics"].get("space_upgrade")
+                    and (t["engine"], t["start_page"], t["end_page"]) == (engine, start, end)), None)
                 if action == "convert" and cached and len(await asyncio.to_thread(self.workers.published_pages, cached)) == cached["total_pages"]:
                     self.originals.select_task(source["id"], cached["id"])
                     task, failure = cached, None
@@ -734,7 +865,8 @@ class PDFModule:
             elif action == "resume":
                 if task["state"] == "completed":
                     unfinished = [t for t in self.originals.tasks(source["id"])
-                                  if t["state"] in {"paused", "partial", "failed", "preparing"}]
+                                  if t["state"] in {"paused", "partial", "failed", "preparing"}
+                                  and not t["metrics"].get("space_upgrade")]
                     if unfinished:
                         task = unfinished[-1]
                 self._bind_task(mapping, task)

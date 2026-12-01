@@ -115,7 +115,7 @@ export function install(ctx) {
           ]),
       ]);
       const nextMarks = JSON.stringify(
-        state.items.map((item) => [item.id, item.kind, item.anchor]),
+        state.items.map((item) => [item.id, item.kind, item.display_anchor || item.anchor]),
       );
       overlay.set([...state.usage_matches, ...state.feedback], adopted);
       const annotationsChanged = nextAnnotations !== annotationSignature;
@@ -237,6 +237,12 @@ export function install(ctx) {
       mount() {
         if (mounted || scope.signal.aborted) return false;
         mounted = true;
+        let version = reader.doc.version;
+        reader.on("pdf-prose", () => {
+          if (reader.doc.version === version) return;
+          version = reader.doc.version;
+          void controller.reload();
+        });
         let refreshTimer;
         const reconcileAnnotations = () => {
           if (!reader.annotationRefreshPending || reader.popElement || scope.signal.aborted) return;
