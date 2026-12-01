@@ -8,7 +8,7 @@ import { offerAISetup } from "./ai-setup-guard.js";
 const defaultContext = Object.freeze({ context_previous: false, context_next: false });
 
 function attemptMessage(attempt) {
-  if (attempt.state === "pending") return "正在解释，可稍后查看结果。";
+  if (attempt.state === "pending") return "正在解释，完成后会在这里显示。";
   if (attempt.state === "unknown") return attempt.error || "暂时无法确认解释结果，不会自动重试；可重新解释，可能再次计费。";
   if (attempt.http_status === 502 && attempt.error) return attempt.error;
   return attempt.http_status === 429 ? "解释服务额度不足或繁忙，不会自动重试。" :
@@ -61,6 +61,7 @@ export function installContextPopup(r, pop, anchor, scope) {
   const result = $("[data-context-result]", section);
   const status = $("[data-context-status]", section);
   let plan = null, controller = null, previewSequence = 0, selectedRecord = null, adopting = false;
+  let previewTimer;
   pop.contextRecord = null;
   // The word hook runs before enhancePop. Subscribers can read this property
   // immediately or await the context-record event after a read-only preview.
@@ -89,26 +90,33 @@ export function installContextPopup(r, pop, anchor, scope) {
     adopt.disabled = adopting || adopted;
     setReadingAction(adopt, "check", adopted ? "已采用" : adopting ? "正在采用…" : "用于此处", adopted ? "已用于此处释义" : "用于此处释义");
     const busy = Boolean(controller);
-    const guarded = plan?.attempt && !["succeeded", "pending"].includes(plan.attempt.state);
-    generate.hidden = !busy && Boolean(selectedRecord || guarded);
+    const state = plan?.attempt?.state;
+    const pending = state === "pending";
+    const guarded = state && state !== "succeeded" && !pending;
+    generate.hidden = !busy && Boolean(selectedRecord || pending || guarded);
     generate.disabled = !busy && !plan;
     setReadingAction(generate, busy ? "stop" : "explain", busy ? "取消" : "解释", busy ? "取消解释" : "解释这里的意思");
     setReadingAction(regenerate, "reset", "重新解释");
     regenerate.hidden = busy || (!selectedRecord && !guarded);
-    regenerate.disabled = !plan || plan.attempt?.state === "pending";
+    regenerate.disabled = !plan || pending;
     $("[data-context-refresh]", section).hidden = busy || Boolean(plan && !guarded);
     $("[data-context-fee]", section).hidden = regenerate.hidden;
   }
   async function preview({ preserveStatus = false } = {}) {
     const sequence = ++previewSequence;
-    plan = null;
-    buttons();
+    clearTimeout(previewTimer);
+    const wasPending = plan?.attempt?.state === "pending";
+    if (!wasPending) {
+      plan = null;
+      buttons();
+    }
     try {
       const value = await api(`/documents/${r.doc.id}/context/preview`, {
         method: "POST", body: { anchor, ...defaultContext }, signal: scope.signal,
       });
       if (scope.signal.aborted || sequence !== previewSequence) return;
       plan = value;
+      if (wasPending && value.attempt?.state === "pending") return;
       for (const item of value.history) remember(item);
       const saved = value.cached || value.history[0] || null;
       show(saved, Boolean(saved && !value.cached));
@@ -118,8 +126,10 @@ export function installContextPopup(r, pop, anchor, scope) {
           <p>${e(item.payload.explanation)}</p></article>`).join("")}</details>` : "";
       if (!preserveStatus) status.textContent = value.attempt && value.attempt.state !== "succeeded" ?
         attemptMessage(value.attempt) : "";
+      if (wasPending && value.attempt?.state === "succeeded" && value.cached) r.emit("assist-change");
     } catch (err) {
       if (err.name === "AbortError" || scope.signal.aborted || sequence !== previewSequence) return;
+      plan = null;
       // This only exposes already-loaded successful records whose exact source
       // still matches. A disconnected server is never a reason to retransmit.
       const saved = [...r.assists].reverse().find(item => validLocalRecord(r, item, anchor));
@@ -130,7 +140,11 @@ export function installContextPopup(r, pop, anchor, scope) {
         [400, 404, 409, 410, 422].includes(err.status) ? "这处原文暂不可用，请重新打开词卡。" :
         "暂时无法读取解释，请稍后查看。";
     } finally {
-      if (!scope.signal.aborted && sequence === previewSequence) buttons();
+      if (!scope.signal.aborted && sequence === previewSequence) {
+        buttons();
+        // Observe the durable attempt without starting or joining a paid request.
+        if (plan?.attempt?.state === "pending") previewTimer = setTimeout(preview, 500);
+      }
     }
   }
   async function explain(regenerateRequest) {
@@ -192,7 +206,7 @@ export function installContextPopup(r, pop, anchor, scope) {
   scope.on(regenerate, "click", () => explain(true));
   scope.on($("[data-context-refresh]", section), "click", () => preview());
   scope.cleanup(() => {
-    previewSequence++;
+    clearTimeout(previewTimer);
     controller?.abort();
     pop.contextRecord = null;
     if (r.contextRecordAnchor === anchor) {

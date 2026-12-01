@@ -58,35 +58,49 @@ test.beforeEach(async ({ page, request }) => {
   });
 });
 test.afterEach(async ({ page }) => expect(page.__errors).toEqual([]));
-test("closing an explaining word card detaches without cancelling; reopening joins and reuses the saved result", async ({
-  page, request,
-}) => {
-  const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
-  await request.put("/api/ai/config", { data: { text: {
-    enabled: true, base_url: provider + "/v1", model: "slow-assist", api_key: "e2e-no-secret",
-  } } });
-  const calls = async () => (await (await request.get(provider + "/observed")).json()).chat.length;
-  const before = await calls(), deletes = [];
-  page.on("request", req => {
-    if (req.method() === "DELETE" && req.url().includes("/assist-requests/")) deletes.push(req.url());
+for (const [model, outcome] of [["slow-assist", "result"], ["slow-assist-rate-limit", "error"]]) {
+  test(`a reopened word card shows the pending explanation's ${outcome} without another request`, async ({ page, request }) => {
+    const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
+    await request.put("/api/ai/config", { data: { text: {
+      enabled: true, base_url: provider + "/v1", model, api_key: "e2e-no-secret",
+    } } });
+    const calls = async () => (await (await request.get(provider + "/observed")).json()).chat.length;
+    const before = await calls(), mutations = [];
+    page.on("request", req => {
+      if (req.method() === "POST" && req.url().endsWith("/context")) mutations.push("generate");
+      if (req.method() === "DELETE" && req.url().includes("/assist-requests/")) mutations.push("cancel");
+    });
+    const pop = await openWord(page, request);
+    const word = page.locator('.source-unit[data-word="prominent"]').first();
+    const result = pop.locator(".context-result");
+    const status = pop.locator("[data-context-status]");
+    const close = pop.getByRole("button", { name: "关闭注释" });
+    await expect(result).toBeEmpty();
+    await pop.locator("[data-context-generate]").click();
+    await expect.poll(calls).toBe(before + 1);
+    await close.click();
+    await expect(pop).toHaveCount(0);
+    await word.click();
+    await expect(status).toContainText("正在解释");
+
+    const expectOutcome = async () => {
+      if (outcome === "result") {
+        await expect(result).toContainText("令人信服");
+        await expect(status).not.toContainText("正在解释");
+      } else {
+        await expect(status).toHaveText("解释服务额度不足或繁忙，不会自动重试。");
+        await expect(result).toBeEmpty();
+        await expect(pop.getByRole("button", { name: "重新解释", exact: true })).toBeEnabled();
+      }
+    };
+    await expectOutcome();
+    await close.click();
+    await word.click();
+    await expectOutcome();
+    expect(await calls()).toBe(before + 2);
+    expect(mutations).toEqual(["generate"]);
   });
-  const pop = await openWord(page, request);
-  await expect(pop.locator(".context-result")).toBeEmpty();
-  await pop.locator("[data-context-generate]").click();
-  await expect.poll(calls).toBe(before + 1);
-  await page.keyboard.press("Escape");
-  await expect(pop).toHaveCount(0);
-  await page.locator('.source-unit[data-word="prominent"]').first().click();
-  await expect(pop.locator("[data-context-status]")).toContainText("正在解释");
-  await pop.getByRole("button", { name: "解释这里的意思", exact: true }).click();
-  await expect(pop.locator(".context-result")).toContainText("令人信服");
-  expect(await calls()).toBe(before + 2);
-  await page.keyboard.press("Escape");
-  await page.locator('.source-unit[data-word="prominent"]').first().click();
-  await expect(pop.locator(".context-result")).toContainText("令人信服");
-  expect(await calls()).toBe(before + 2);
-  expect(deletes).toEqual([]);
-});
+}
 
 for (const kind of ["unknown", "connection"]) {
   test(`word explanation ${kind} failure has honest recovery copy`, async ({ page, request }) => {
@@ -107,7 +121,7 @@ for (const kind of ["unknown", "connection"]) {
     await pop.locator("[data-context-generate]").click();
     await expect(pop.locator("[data-context-status]")).toHaveText(kind === "unknown" ? message :
       "连接中断，尚未取得解释结果。请重新查看已保存结果，不会自动重新解释。");
-    await expect(pop.locator("[data-context-status]")).not.toContainText("可稍后查看结果");
+    await expect(pop.locator("[data-context-status]")).not.toContainText("正在解释");
     if (kind === "unknown") {
       await expect(pop.getByRole("button", { name: "重新解释", exact: true })).toBeEnabled();
       await page.keyboard.press("Escape");
