@@ -367,7 +367,13 @@ def require_consumers(flight):
         raise HTTPException(499, "已取消请求")
 
 
+def require_provider_open(app):
+    if app.state.provider_stopping:
+        raise HTTPException(499, "已取消请求")
+
+
 async def shared(app, identity, state, request, produce, *, retain_disconnected=False):
+    require_provider_open(app)
     flights = app.state.assist_flights
     flight = flights.get(identity)
     debug = getattr(app.state, "assist_debug", None)
@@ -476,13 +482,17 @@ async def shared(app, identity, state, request, produce, *, retain_disconnected=
                 flights.pop(identity, None)
 
 
-async def close_assistance(app):
+async def cancel_assistance(app):
     for flight in app.state.assist_flights.values():
         flight["cancelled"] = True
     tasks = [flight["task"] for flight in app.state.assist_flights.values()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def close_assistance(app):
+    await cancel_assistance(app)
     app.state.assist_flights.clear()
     app.state.assist_requests.clear()
     app.state.assist_records.clear()
@@ -1024,6 +1034,7 @@ async def context_assist(app, ctx, request, doc_id, body):
         if not flight or flight["cancelled"] or flight["task"].done():
             raise assist_context.guard_error(attempt)
     else:
+        require_provider_open(app)
         p = app.state.ai.snapshot("text")
         if not p["enabled"] or not p["api_key"]:
             raise HTTPException(400, "请先在 AI 与语音中配置并启用文本 AI")

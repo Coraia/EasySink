@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
+from contextlib import nullcontext
 from threading import RLock
 
 from wise_reader import content, l0, l1, l2, render, semantics
@@ -98,7 +99,7 @@ class Engine:
             self._source_cache.save_prepared({**row, "id": doc_id}, prepared["analysis"], prepared["cache_key"])
         return {"id": doc_id, "title": row["title"], "word_count": row["word_count"]}
 
-    def _l1(self, doc: Document, h: str) -> tuple[list[Annotation], dict]:
+    def _l1(self, doc: Document, h: str, *, provider_wait=nullcontext) -> tuple[list[Annotation], dict]:
         client = self.llm
         enabled = self.l1_enabled and not isinstance(client, NullLLM)
         h = text_hash(
@@ -116,7 +117,8 @@ class Engine:
                 "calls": 0,
                 "cache_hit": True,
             }
-        kept, stats = l1.generate(doc, client, enabled=enabled)
+        with provider_wait():
+            kept, stats = l1.generate(doc, client, enabled=enabled)
         stats = {**stats, "cache_hit": False}
         if enabled and not stats.get("failed"):
             self.store.put_l1_cache(h, kept)

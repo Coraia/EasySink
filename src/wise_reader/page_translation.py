@@ -1,15 +1,16 @@
 """Bounded translation of complete source paragraphs, independent of page layout."""
 
+import asyncio
 import json
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from fastapi import BackgroundTasks, HTTPException, Request
+from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from wise_reader.content import Anchor, AnchorSegment
 from wise_reader.pdf.prose import resolve as resolve_pdf_prose
-from wise_reader.reading_assist import ModelRequestError, model_json, projected_anchor, source_content, translated_segments, utf16
+from wise_reader.reading_assist import ModelRequestError, model_json, projected_anchor, require_provider_open, source_content, translated_segments, utf16
 from wise_reader.store import _now
 
 MAX_BLOCKS = 48
@@ -242,23 +243,38 @@ async def translate_batch(app, store, batch, units, provider):
     settle(store, batch.id, result)
 
 
-def register(router, ctx):
+async def cancel_page_translation(app):
+    tasks = tuple(app.state.page_translation_tasks)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks)
+
+
+def register(app, router, ctx):
     store = ctx.store
     reconcile(store)
     active = {}
+    tasks = app.state.page_translation_tasks = set()
 
-    async def run(app, key, batch, units, provider):
+    async def run(key, batch, units, provider):
+        task = asyncio.current_task()
+        tasks.add(task)
         try:
+            if app.state.provider_stopping:
+                finish(store, batch.id, "failed", "not_sent")
+                return
             await translate_batch(app, store, batch, units, provider)
-        except BaseException:
+        except BaseException as exc:
             store.execute("""UPDATE wr_page_translation_attempt SET state='unknown',error_code='interrupted',updated_at=?
                              WHERE id=? AND state='sent'""", (_now(), batch.id))
-            raise
+            if not isinstance(exc, asyncio.CancelledError) or not app.state.provider_stopping:
+                raise
         finally:
+            tasks.remove(task)
             active.pop(key)
 
     @router.post("/api/documents/{doc_id}/page-translation")
-    async def page_translation(doc_id: int, body: BatchIn, request: Request, background: BackgroundTasks):
+    async def page_translation(doc_id: int, body: BatchIn, background: BackgroundTasks):
         if not store.get_document(doc_id):
             raise HTTPException(404, "原文不存在")
         chapter = store.query_one("SELECT book_id FROM wr_chapter WHERE doc_id=?", (doc_id,))
@@ -288,7 +304,8 @@ def register(router, ctx):
             missing = [ref for ref in missing if (ref.doc_id, ref.block_id) in sendable]
         if not missing:
             return cached
-        provider = request.app.state.ai.snapshot("text")
+        require_provider_open(app)
+        provider = app.state.ai.snapshot("text")
         if not provider["enabled"] or not provider["api_key"]:
             raise HTTPException(400, "请先在 AI 与语音中配置并启用文本 AI")
         batch = Batch(uuid4().hex, tuple(missing))
@@ -296,5 +313,5 @@ def register(router, ctx):
         store.execute("""INSERT INTO wr_page_translation_attempt(id,doc_id,state,created_at,updated_at)
                          VALUES(?,?,'queued',?,?)""", (batch.id, doc_id, now, now))
         active[key] = batch
-        background.add_task(run, request.app, key, batch, units, provider)
+        background.add_task(run, key, batch, units, provider)
         return lookup(store, refs, batch)

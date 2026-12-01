@@ -44,7 +44,7 @@ __all__ = ["migrate", "register"]
 
 def register(app: FastAPI, ctx: PluginContext) -> None:
     router = APIRouter(dependencies=[Depends(require_plugin(PLUGIN_ID))])
-    page_translation.register(router, ctx)
+    page_translation.register(app, router, ctx)
 
     @router.post("/api/documents/{doc_id}/translate-selection")
     async def translate_selection(doc_id: int, body: SelectionIn, request: Request):

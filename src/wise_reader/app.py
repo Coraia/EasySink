@@ -143,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.tester = tester
     app.state.jobs = jobs
     app.state.ai = ai
+    app.state.provider_stopping = False
     register_native_input(app, ROOT)
     register_ai(app, ai)
     register_picturebook(app, store, ai)
