@@ -37,7 +37,8 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
     if (card) {
       // A word card is scrollable assistance, not a modal. Keep vertical card
       // scrolling, but let a deliberate horizontal gesture turn the paper.
-      return horizontal && !target.closest('a,button,input,textarea,select,[contenteditable]');
+      return !card.hasAttribute('data-reader-local-scroll') && horizontal &&
+        !target.closest('a,button,input,textarea,select,[contenteditable]');
     }
     if (!target.closest('#reading-stage')) return false;
     return !target.closest('a,input,textarea,select,[contenteditable],#reading-selection,#translation-pane,.inline-grammar,#tool-panel,#reader-chrome') &&

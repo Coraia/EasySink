@@ -3919,6 +3919,16 @@ dialog.ai-reading-dialog[open] {
 @media (pointer:coarse) { .annotation-pop button { min-height:44px; } }
 .annotation-pop .word-card-title h3 { line-height:1.2; }
 .annotation-pop[data-annotation-source="dictionary"] > .meta { display:none; }
+::highlight(bible-reference) { color: var(--accent); background-color: var(--accent-soft); text-decoration: underline; }
+.bible-reference-button { position:fixed; z-index:2; pointer-events:none; border:0; background:none; padding:0; border-radius:0; }
+.bible-reference-button:focus-visible { outline:2px solid var(--accent); }
+.bible-reference-fallback { border-bottom:1px solid var(--accent); }
+.bible-version { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.annotation-pop[data-annotation-source="bible"] { display:flex; flex-direction:column; overflow:hidden; }
+.annotation-pop[data-annotation-source="bible"] > :not(.bible-verses) { flex:none; }
+.bible-verses { min-height:0; max-height:14rem; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin-top:8px; padding-right:8px; }
+.annotation-pop .bible-verses .meaning { margin:0 0 10px; }
+.annotation-pop p.bible-notice { color:var(--muted); font-size:11px; margin:8px 0 0; padding-top:8px; border-top:1px solid var(--border); }
 .annotation-pop .dictionary-candidates { margin:6px 0; }
 .annotation-pop .word-context > [data-context-result]:empty,.annotation-pop .word-context > [data-context-history]:empty { display:none; }
 .annotation-pop .word-gloss-detail { font-size:11px;margin:5px 0; }

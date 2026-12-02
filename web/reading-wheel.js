@@ -187,7 +187,7 @@ export function installReadingTrackpad(ctx) {
     }
     const target = ev.target instanceof Element ? ev.target : null;
     const inCard =
-      Boolean(target?.closest(".annotation-pop")) &&
+      Boolean(target?.closest(".annotation-pop:not([data-reader-local-scroll])")) &&
       !target.closest("button, a, input, textarea, select, [contenteditable]");
     const inPaper =
       Boolean(target?.closest("#reading-stage")) &&

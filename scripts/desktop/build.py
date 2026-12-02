@@ -109,6 +109,9 @@ def source_files():
     for source in sorted((ROOT / "src").rglob("*.py")):
         if "__pycache__" not in source.parts:
             yield source
+    bible_data = ROOT / "src/wise_reader/bible_data"
+    for pattern in ("*.sqlite3", "*.txt"):
+        yield from sorted(bible_data.glob(pattern))
     for source in sorted((ROOT / "web").rglob("*")):
         relative = source.relative_to(ROOT / "web")
         if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
