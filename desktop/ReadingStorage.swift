@@ -18,9 +18,9 @@ final class ReadingStorage {
     private static let keys = Set(["theme", "typography", "page-layout", "page-motion", "page-light",
         "speech-rate", "speech-voice", "last-document", "import-draft", "note-drafts-v3",
         "edition", "picturebook-demo", "picturebook-chinese", "picturebook-assistance",
-        "picturebook-rate", "ai-reading-return"])
+        "picturebook-rate", "ai-reading-return", "grammar-mode-window"])
     private static let prefixes = ["book-chapter:", "position-pending:", "note-draft:", "grammar-open:",
-        "jump:", "translation-jump:", "note-return:", "collection-meaning:",
+        "grammar-mode:", "jump:", "translation-jump:", "note-return:", "collection-meaning:",
         "picturebook-position:", "living-book-position:", "fox-story-position:",
         "children-book-chapter:"]
 

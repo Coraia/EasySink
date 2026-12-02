@@ -1,4 +1,4 @@
-import { pageCount, readerDefaults } from "./reader-helpers.js";
+import { goPage, pageCount, readerDefaults } from "./reader-helpers.js";
 import { test, expect } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => readerDefaults(page));
@@ -130,7 +130,7 @@ test("grammar mode defaults off, prefetches window on toggle, and shows clause a
   expect((await grammarCalls(request)).length).toBe(afterPrefetch);
 });
 
-test("multi-page window selector scopes prefetch to current page (±0) vs adjacent pages (±1)", async ({
+test("reload restores grammar on the current page without paying for uncached neighbors", async ({
   page,
   request,
 }) => {
@@ -149,27 +149,62 @@ test("multi-page window selector scopes prefetch to current page (±0) vs adjace
   await page.reload();
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   expect(await pageCount(page)).toBeGreaterThanOrEqual(4);
+  await goPage(page, 3);
 
   const before = (await grammarCalls(request)).length;
   const toggle = page.locator("[data-grammar-mode-toggle]");
-  const select = page.locator("[data-grammar-window]");
+  const select = page.getByRole("combobox", { name: "语法分析范围", includeHidden: true });
+  const status = page.locator("[data-grammar-mode-status]");
+  const resume = page.getByRole("button", { name: "继续分析" });
+  let batchRequests = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/grammar/batch")) batchRequests++;
+  });
   await toggle.click();
   await expect(select).toHaveValue("0");
-  await expect(page.locator("[data-grammar-mode-status]")).toContainText(
-    "已就绪",
-  );
+  await expect(status).toContainText("已就绪");
+  await expect(page.locator("#reader-save")).toHaveText("阅读位置已自动保存");
+  const ready = await status.textContent();
   const afterWindow0 = (await grammarCalls(request)).length - before;
   expect(afterWindow0).toBeGreaterThan(0);
-  expect(afterWindow0).toBeLessThan(80);
+  const batchesBeforeReload = batchRequests;
 
-  // Expand window to ±1 page: fetches only newly-included pages, reusing cached current page.
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".reader")).toHaveAttribute("data-page-index", "3");
+  await expect(select).toBeVisible();
+  await expect(select).toHaveValue("0");
+  await expect(status).toHaveText(ready);
+  await expect(resume).toBeHidden();
+  await page.locator('.source-unit[data-word="states"]:visible').first().hover();
+  await expect(page.locator(".grammar-hover-card")).toBeVisible();
+
   await select.selectOption("1");
-  await expect(page.locator("[data-grammar-mode-status]")).toContainText(
-    "已就绪",
-  );
+  await expect(status).toContainText("本窗口已缓存");
+  await page.reload();
+  await expect(select).toHaveValue("1");
+  await expect(status).toContainText("本窗口已缓存");
+  await expect(resume).toBeVisible();
+  expect(batchRequests).toBe(batchesBeforeReload);
+  expect((await grammarCalls(request)).length - before).toBe(afterWindow0);
+
+  await resume.click();
+  await expect(status).toContainText("已就绪");
   const afterWindow1 = (await grammarCalls(request)).length - before;
   expect(afterWindow1).toBeGreaterThan(afterWindow0);
-  expect(afterWindow1).toBeLessThan(80);
+
+  const fresh = await create(request, "A different document starts without grammar mode.");
+  await read(page, fresh.id);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await read(page, doc.id);
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await page.reload();
+  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(status).toBeHidden();
+  await expect(select).toBeHidden();
+  expect((await grammarCalls(request)).length - before).toBe(afterWindow1);
 });
 
 test("turning grammar mode off mid-flight cancels remaining prefetch and stops new paid calls", async ({

@@ -25,6 +25,7 @@ export function install(ctx) {
   }
   return ctx.hook("read", (r) => {
     const article = $("#article"), key = `grammar-open:${r.doc.id}:${r.doc.version}`;
+    const modeKey = `grammar-mode:${r.doc.id}`;
     const expanded = new Set(local.get(key, [])), branches = new Map(), chosenResults = new Map();
     let pendingAnchor = null, locked = null, preview = null, requestEpoch = 0, locateEpoch = 0;
     let modeOn = false, modeRun = null, hoverUnit = null;
@@ -124,13 +125,14 @@ export function install(ctx) {
     const modeBar = document.createElement("div");
     modeBar.className = "grammar-mode-bar";
     modeBar.dataset.grammarModeBar = "";
-    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后后台分析窗口内句子，悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><select class="grammar-window-select" data-grammar-window aria-label="语法分析范围" hidden>${WINDOW_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === windowPages ? "selected" : ""}>${label}</option>`).join("")}</select><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button>`;
+    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后后台分析窗口内句子，悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><select class="grammar-window-select" data-grammar-window aria-label="语法分析范围" hidden>${WINDOW_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === windowPages ? "selected" : ""}>${label}</option>`).join("")}</select><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button><button type="button" class="reader-mode-toggle" data-grammar-resume title="分析尚未缓存的句子，翻页时继续后台分析" hidden>继续分析</button>`;
     $(".reader-page-caption .caption-end")?.prepend(modeBar);
 
     const modeToggleBtn = $("[data-grammar-mode-toggle]", modeBar);
     const modeWindowSelect = $("[data-grammar-window]", modeBar);
     const modeStatusEl = $("[data-grammar-mode-status]", modeBar);
     const modeRetryBtn = $("[data-grammar-retry]", modeBar);
+    const modeResumeBtn = $("[data-grammar-resume]", modeBar);
 
     const hideHoverCard = () => {
       hoverUnit = null;
@@ -183,6 +185,7 @@ export function install(ctx) {
         modeStatusEl.hidden = true;
         modeStatusEl.textContent = "";
         modeRetryBtn.hidden = true;
+        modeResumeBtn.hidden = true;
       }
     };
     const stopMode = () => {
@@ -235,8 +238,13 @@ export function install(ctx) {
       const done = window.items.filter(item => item.cached || run.completed.has(item.key)).length;
       const pending = total - done - failures;
       modeRetryBtn.hidden = !failures || pending > 0;
+      modeResumeBtn.hidden = run.prefetch || !pending;
       if (!total) {
         setModeStatus("当前窗口无可分析句子");
+        return;
+      }
+      if (!run.prefetch && pending) {
+        setModeStatus(`本窗口已缓存 ${done}/${total}`, "已恢复语法模式，未自动发送新的分析请求");
         return;
       }
       const progress = `本窗口 ${pending ? "分析中" : failures ? "完成" : "已就绪"} ${done}/${total}`;
@@ -295,15 +303,16 @@ export function install(ctx) {
     };
     const syncModeWindow = async () => {
       const run = modeRun;
-      if (!run || !modeActive(run)) return;
+      if (!run || !modeActive(run) || r.restoring) return;
       const blockIds = windowBlockIds();
       const visible = new Set($$("[data-block]", article).map(el => el.dataset.block).filter(Boolean));
       const key = JSON.stringify([windowPages, blockIds, [...visible]]);
       if (key === run.window?.key) return;
       run.window?.controller.abort();
-      const window = { key, controller: new AbortController() };
+      const window = { key, controller: new AbortController(), queue: [] };
       run.window = window;
       modeRetryBtn.hidden = true;
+      modeResumeBtn.hidden = true;
       setModeStatus("规划中…");
       let plan;
       try {
@@ -319,7 +328,7 @@ export function install(ctx) {
         return;
       }
       if (window.controller.signal.aborted || !modeActive(run)) return;
-      if (!plan.provider_available && plan.uncached_count > 0) {
+      if (run.prefetch && !plan.provider_available && plan.uncached_count > 0) {
         if (plan.cached_count === 0) {
           stopMode();
           openReadingAI(r, { anchor: plan.sentences[0]?.anchor, kind: "grammar" })
@@ -329,26 +338,42 @@ export function install(ctx) {
         setModeStatus(`本窗口已缓存 ${plan.cached_count}/${plan.total_count}`, "未配置文本 AI，仅悬停查看已缓存句子");
         return;
       }
-      const busy = new Set([...run.inflight.values()].flatMap(batch => batch.map(item => item.key)));
-      const priority = item => (visible.has(item.anchor.block_id) ||
-        item.anchor.segments?.some(part => visible.has(part.block_id))) ? 0 : item.has_trigger ? 1 : 2;
       window.items = plan.sentences.map(item => ({
         ...item,
         key: sentenceKey(item.anchor),
         cached: item.cached || hasCachedAssist(item.anchor),
       }));
+      if (!run.prefetch) {
+        windowStatus(run, window);
+        return;
+      }
+      const busy = new Set([...run.inflight.values()].flatMap(batch => batch.map(item => item.key)));
+      const priority = item => (visible.has(item.anchor.block_id) ||
+        item.anchor.segments?.some(part => visible.has(part.block_id))) ? 0 : item.has_trigger ? 1 : 2;
       // Replace only undispatched work; in-flight sentence keys carry across windows.
       window.queue = window.items.filter(item => !item.cached && !busy.has(item.key) &&
         !run.completed.has(item.key) && !run.failed.has(item.key)).sort((a, b) => priority(a) - priority(b));
       pumpMode(run);
     };
 
-    r.scope.on(modeToggleBtn, "click", () => {
-      if (modeOn) { stopMode(); return; }
+    const startMode = (prefetch) => {
+      modeRun?.window?.controller.abort();
       modeOn = true;
-      modeRun = { window: null, inflight: new Map(), completed: new Set(), failed: new Set() };
+      modeRun = { prefetch, window: null, inflight: new Map(), completed: new Set(), failed: new Set() };
       updateModeUI();
       syncModeWindow();
+    };
+    r.on("reader-ready", () => {
+      if (modeOn) syncModeWindow();
+      else if (local.get(modeKey, false)) startMode(false);
+    });
+    r.scope.on(modeToggleBtn, "click", () => {
+      local.set(modeKey, !modeOn);
+      if (modeOn) stopMode();
+      else startMode(true);
+    });
+    r.scope.on(modeResumeBtn, "click", () => {
+      if (!modeResumeBtn.hidden) startMode(true);
     });
     r.scope.on(modeRetryBtn, "click", () => {
       const run = modeRun;
