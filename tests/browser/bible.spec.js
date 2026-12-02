@@ -1,0 +1,199 @@
+import { expect, test } from "@playwright/test";
+import { pageCount, pageIndex, readerDefaults } from "./reader-helpers.js";
+
+const references = (page) =>
+  page.evaluate(() => CSS.highlights.get("bible-reference")?.size || 0);
+
+async function clickCitation(page, prefix) {
+  await expect.poll(() => references(page)).toBeGreaterThan(0);
+  const point = await page.evaluate((text) => {
+    const range = [...CSS.highlights.get("bible-reference")].find((r) =>
+      r.toString().startsWith(text),
+    );
+    const box = range.getClientRects()[0];
+    return { x: box.x + Math.min(4, box.width / 2), y: box.y + box.height / 2 };
+  }, prefix);
+  await page.mouse.click(point.x, point.y);
+}
+
+test("Bible references show all verses without paging; version and opt-in behavior persist", async ({
+  page,
+  request,
+}) => {
+  await readerDefaults(page);
+  const post = await request.post("/api/documents", {
+    data: {
+      title: "Reading Scripture references",
+      text:
+        "Original sin (Rom. 5:12–21). 见约翰福音 3:16。 Paul writes again (Rom. v. 18, 19).\n\n" +
+        "A paragraph of ordinary text contains no scripture citation. ".repeat(
+          170,
+        ),
+    },
+  });
+  await expect(post).toBeOK();
+  const { id } = await post.json();
+  await request.patch("/api/profile", { data: { density: 0 } });
+  const read = async () => {
+    await page.goto("/#/read/" + id);
+    await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  };
+  const toggle = async (enabled) => {
+    await page.goto("/#/labs");
+    await page.locator("[data-plugin=bible]").setChecked(enabled);
+    await expect(page.locator("#plugin-save")).toContainText("已保存并生效");
+  };
+
+  await read();
+  expect(await references(page)).toBe(0);
+  await toggle(true);
+  try {
+    await read();
+    expect(await pageCount(page)).toBeGreaterThan(1);
+    const index = await pageIndex(page);
+    const card = page.getByRole("dialog", { name: "圣经经文" });
+    const heading = card.getByRole("heading");
+    const select = card.getByLabel("译本");
+    const body = card.getByRole("region", { name: "经文正文" });
+    const notice = card.locator(".bible-notice");
+    const scrollTop = () => body.evaluate((el) => el.scrollTop);
+    await clickCitation(page, "Rom");
+    await expect(heading).toHaveText("罗马书 5:12–21");
+    await expect(body.locator("strong")).toHaveText(
+      Array.from({ length: 10 }, (_, i) => String(i + 12)),
+    );
+    const pinned = [heading, select, notice];
+    const before = await Promise.all(pinned.map((el) => el.boundingBox()));
+    await body.hover();
+    await page.mouse.wheel(1, 1000);
+    await expect.poll(scrollTop).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+      )
+      .toBeLessThanOrEqual(1);
+    expect(await Promise.all(pinned.map((el) => el.boundingBox()))).toEqual(
+      before,
+    );
+    await page.mouse.wheel(0, 1000);
+    await page.mouse.wheel(1200, 0);
+    await page.waitForTimeout(320);
+    expect(await pageIndex(page)).toBe(index);
+    await expect(card).toBeVisible();
+
+    await select.selectOption("cnv");
+    await expect(body).toHaveText("新译本正文需授权后提供。");
+    await expect(notice).toContainText("环球圣经公会");
+    await page.reload();
+    await clickCitation(page, "Rom");
+    await expect(select).toHaveValue("cnv");
+    await expect(body).toHaveText("新译本正文需授权后提供。");
+    await select.selectOption("cuvs");
+    await expect(body.locator("strong")).toHaveCount(10);
+    expect(await scrollTop()).toBe(0);
+    await page.keyboard.press("Escape");
+    const chinese = page.getByRole("button", {
+      name: "查看经文 约翰福音 3:16",
+    });
+    await chinese.focus();
+    await page.keyboard.press("Enter");
+    await expect(heading).toHaveText("约翰福音 3:16");
+    await expect(body).toContainText("神爱世人");
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(chinese).toBeFocused();
+    await page.locator("#show-tools").click();
+    await page.locator("#tool-more").click();
+    await expect(page.locator("#tool-bible")).toHaveCount(0);
+  } finally {
+    await toggle(false);
+  }
+  await read();
+  expect(await references(page)).toBe(0);
+  await expect(page.getByRole("button", { name: /^查看经文/ })).toHaveCount(0);
+});
+
+test("an inherited Bible citation replaces the xi vocabulary gloss with one scripture marker", async ({
+  page,
+  request,
+}) => {
+  await readerDefaults(page);
+  const citation = "Matt. x. 15; xi. 20-24";
+  await expect(
+    await request.patch("/api/profile", {
+      data: { density: 15, vocab_size: 500 },
+    }),
+  ).toBeOK();
+  const post = await request.post("/api/documents", {
+    data: {
+      title: "Hodge citation with a gloss",
+      text: "The words are there for all to see. " + citation + ".",
+    },
+  });
+  await expect(post).toBeOK();
+  const { id } = await post.json();
+  const read = async (enabled) => {
+    await page.goto("/#/labs");
+    await expect(
+      await request.patch("/api/plugins/bible", { data: { enabled } }),
+    ).toBeOK();
+    await page.goto("/#/read/" + id);
+    await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  };
+  const xiGloss = page.locator("#article [data-annotation]").filter({
+    has: page.locator(".source-text").getByText("xi", { exact: true }),
+  });
+  const wordCard = page.getByRole("dialog", { name: "注释详情" });
+
+  await read(false);
+  await expect(xiGloss.locator(".gloss")).toBeVisible();
+  await xiGloss.click();
+  await expect(wordCard).toBeVisible();
+  try {
+    await read(true);
+    await expect(xiGloss).toHaveCount(0);
+    await expect(page.locator('#article [data-word="xi"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^查看经文/ })).toHaveCount(
+      1,
+    );
+    await expect(
+      page.getByRole("button", { name: "查看经文 " + citation, exact: true }),
+    ).toHaveCount(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...(CSS.highlights.get("bible-reference") || [])].map((range) =>
+            range.toString(),
+          ),
+        ),
+      )
+      .toEqual([citation]);
+    const xi = await page.evaluate(() => {
+      const [range] = CSS.highlights.get("bible-reference");
+      const start = range.startOffset + range.toString().indexOf("xi");
+      const token = document.createRange();
+      token.setStart(range.startContainer, start);
+      token.setEnd(range.startContainer, start + 2);
+      const box = token.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    await page.mouse.click(xi.x, xi.y);
+    const scripture = page.getByRole("dialog", { name: "圣经经文" });
+    await expect(scripture.getByRole("heading")).toHaveText(
+      "马太福音 10:15；11:20–24",
+    );
+    await expect(scripture.locator(".bible-verses strong")).toHaveText([
+      "15",
+      "20",
+      "21",
+      "22",
+      "23",
+      "24",
+    ]);
+    await expect(wordCard).toHaveCount(0);
+  } finally {
+    await read(false);
+  }
+  await expect(xiGloss.locator(".gloss")).toBeVisible();
+  expect(await references(page)).toBe(0);
+});

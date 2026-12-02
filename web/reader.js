@@ -569,14 +569,9 @@ export class Reader {
     renderDictionaryCard(pop, {...item, anchor: item.anchor || this.popAnchor});
   }
   pop(el, custom) {
-    this.closePop();
-    const selectionMenu = $("#reading-selection");
-    if (selectionMenu) selectionMenu.hidden = true;
     const item = custom || this.annotations[+el.dataset.annotation];
-    if (!item) return;
-    const scope = (this.popScope = new Scope());
+    if (!item) return this.closePop();
     const pop = document.createElement("section");
-    this.popElement = pop;
     pop.className = "annotation-pop";
     pop.dataset.annotationSource = item.source || "dictionary";
     pop.setAttribute("role", "dialog");
@@ -595,9 +590,18 @@ export class Reader {
       (item.block
         ? this.anchorFor(item.block.id, item.start, item.end)
         : this.selection);
+    const scope = this.mountAnchoredPop(el, pop, anchor);
+    this.renderDictionary(pop, item);
+    this.bindDictionaryPop(el, pop, item, anchor, scope);
+  }
+  mountAnchoredPop(el, pop, anchor, { sourceRect, scrollBody = pop, restoreFocus = false } = {}) {
+    this.closePop();
+    const selectionMenu = $("#reading-selection");
+    if (selectionMenu) selectionMenu.hidden = true;
+    const scope = (this.popScope = new Scope());
+    this.popElement = pop;
     this.popAnchor = anchor;
     document.body.append(pop);
-    this.renderDictionary(pop, item);
     let frame = 0;
     const place = () => {
       frame = 0;
@@ -609,7 +613,7 @@ export class Reader {
       const bottom = top + (viewport?.height || window.innerHeight) - 28;
       pop.style.maxHeight = `${Math.max(1, bottom - top)}px`;
       // Pagination may replace the source node when the viewport changes.
-      const trigger = el.isConnected
+      const trigger = sourceRect ? null : el.isConnected
         ? el
         : $$("#article .source-unit").find(
             (unit) =>
@@ -617,8 +621,8 @@ export class Reader {
               +unit.dataset.sourceStart <= anchor.start &&
               +unit.dataset.sourceEnd > anchor.start,
           );
-      if (!trigger) return this.closePop();
-      const rect = trigger.getBoundingClientRect();
+      const rect = sourceRect ? sourceRect() : trigger?.getBoundingClientRect();
+      if (!rect) return this.closePop();
       if (rect.bottom < top || rect.top > bottom) return this.closePop();
       const height = pop.offsetHeight;
       const below = rect.bottom + 12;
@@ -642,13 +646,19 @@ export class Reader {
       "wheel",
       (ev) => {
         if (ev.ctrlKey) return;
+        if (scrollBody !== pop && !scrollBody.contains(ev.target)) {
+          ev.preventDefault();
+          return;
+        }
         const edge =
           ev.deltaY < 0
-            ? pop.scrollTop <= 0
-            : pop.scrollTop + pop.clientHeight >= pop.scrollHeight - 1;
+            ? scrollBody.scrollTop <= 0
+            : scrollBody.scrollTop + scrollBody.clientHeight >= scrollBody.scrollHeight - 1;
         if (
           (ev.deltaY && edge) ||
-          (ev.deltaX && pop.scrollWidth <= pop.clientWidth + 1)
+          (ev.deltaX &&
+            (scrollBody === pop || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) &&
+            scrollBody.scrollWidth <= scrollBody.clientWidth + 1)
         )
           ev.preventDefault();
       },
@@ -659,18 +669,30 @@ export class Reader {
       cancelAnimationFrame(frame);
     });
     place();
-    scope.on($(".close", pop), "click", () => this.closePop());
+    const dismiss = () => {
+      this.closePop();
+      el.focus({ preventScroll: true });
+    };
+    scope.on($(".close", pop), "click", () => restoreFocus ? dismiss() : this.closePop());
+    if (restoreFocus) scope.on(pop, "keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismiss();
+    });
     scope.on(document, "keydown", (ev) => {
       if (document.querySelector("dialog[open]")) return;
       if (ev.key === "Escape") {
-        this.closePop();
-        el.focus?.();
+        dismiss();
       }
     });
     scope.on(document, "pointerdown", (ev) => {
       if (document.querySelector("dialog[open]")) return;
       if (!pop.contains(ev.target) && !el.contains(ev.target)) this.closePop();
     });
+    return scope;
+  }
+  bindDictionaryPop(el, pop, item, anchor, scope) {
     scope.on(pop, "click", async (ev) => {
       const member = ev.target.closest("[data-dictionary-member]");
       if (member && anchor) {

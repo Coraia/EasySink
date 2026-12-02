@@ -1,0 +1,15 @@
+官话和合本（1919 译文；简体）
+Ezra-Zhao/bible-cuv-dataset v1.0.0, commit 543c21fdd53fd41e2ca8d6d9c8c2aa8e4937eeeb
+https://github.com/Ezra-Zhao/bible-cuv-dataset/releases/download/v1.0.0/bible-cuv-dataset-1.0.0.tar.gz
+SHA-256: 27317850bdece19f58c1eb3113db74c90dea7241827453eed6a65148c0476c73
+Provenance: https://github.com/Ezra-Zhao/bible-cuv-dataset/blob/v1.0.0/docs/provenance.md
+
+Uses the simplified text field from data/cuv-all.jsonl. The 1919 translation
+is public domain; the upstream digital dataset is MIT-licensed (see
+cuvs-LICENSE.txt). This is not the 1988 New Punctuation edition.
+
+Regenerate with: python scripts/import_bible_data.py bible-cuv-dataset-1.0.0.tar.gz
+
+An authorized CNV edition can be supplied as cnv.sqlite3 using the same book
+and verse tables, with its accompanying rights notice in this directory.
+Do not add or distribute it without the copyright holder's written permission.

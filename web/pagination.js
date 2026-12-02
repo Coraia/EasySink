@@ -10,6 +10,10 @@ import { PageCurlRenderer } from "./page-curl-renderer.js?v=20261018-page-turn-l
 
 import { installReadingEdgeDrag } from "./reading-edge-drag.js?v=20261007-native-hd";
 
+function overlapsPlainSource(ranges, start, end) {
+  return ranges?.some(range => range.start < end && start < range.end);
+}
+
 // Page numbers are presentation only. Every fragment keeps source UTF-16 offsets.
 export class ReadingPages {
   constructor(reader) {
@@ -404,6 +408,7 @@ export class ReadingPages {
       this.measure.parentElement.append(measure);
       const forward=direction>0 || Boolean(history);
       Object.assign(packet,{r:this.r,blocks:this.blocks,fragments:this.fragments,urlRanges:this.urlRanges,
+        plainSourceRanges:this.plainSourceRanges,
         inlineStyles:this.inlineStyles,inlineObjects:this.inlineObjects,urlImages:this.urlImages,pdfFurniture:this.pdfFurniture,
         measure,width:this.width,height:this.height,count:this.count,pages:[],index:0,complete:false,
         viewStart:history?history.start:direction>0?current.end:null,
@@ -486,6 +491,7 @@ export class ReadingPages {
   presentationPacket(view, intent) {
     const packet=Object.create(ReadingPages.prototype);
     Object.assign(packet,{r:this.r,blocks:this.blocks,fragments:this.fragments,urlRanges:this.urlRanges,
+      plainSourceRanges:this.plainSourceRanges,
       inlineStyles:this.inlineStyles,inlineObjects:this.inlineObjects,urlImages:this.urlImages,pdfFurniture:this.pdfFurniture,
       pages:view.snapshots.map(p=>p.fragments),annotationLayout:view.snapshots,index:0,count:this.count,
       generation:this.presentationTextureGeneration(view),complete:true,view,intent});
@@ -786,6 +792,7 @@ export class ReadingPages {
       this.inlineObjects = new Map();
     }
     this.blocks = new Map();
+    this.plainSourceRanges = new Map();
     this.pdfFurniture = new Map();
     if (this.r.doc.pdf) {
       const pages = new Map();
@@ -811,6 +818,8 @@ export class ReadingPages {
     this.length = 0;
     for (const block of this.r.doc.blocks) {
       this.blocks.set(block.id, block);
+      const plainRanges = this.r.plainSourceRanges?.(block);
+      if (plainRanges?.length) this.plainSourceRanges.set(block.id, plainRanges);
       if (!preserveAnnotations) {
         this.inlineStyles.set(block.id, pdfInlineStyles(block));
         this.inlineObjects.set(block.id, this.r.doc.pdf
@@ -826,7 +835,8 @@ export class ReadingPages {
         (block.fragments || [{type: "plain", text: block.text || ""}]).map((f) => {
           const item = { ...f, start: cursor, end: cursor + f.text.length };
           cursor = item.end;
-          if (overlapsSourceUrl(urls, item.start, item.end)) item.type = "plain";
+          if (overlapsSourceUrl(urls, item.start, item.end) ||
+              overlapsPlainSource(plainRanges, item.start, item.end)) item.type = "plain";
           if (item.type !== "plain") {
             const annotation = {
                 ...f,
@@ -853,6 +863,7 @@ export class ReadingPages {
     this.annotationIdentity = annotations;
   }
   words(text, offset, block) {
+    const plainRanges = this.plainSourceRanges.get(block);
     return sourceUrlParts(text, offset, this.urlRanges.get(block) || [])
       .map((part) => {
         if (part.url)
@@ -866,6 +877,7 @@ export class ReadingPages {
             if (!word) return this.r.highlight(value);
             const start = part.start + m.index + word.index,
               end = start + word[0].length;
+            if (overlapsPlainSource(plainRanges, start, end)) return this.r.highlight(value);
             return (
               this.r.highlight(value.slice(0, word.index)) +
               `<span class="source-unit" role="button" tabindex="0" data-word="${e(word[0])}" data-source-start="${start}" data-source-end="${end}" data-source-block="${e(block)}" aria-label="查阅 ${e(word[0])}">${this.r.highlight(word[0])}</span>` +
