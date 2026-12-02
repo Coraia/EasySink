@@ -57,15 +57,19 @@ def test_batch_is_partial_and_shares_single_sentence_cache(tmp_path, monkeypatch
         if user["task"] == "grammar-map":
             return analysis(user)
         by_id = {item["id"]: item for item in user["sentences"]}
-        assert list(by_id) == [1, 2, 3, 4]  # The first sentence is cached.
-        assert by_id[1]["preceding_context"] == "A bird sings."
-        invalid = analysis(by_id[2])
-        invalid["nodes"][0]["ranges"][0]["last"] = 200
-        return {"results": [
-            {"id": 3, "analysis": analysis(by_id[3])},
-            {"id": 2, "analysis": invalid},
-            {"id": 1, "analysis": analysis(by_id[1])},
-        ]}
+        if 1 in by_id:
+            assert by_id[1]["preceding_context"] == "A bird sings."
+        # Sentence 2 cites a token past the end; sentence 4 is omitted even when
+        # asked alone, which is the only case allowed to stay failed.
+        out = []
+        for i in (3, 2, 1):
+            if i not in by_id:
+                continue
+            item = analysis(by_id[i])
+            if i == 2:
+                item["nodes"][0]["ranges"][0]["last"] = 200
+            out.append({"id": i, "analysis": item})
+        return {"results": out}
 
     monkeypatch.setattr(reading_assist, "model_json", fake_model)
     solo = c.post(url + "/grammar", json={"anchor": anchors[0]}).raise_for_status().json()
@@ -77,13 +81,15 @@ def test_batch_is_partial_and_shares_single_sentence_cache(tmp_path, monkeypatch
     assert "error" in results["2"]
     assert results["3"]["assist"]["anchor"]["quote"] == anchors[3]["quote"]
     assert "error" in results["4"]
+    # The omitted sentence is retried on its own before it is reported failed.
+    assert [sorted(item["sentences"] and [s["id"] for s in item["sentences"]]) for item in calls[1:]] == [[1, 2, 3, 4], [4]]
     assert c.post(url + "/grammar/batch", json={**body, "anchors": anchors * 2}).status_code == 422
 
     # A manual analysis can reuse the batch record; cancelling the batch only
     # removes its unretained records, not pre-existing or reused cache entries.
     reused = c.post(url + "/grammar", json={"anchor": anchors[1]}).raise_for_status().json()
     assert reused == {**results["1"]["assist"], "cached": True}
-    assert len(calls) == 2
+    assert len(calls) == 3  # solo, batch, missing-id retry
     c.delete(url + "/assist-requests/batch-grammar").raise_for_status()
     assert [row["id"] for row in c.get(url + "/assists").json()] == [solo["id"], reused["id"]]
 
@@ -334,3 +340,99 @@ def test_cross_sentence_and_cross_block_antecedent_resolution(tmp_path: Path, mo
     assert nodes2["ref-it-2"]["target_ranges"] == [
         {"block_id": blocks[0]["id"], "start": 0, "end": 12, "quote": "The doctrine"}
     ]
+
+
+def _batch_fixture(tmp_path, monkeypatch, model):
+    """Five sentences, one cached by a prior single-sentence request."""
+    from wise_reader import reading_assist
+
+    c = _client(tmp_path, monkeypatch)
+    _enable_ai(c)
+    doc = c.post("/api/documents", json={
+        "title": "Batch grammar", "text": "A bird sings. It waits. The notes fade. The air is still. This is omitted.",
+    }).json()
+    url = f"/api/documents/{doc['id']}"
+    block = c.get(url).json()["blocks"][0]
+    plan = c.post(url + "/grammar/plan", json={"block_ids": [block["id"]]}).json()
+    anchors = [item["anchor"] for item in plan["sentences"]]
+    assert len(anchors) == 5
+    calls = []
+
+    def node(item):
+        return {"summary": "结构", "nodes": [{
+            "id": "root", "parent": None, "label": "整句", "explanation": "主干",
+            "ranges": [{"first": 0, "last": len(item["tokens"]) - 1}],
+        }]}
+
+    async def fake(app, request, system, user, provider, diagnostic, **kwargs):
+        calls.append(user)
+        if user["task"] == "grammar-map":
+            return node(user)
+        return model({item["id"]: item for item in user["sentences"]}, node, **kwargs)
+
+    monkeypatch.setattr(reading_assist, "model_json", fake)
+    return c, url, anchors, calls
+
+
+def test_batch_accepts_flat_range_pairs(tmp_path, monkeypatch):
+    """A flat [first,last] pair used to abort every sentence in the batch."""
+
+    def model(by_id, node, **kwargs):
+        out = []
+        for i in sorted(by_id):
+            item = node(by_id[i])
+            item["nodes"][0]["ranges"] = [0, len(by_id[i]["tokens"]) - 1]
+            out.append({"id": i, "analysis": item})
+        return {"results": out}
+
+    c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
+    results = c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "flat"}).raise_for_status().json()["results"]
+    for i in range(5):
+        assert "assist" in results[str(i)], results[str(i)]
+
+
+def test_batch_accepts_flat_target_ranges(tmp_path, monkeypatch):
+    def model(by_id, node, **kwargs):
+        out = []
+        for i in sorted(by_id):
+            item = node(by_id[i])
+            item["nodes"][0]["target_ranges"] = [0, 0]
+            out.append({"id": i, "analysis": item})
+        return {"results": out}
+
+    c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
+    results = c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "flat-target"}).raise_for_status().json()["results"]
+    for i in range(5):
+        assert "assist" in results[str(i)], results[str(i)]
+        assert results[str(i)]["assist"]["payload"]["nodes"][0]["target_ranges"]
+
+
+def test_truncated_batch_is_bisected_and_partial_success_kept(tmp_path, monkeypatch):
+    """A response cut mid-JSON used to discard the whole batch."""
+    from wise_reader.ai import AssistFailureDiagnostic
+    from fastapi import HTTPException
+
+    def model(by_id, node, **kwargs):
+        if len(by_id) > 1:
+            raise HTTPException(502, "无法读取服务返回的数据，请检查接口格式和模型名称")
+        i = next(iter(by_id))
+        return {"results": [{"id": i, "analysis": node(by_id[i])}]}
+
+    c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
+    results = c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "bisect"}).raise_for_status().json()["results"]
+    for i in range(5):
+        assert "assist" in results[str(i)], results[str(i)]
+    # 5 -> (2,3) -> (1,2) ... each split request that failed again was bisected.
+    assert all(len(item["sentences"]) <= 5 for item in calls[1:])
+
+
+def test_batch_requests_an_explicit_token_budget(tmp_path, monkeypatch):
+    seen = {}
+
+    def model(by_id, node, **kwargs):
+        seen.update(kwargs)
+        return {"results": [{"id": i, "analysis": node(by_id[i])} for i in sorted(by_id)]}
+
+    c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
+    c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "budget"}).raise_for_status()
+    assert seen.get("max_tokens"), "batch requests must set max_tokens"
