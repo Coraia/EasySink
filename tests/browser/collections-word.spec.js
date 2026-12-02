@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { enableAll, goPage, pageCount, pageIndex, read, readerDefaults } from "./reader-helpers.js";
+import { enableAll, goPage, pageCount, pageIndex, read, readerDefaults, requireDigitalPdf } from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
 
@@ -44,9 +44,7 @@ test.afterEach(async ({ page, request }, info) => {
 });
 
 test("PDF usage feedback updates glosses without reloading the reader", async ({ page, request }) => {
-  const capability = await (await request.get("/api/pdf/capabilities")).json();
-  test.skip(!capability.adapters?.some(engine => engine.id === "digital" && engine.available),
-    "local digital PDF worker unavailable");
+  await requireDigitalPdf(request);
   const buffer = execFileSync(".venv/bin/python", ["-c",
     "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('annotation-feedback'))"]);
   const imported = await request.post("/api/pdf/imports", {multipart: {
@@ -127,9 +125,7 @@ test("PDF usage feedback updates glosses without reloading the reader", async ({
 });
 
 test("a dense PDF with page furniture shows a saved gloss on the open spread", async ({ page, request }, info) => {
-  const capability = await (await request.get("/api/pdf/capabilities")).json();
-  test.skip(!capability.adapters?.some(engine => engine.id === "digital" && engine.available),
-    "local digital PDF worker unavailable");
+  await requireDigitalPdf(request);
   const buffer = execFileSync(".venv/bin/python", ["-c",
     "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('annotation-pending'))"]);
   const imported = await request.post("/api/pdf/imports", {multipart: {

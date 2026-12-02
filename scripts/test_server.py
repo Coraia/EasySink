@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -35,6 +36,29 @@ def create_test_app():
     )
     app = create_app(settings)
     app.state.assist_debug = deque(maxlen=256)
+
+    app_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with app_lifespan(app):
+            if os.environ.get("WR_E2E_SKIP_PDF") == "1":
+                status = "disabled (WR_E2E_SKIP_PDF=1)"
+            else:
+                capabilities = await app.state.pdf.workers.capabilities(include_remote=False)
+                digital = next(
+                    (adapter for adapter in capabilities["adapters"] if adapter["id"] == "digital"),
+                    {},
+                )
+                if digital.get("available"):
+                    status = "ready"
+                else:
+                    reason = digital.get("missing_reason") or "Digital adapter unavailable."
+                    status = f"runtime missing: {reason}"
+            print(f"PDF browser tests: {status}", flush=True)
+            yield
+
+    app.router.lifespan_context = lifespan
 
     @app.get("/__e2e/assist-debug")
     async def assist_debug():
