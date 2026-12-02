@@ -4,11 +4,7 @@ import { $, $$, api, e, local } from "../core.js";
 
 const PREFETCH_CONCURRENCY = 3;
 const PREFETCH_BATCH_SIZE = 5;
-const WINDOW_OPTIONS = [
-  [0, "当前页"],
-  [1, "前后 1 页"],
-  [2, "前后 2 页"],
-];
+const PREFETCH_PAGES = 2;
 
 const sentenceKey = anchor => JSON.stringify([
   anchor.version, anchor.block_id, anchor.start, anchor.end, anchor.projection,
@@ -29,8 +25,6 @@ export function install(ctx) {
     const expanded = new Set(local.get(key, [])), branches = new Map(), chosenResults = new Map();
     let pendingAnchor = null, locked = null, preview = null, requestEpoch = 0, locateEpoch = 0;
     let modeOn = false, modeRun = null, hoverUnit = null;
-    let windowPages = Number(local.get("grammar-mode-window", 1));
-    if (![0, 1, 2].includes(windowPages)) windowPages = 1;
     r.grammarInspecting = false;
     const results = (block) => r.assists.filter(a => a.kind === "grammar" && a.anchor.block_id === block);
     const current = (block) => results(block).find(a => a.id === chosenResults.get(block)) || results(block).at(-1);
@@ -114,7 +108,6 @@ export function install(ctx) {
     };
     const samePair = (a, b) => a?.result.id === b?.result.id && a?.node.id === b?.node.id;
 
-    // Grammar analysis mode controls (one-click toggle + window selector in caption bar)
     const readerEl = $(".reader");
     const hoverCard = document.createElement("div");
     hoverCard.className = "grammar-hover-card";
@@ -125,11 +118,10 @@ export function install(ctx) {
     const modeBar = document.createElement("div");
     modeBar.className = "grammar-mode-bar";
     modeBar.dataset.grammarModeBar = "";
-    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后后台分析窗口内句子，悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><select class="grammar-window-select" data-grammar-window aria-label="语法分析范围" hidden>${WINDOW_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === windowPages ? "selected" : ""}>${label}</option>`).join("")}</select><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button><button type="button" class="reader-mode-toggle" data-grammar-resume title="分析尚未缓存的句子，翻页时继续后台分析" hidden>继续分析</button>`;
+    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后分析当前页，并在向前阅读时预分析后续页面；悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button><button type="button" class="reader-mode-toggle" data-grammar-resume title="分析尚未缓存的句子，翻页时继续后台分析" hidden>继续分析</button>`;
     $(".reader-page-caption .caption-end")?.prepend(modeBar);
 
     const modeToggleBtn = $("[data-grammar-mode-toggle]", modeBar);
-    const modeWindowSelect = $("[data-grammar-window]", modeBar);
     const modeStatusEl = $("[data-grammar-mode-status]", modeBar);
     const modeRetryBtn = $("[data-grammar-retry]", modeBar);
     const modeResumeBtn = $("[data-grammar-resume]", modeBar);
@@ -179,7 +171,6 @@ export function install(ctx) {
     };
     const updateModeUI = () => {
       modeToggleBtn.setAttribute("aria-pressed", String(modeOn));
-      modeWindowSelect.hidden = !modeOn;
       readerEl?.classList.toggle("grammar-mode-active", modeOn);
       if (!modeOn) {
         modeStatusEl.hidden = true;
@@ -201,31 +192,17 @@ export function install(ctx) {
       }
       updateModeUI();
     };
-    const windowBlockIds = () => {
-      const pages = r.pages?.pages || [];
-      if (!pages.length) {
-        return [...new Set($$("[data-block]", article).map(el => el.dataset.block).filter(Boolean))];
+    const pageRanges = parts => {
+      const ranges = new Map();
+      for (const {id, start, end} of parts) {
+        if (!ranges.has(id)) ranges.set(id, []);
+        ranges.get(id).push([start, end]);
       }
-      const start = Math.max(0, r.pages.index || 0);
-      const spread = Math.max(1, r.pages.count || 1);
-      const visibleEnd = Math.min(pages.length - 1, start + spread - 1);
-      const order = [];
-      for (let i = start; i <= visibleEnd; i++) order.push(i);
-      for (let d = 1; d <= windowPages; d++) {
-        if (visibleEnd + d < pages.length) order.push(visibleEnd + d);
-        if (start - d >= 0) order.push(start - d);
-      }
-      const seen = new Set(), ids = [];
-      for (const pageIdx of order) {
-        for (const fragment of pages[pageIdx] || []) {
-          if (fragment.id && !seen.has(fragment.id)) {
-            seen.add(fragment.id);
-            ids.push(fragment.id);
-          }
-        }
-      }
-      return ids;
+      return ranges;
     };
+    const onPages = (anchor, ranges) => anchorSegments(anchor).some(part =>
+      (!part.doc_id || part.doc_id === r.doc.id) &&
+      ranges.get(part.block_id)?.some(([start, end]) => part.start < end && part.end > start));
     const hasCachedAssist = (anchor) => r.assists.some(a =>
       a.kind === "grammar" &&
       a.anchor.block_id === anchor.block_id &&
@@ -304,12 +281,28 @@ export function install(ctx) {
     const syncModeWindow = async () => {
       const run = modeRun;
       if (!run || !modeActive(run) || r.restoring) return;
-      const blockIds = windowBlockIds();
-      const visible = new Set($$("[data-block]", article).map(el => el.dataset.block).filter(Boolean));
-      const key = JSON.stringify([windowPages, blockIds, [...visible]]);
-      if (key === run.window?.key) return;
-      run.window?.controller.abort();
-      const window = { key, controller: new AbortController(), queue: [] };
+      const {index, count, pages, layoutEpoch} = r.pages;
+      const end = index + count;
+      const previous = run.window;
+      let through = end;
+      if (!previous || layoutEpoch === previous.layoutEpoch && index > previous.index) {
+        if (!run.forward || index < run.forward.start || end >= run.forward.through)
+          run.forward = {start: index, through: end + PREFETCH_PAGES};
+        through = run.forward.through;
+      } else if (layoutEpoch !== previous.layoutEpoch) {
+        run.forward = null;
+      } else if (index === previous.index) {
+        through = Math.max(end, previous.through);
+      }
+      const visible = $$(".reading-prose [data-block]", article).map(el =>
+        ({id: el.dataset.block, start: +el.dataset.start, end: +el.dataset.end}));
+      const ahead = pages.slice(end, through).flat().map(({id, start, end}) => ({id, start, end}));
+      const key = JSON.stringify([index, layoutEpoch, through, visible, ahead]);
+      if (key === previous?.key) return;
+      const range = pageRanges([...visible, ...ahead]);
+      const blockIds = [...range.keys()];
+      previous?.controller.abort();
+      const window = { key, index, layoutEpoch, through, controller: new AbortController(), queue: [] };
       run.window = window;
       modeRetryBtn.hidden = true;
       modeResumeBtn.hidden = true;
@@ -328,28 +321,30 @@ export function install(ctx) {
         return;
       }
       if (window.controller.signal.aborted || !modeActive(run)) return;
-      if (run.prefetch && !plan.provider_available && plan.uncached_count > 0) {
-        if (plan.cached_count === 0) {
-          stopMode();
-          openReadingAI(r, { anchor: plan.sentences[0]?.anchor, kind: "grammar" })
-            .catch(err => r.status(err.message, { notice: true }));
-          return;
-        }
-        setModeStatus(`本窗口已缓存 ${plan.cached_count}/${plan.total_count}`, "未配置文本 AI，仅悬停查看已缓存句子");
-        return;
-      }
-      window.items = plan.sentences.map(item => ({
+      const items = plan.sentences.filter(item => onPages(item.anchor, range)).map(item => ({
         ...item,
         key: sentenceKey(item.anchor),
         cached: item.cached || hasCachedAssist(item.anchor),
       }));
+      if (run.prefetch && !plan.provider_available && items.some(item => !item.cached)) {
+        const cachedCount = items.filter(item => item.cached).length;
+        if (!cachedCount) {
+          stopMode();
+          openReadingAI(r, { anchor: items[0].anchor, kind: "grammar" })
+            .catch(err => r.status(err.message, { notice: true }));
+          return;
+        }
+        setModeStatus(`本窗口已缓存 ${cachedCount}/${items.length}`, "未配置文本 AI，仅悬停查看已缓存句子");
+        return;
+      }
+      window.items = items;
       if (!run.prefetch) {
         windowStatus(run, window);
         return;
       }
       const busy = new Set([...run.inflight.values()].flatMap(batch => batch.map(item => item.key)));
-      const priority = item => (visible.has(item.anchor.block_id) ||
-        item.anchor.segments?.some(part => visible.has(part.block_id))) ? 0 : item.has_trigger ? 1 : 2;
+      const currentPages = pageRanges(visible);
+      const priority = item => onPages(item.anchor, currentPages) ? 0 : item.has_trigger ? 1 : 2;
       // Replace only undispatched work; in-flight sentence keys carry across windows.
       window.queue = window.items.filter(item => !item.cached && !busy.has(item.key) &&
         !run.completed.has(item.key) && !run.failed.has(item.key)).sort((a, b) => priority(a) - priority(b));
@@ -359,7 +354,7 @@ export function install(ctx) {
     const startMode = (prefetch) => {
       modeRun?.window?.controller.abort();
       modeOn = true;
-      modeRun = { prefetch, window: null, inflight: new Map(), completed: new Set(), failed: new Set() };
+      modeRun = { prefetch, window: null, forward: null, inflight: new Map(), completed: new Set(), failed: new Set() };
       updateModeUI();
       syncModeWindow();
     };
@@ -385,13 +380,6 @@ export function install(ctx) {
         if (!item.cached) window.queue.push(item);
       }
       pumpMode(run);
-    });
-    r.scope.on(modeWindowSelect, "change", () => {
-      const next = Number(modeWindowSelect.value);
-      if (![0, 1, 2].includes(next)) return;
-      windowPages = next;
-      local.set("grammar-mode-window", windowPages);
-      if (modeOn) syncModeWindow();
     });
 
     const updateActive = () => {
