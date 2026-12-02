@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import { defineConfig, chromium } from "@playwright/test";
 const evidence = process.env.WR_E2E_EVIDENCE;
+const jsonReports = [
+  evidence && evidence + "/results.json",
+  process.env.WR_E2E_REGRESSION_REPORT,
+].filter(Boolean);
 const appPort = process.env.WR_E2E_PORT || "18767";
 const channel =
   process.env.WR_E2E_CHANNEL ||
@@ -12,13 +16,17 @@ export default defineConfig({
   workers: 1,
   timeout: 30000,
   expect: { timeout: 8000 },
-  reporter: evidence
-    ? [
-        ["list"],
-        ["html", { open: "never", outputFolder: evidence + "/report" }],
-        ["json", { outputFile: evidence + "/results.json" }],
-      ]
-    : [["list"], ["html", { open: "never" }]],
+  reporter: [
+    ["list"],
+    [
+      "html",
+      {
+        open: "never",
+        ...(evidence && { outputFolder: evidence + "/report" }),
+      },
+    ],
+    ...jsonReports.map((outputFile) => ["json", { outputFile }]),
+  ],
   use: {
     baseURL: `http://127.0.0.1:${appPort}`,
     browserName: "chromium",
@@ -29,6 +37,7 @@ export default defineConfig({
   },
   webServer: {
     command: ".venv/bin/python scripts/test_server.py",
+    stdout: "pipe",
     url: `http://127.0.0.1:${appPort}/health`,
     reuseExistingServer: false,
     timeout: 20000,

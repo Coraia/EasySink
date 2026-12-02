@@ -51,6 +51,8 @@ npm run test:regression                  # pytest + Node 单元测试 + 核心�
 
 日常开发与重构前优先运行 `.venv/bin/python scripts/regression.py --backend-only` 或 `npm run test:regression`（自动使用本地已安装的 Chrome 或 Playwright Chromium）。完整 E2E 归档入口 `.venv/bin/python scripts/e2e_acceptance.py` 保留作按需全量验收（输出至 `.runtime/acceptance/<时间>/`）；AI 验收流程使用 18768 本地模拟供应商，不证明真实模型质量或计费。
 
+PDF 浏览器用例需要本地数字 PDF 运行时：`.venv/bin/python -m venv .venv-pdf-lab && .venv-pdf-lab/bin/python -m pip install -r requirements-pdf-lab.txt`。只跑非 PDF 浏览器用例时，显式设置 `WR_E2E_SKIP_PDF=1`；回归摘要会显示浏览器跳过数。`--backend-only` 不运行浏览器用例。
+
 浏览器测试使用 18767 上的独立临时库，不污染个人内容。生产前端不需要 npm 构建；npm 仅用于格式化和浏览器验收。
 
 ## 文档

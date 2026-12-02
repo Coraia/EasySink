@@ -1,4 +1,21 @@
-import { expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+
+export async function requireDigitalPdf(request) {
+  test.skip(
+    process.env.WR_E2E_SKIP_PDF === "1",
+    "PDF browser tests explicitly disabled (WR_E2E_SKIP_PDF=1)",
+  );
+  const response = await request.get("/api/pdf/capabilities");
+  await expect(response).toBeOK();
+  const { adapters } = await response.json();
+  const digital = adapters.find((adapter) => adapter.id === "digital");
+  if (!digital?.available) {
+    throw new Error(
+      `PDF runtime missing: ${digital?.missing_reason || "Digital adapter unavailable."}\n` +
+        "Run: .venv/bin/python -m venv .venv-pdf-lab && .venv-pdf-lab/bin/python -m pip install -r requirements-pdf-lab.txt",
+    );
+  }
+}
 export async function readerDefaults(page) {
   await page.addInitScript(() => {
     if (!localStorage.getItem("wr2:page-layout"))

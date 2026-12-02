@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { goPage, read, readerDefaults, selectParagraph } from "./reader-helpers.js";
+import { goPage, read, readerDefaults, requireDigitalPdf, selectParagraph } from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
 const toggle = page => page.getByRole("button", {name: "整本翻译", exact: true});
@@ -29,8 +29,7 @@ test.beforeEach(async ({page}) => {
 });
 
 async function importPDF(request, name, count) {
-  const capability = await (await request.get("/api/pdf/capabilities")).json();
-  test.skip(!capability.adapters?.some(engine => engine.id === "digital" && engine.available), "local digital PDF worker unavailable");
+  await requireDigitalPdf(request);
   const buffer = execFileSync(".venv/bin/python", ["-c",
     "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture(sys.argv[1]))", name]);
   const response = await request.post("/api/pdf/imports", {multipart: {

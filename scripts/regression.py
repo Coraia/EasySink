@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -23,19 +26,19 @@ CORE_E2E_SPECS = [
 ]
 
 
-def _run_stage(name: str, command: list[str]) -> float:
-    """Run one regression stage, exit on failure, and return elapsed seconds."""
+def _run_stage(name: str, command: list[str], report: Path | None) -> tuple[float, int, int | None]:
     print(f"\n=== [{name}] {' '.join(command)} ===", flush=True)
     started = time.monotonic()
-    result = subprocess.run(command, cwd=ROOT)
+    env = {**os.environ, "WR_E2E_REGRESSION_REPORT": str(report)} if report else None
+    result = subprocess.run(command, cwd=ROOT, env=env)
     elapsed = time.monotonic() - started
-    if result.returncode != 0:
-        print(f"\n[{name}] FAILED in {elapsed:.1f}s (exit {result.returncode})", file=sys.stderr)
-        sys.exit(result.returncode)
-    return elapsed
+    skipped = None
+    if report is not None and (result.returncode == 0 or report.is_file()):
+        skipped = json.loads(report.read_text(encoding="utf-8"))["stats"]["skipped"]
+    return elapsed, result.returncode, skipped
 
 
-def main() -> None:
+def main() -> int:
     """Parse mode flags, run selected regression stages, and print timing summary."""
     parser = argparse.ArgumentParser(description="Run EasySink core regression checks.")
     mode = parser.add_mutually_exclusive_group()
@@ -52,17 +55,26 @@ def main() -> None:
     if not args.backend_only:
         stages.append(("e2e-core", ["npx", "--no-install", "playwright", "test", *CORE_E2E_SPECS]))
 
-    timings: list[tuple[str, float]] = []
+    results: list[tuple[str, float, int, int | None]] = []
+    exit_code = 0
     total_start = time.monotonic()
-    for name, command in stages:
-        timings.append((name, _run_stage(name, command)))
-    total = time.monotonic() - total_start
+    with tempfile.TemporaryDirectory(prefix="wise-reader-regression-") as directory:
+        for name, command in stages:
+            report = Path(directory) / "playwright.json" if name == "e2e-core" else None
+            elapsed, exit_code, skipped = _run_stage(name, command, report)
+            results.append((name, elapsed, exit_code, skipped))
+            if exit_code:
+                break
 
     print("\n=== Regression Summary ===")
-    for name, elapsed in timings:
-        print(f"  {name:<10s} {elapsed:6.1f}s  PASS")
-    print(f"Total: {total:.1f}s")
+    for name, elapsed, code, skipped in results:
+        status = f"FAILED (exit {code})" if code else "PASS"
+        if skipped is not None:
+            status += f", skipped {skipped}"
+        print(f"  {name:<10s} {elapsed:6.1f}s  {status}")
+    print(f"Total: {time.monotonic() - total_start:.1f}s")
+    return exit_code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
