@@ -1,5 +1,9 @@
+import asyncio
 import hashlib
+import os
+import signal
 import subprocess
+import sys
 import time
 from threading import Event
 
@@ -12,7 +16,7 @@ from wise_reader.page_translation import BlockRef, align_batch, source_units
 from wise_reader.pdf.prose import PDFProse, Paragraph, SourceBlock
 from wise_reader.pdf.representation import build_representation
 from wise_reader.pdf.text_normalization import normalize_block, reading_position, verified_mapping, whitespace_anchor
-from wise_reader.pdf_lab.worker import worker_python
+from wise_reader.pdf_lab.worker import LocalWorkers, stop_process_group, worker_python
 from wise_reader.reading_assist import projected_anchor, source_ranges
 
 
@@ -168,6 +172,26 @@ def test_discretionary_cross_page_hyphen_maps_only_to_surviving_source():
     assert real.text == "well- known"
 
 
+def test_pdf_worker_cleanup_stops_signalling_on_permission_error(monkeypatch):
+    signals = []
+
+    def killpg(pid, signum):
+        signals.append((pid, signum))
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+
+    async def cleanup():
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "pass", start_new_session=True)
+        assert await process.wait() == 0
+        await stop_process_group(process.pid)
+        await LocalWorkers.terminate(process)
+        assert signals == [(process.pid, signal.SIGCONT)] * 2
+
+    asyncio.run(cleanup())
+
+
 @pytest.fixture(scope="module")
 def digital_worker():
     if subprocess.run([worker_python(), "-c", "import pdfplumber, pypdfium2"], capture_output=True).returncode:
@@ -186,6 +210,24 @@ def import_pdf(client, case, count):
         assert book["task"]["state"] != "failed", book
         time.sleep(.05)
     pytest.fail(f"PDF publication did not finish: {book}")
+
+
+def test_real_import_completes_when_exited_pdf_worker_group_denies_signals(digital_worker, monkeypatch):
+    app = create_app()
+    original_killpg = os.killpg
+    denied = []
+
+    def killpg(pid, signum):
+        if any(process.pid == pid and process.returncode == 0 for process in app.state.pdf.workers.processes.values()):
+            denied.append(signum)
+            raise PermissionError(1, "Operation not permitted")
+        return original_killpg(pid, signum)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    with TestClient(app) as client:
+        book = import_pdf(client, "literal-spaces", 1)
+        assert book["task"]["error"] is None
+    assert denied == [signal.SIGCONT]
 
 
 def test_retained_pdf_replay_does_not_block_startup(tmp_path, monkeypatch):
