@@ -570,8 +570,6 @@ def test_plan_skips_enumerators_and_bare_punctuation(tmp_path, monkeypatch):
     was retried alone, omitted again, and reported as a permanent failure - which
     is where the 5 failures in "35/40" came from.
     """
-    from wise_reader import reading_assist
-
     c = _client(tmp_path, monkeypatch)
     _enable_ai(c)
     text = ("1. NO EVIDENCE OF A DUAL PERSONALITY IN SCRIPTURE. In the first place there is a "
@@ -589,10 +587,41 @@ def test_plan_skips_enumerators_and_bare_punctuation(tmp_path, monkeypatch):
     assert any(q.startswith("A SECOND HEADING") for q in quotes), quotes
 
 
-def test_plan_skips_degenerate_spans_on_the_projection_path(tmp_path, monkeypatch):
-    """The paragraph/projection path must drop them too."""
-    from wise_reader.reading_assist import projected_sentences
+@pytest.mark.parametrize("projected", [False, True], ids=["grouped", "projected"])
+def test_pdf_grammar_plan_skips_degenerate_spans_without_moving_anchors(projected):
+    app = create_app()
+    pdf = app.state.pdf
+    heading = "A HEADING FOLLOWS."
+    first = f"1. {heading} . The body makes"
+    second = "its case."
+    group = {"id": "paragraph-head", "blocks": ["head", "tail"]}
+    blocks = [
+        {"id": "head", "type": "paragraph", "source_page": 1, "text": first,
+         "paragraph_group": group, "pdf_prose_neighbors": [2] if projected else []},
+        {"id": "tail", "type": "paragraph", "source_page": 2, "text": second,
+         "paragraph_group": group, "pdf_prose_neighbors": [1] if projected else []},
+    ]
+    # Start from retained PDF reading blocks, without requiring the PDF worker.
+    prepared = pdf.engine.prepare_import("Numbered PDF heading", first + "\n\n" + second, blocks)
+    version = prepared["version"]
+    with pdf.store.transaction():
+        doc_id = pdf.engine.persist_import(prepared)["id"]
+        pdf.store.execute(
+            "INSERT INTO wr_pdf_range VALUES(?,?,?,?,?,?,?,?)",
+            (1, 1, 2, doc_id, "[1,2]", 2, version, 0),
+        )
 
-    blocks = [{"id": "b1", "text": "1. A HEADING FOLLOWS. The body sentence holds the argument."}]
-    quotes = ["\n\n".join(p.quote for p in parts) for parts in projected_sentences(blocks)]
-    assert all(any(ch.isalpha() for ch in q) for q in quotes), quotes
+    plan = TestClient(app).post(f"/api/documents/{doc_id}/grammar/plan",
+                                json={"block_ids": ["head", "tail"]}).raise_for_status().json()
+    assert plan["total_count"] == plan["uncached_count"] == 2
+    title, body = (item["anchor"] for item in plan["sentences"])
+    assert (title["quote"], title["block_id"], title["start"], title["end"]) == (
+        heading, "head", 3, 3 + len(heading),
+    )
+    assert title["version"] == body["version"] == version
+    assert title["projection"] == body["projection"] == (version if projected else None)
+    separator = " " if projected else "\n\n"
+    assert body["quote"] == "The body makes" + separator + second
+    assert [(part["block_id"], part["start"], part["end"]) for part in body["segments"]] == [
+        ("head", first.index("The body"), len(first)), ("tail", 0, len(second)),
+    ]
