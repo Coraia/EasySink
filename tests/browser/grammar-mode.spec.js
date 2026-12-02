@@ -54,17 +54,16 @@ test("grammar mode defaults off, prefetches window on toggle, and shows clause a
   const toggle = page.locator("[data-grammar-mode-toggle]");
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("[data-grammar-window]")).toBeHidden();
+  await expect(page.locator("[data-grammar-window]")).toHaveCount(0);
   await page.locator('.source-unit[data-word="which"]').first().hover();
   await expect(page.locator(".grammar-hover-card")).toBeHidden();
   await expect(page.locator(".linked-grammar")).toHaveCount(0);
   expect((await grammarCalls(request)).length).toBe(before);
 
-  // One-click toggle ON: window selector appears, background prefetch completes.
+  // One-click toggle ON: background prefetch completes without a range picker.
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("[data-grammar-window]")).toBeVisible();
-  await expect(page.locator("[data-grammar-window]")).toHaveValue("1");
+  await expect(page.getByRole("combobox", { name: "语法分析范围", includeHidden: true })).toHaveCount(0);
   await expect(page.locator("[data-grammar-mode-status]")).toContainText(
     "已就绪 3/3",
   );
@@ -130,6 +129,69 @@ test("grammar mode defaults off, prefetches window on toggle, and shows clause a
   expect((await grammarCalls(request)).length).toBe(afterPrefetch);
 });
 
+test("prefetches two pages ahead only at the forward boundary and fills just the current page on back turns", async ({
+  page,
+  request,
+}) => {
+  await enableAI(request);
+  const quotes = Array.from({ length: 100 }, (_, i) =>
+    `Sentence ${i + 1} states that the doctrine shapes the debate and explains the account in section ${i + 1}.`,
+  );
+  const text = quotes.join(" ");
+  const doc = await create(request, text);
+  await read(page, doc.id);
+  expect(await pageCount(page)).toBeGreaterThan(5);
+
+  // The same source paragraph spans several pages. Work must follow the visible
+  // sentence ranges, not the paragraph's block ID alone.
+  const ranges = [];
+  for (let i = 0; i <= 5; i++) {
+    await goPage(page, i);
+    ranges.push(await page.locator("#article .reading-prose [data-block]").evaluateAll(
+      nodes => nodes.map(el => [+el.dataset.start, +el.dataset.end]),
+    ));
+  }
+  const pageQuotes = (first, last) => quotes.filter(quote => {
+    const start = text.indexOf(quote), end = start + quote.length;
+    return ranges.slice(first, last + 1).flat().some(([lo, hi]) => start < hi && end > lo);
+  });
+  const status = page.locator("[data-grammar-mode-status]");
+  let before = (await grammarCalls(request)).length;
+  const take = async () => {
+    const calls = await grammarCalls(request);
+    const sent = calls.slice(before).flatMap(call => call.sentences.map(item => item.source));
+    before = calls.length;
+    return sent.sort();
+  };
+  await goPage(page, 1);
+  await page.locator("[data-grammar-mode-toggle]").click();
+  const initial = pageQuotes(1, 3);
+  await expect(status).toContainText(`已就绪 ${initial.length}/${initial.length}`);
+  expect(await take()).toEqual(initial.toSorted());
+  await page.waitForTimeout(400);
+  expect(await take()).toEqual([]);
+
+  await goPage(page, 2);
+  const middle = pageQuotes(2, 3).length;
+  await expect(status).toContainText(`已就绪 ${middle}/${middle}`);
+  expect(await take()).toEqual([]);
+
+  await goPage(page, 3);
+  const next = pageQuotes(3, 5);
+  await expect(status).toContainText(`已就绪 ${next.length}/${next.length}`);
+  expect(await take()).toEqual(next.filter(quote => !initial.includes(quote)).sort());
+
+  await goPage(page, 2);
+  const backward = pageQuotes(2, 2).length;
+  await expect(status).toContainText(`已就绪 ${backward}/${backward}`);
+  expect(await take()).toEqual([]);
+
+  await goPage(page, 0);
+  const first = pageQuotes(0, 0);
+  await expect(status).toContainText(`已就绪 ${first.length}/${first.length}`);
+  expect(await take()).toEqual(first.filter(quote => !initial.includes(quote)).sort());
+});
+
 test("reload restores grammar on the current page without paying for uncached neighbors", async ({
   page,
   request,
@@ -141,19 +203,12 @@ test("reload restores grammar on the current page without paying for uncached ne
       `Paragraph ${i + 1} states that the doctrine shapes the debate in section ${i + 1}. It remains central to every careful reader of theology in chapter ${i + 1}.`,
   ).join("\n\n");
   const doc = await create(request, longText);
-  await page.goto("/#/read/" + doc.id);
-  await page.evaluate(() => {
-    localStorage.setItem("wr2:page-layout", '"single"');
-    localStorage.setItem("wr2:grammar-mode-window", "0");
-  });
-  await page.reload();
-  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  await read(page, doc.id);
   expect(await pageCount(page)).toBeGreaterThanOrEqual(4);
   await goPage(page, 3);
 
   const before = (await grammarCalls(request)).length;
   const toggle = page.locator("[data-grammar-mode-toggle]");
-  const select = page.getByRole("combobox", { name: "语法分析范围", includeHidden: true });
   const status = page.locator("[data-grammar-mode-status]");
   const resume = page.getByRole("button", { name: "继续分析" });
   let batchRequests = 0;
@@ -161,37 +216,35 @@ test("reload restores grammar on the current page without paying for uncached ne
     if (new URL(req.url()).pathname.endsWith("/grammar/batch")) batchRequests++;
   });
   await toggle.click();
-  await expect(select).toHaveValue("0");
   await expect(status).toContainText("已就绪");
   await expect(page.locator("#reader-save")).toHaveText("阅读位置已自动保存");
   const ready = await status.textContent();
-  const afterWindow0 = (await grammarCalls(request)).length - before;
-  expect(afterWindow0).toBeGreaterThan(0);
+  const afterPrefetch = (await grammarCalls(request)).length - before;
+  expect(afterPrefetch).toBeGreaterThan(0);
   const batchesBeforeReload = batchRequests;
 
   await page.reload();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".reader")).toHaveAttribute("data-page-index", "3");
-  await expect(select).toBeVisible();
-  await expect(select).toHaveValue("0");
   await expect(status).toHaveText(ready);
   await expect(resume).toBeHidden();
   await page.locator('.source-unit[data-word="states"]:visible').first().hover();
   await expect(page.locator(".grammar-hover-card")).toBeVisible();
 
-  await select.selectOption("1");
+  await goPage(page, 0);
   await expect(status).toContainText("本窗口已缓存");
+  await expect(page.locator("#reader-save")).toHaveText("阅读位置已自动保存");
   await page.reload();
-  await expect(select).toHaveValue("1");
+  await expect(page.locator(".reader")).toHaveAttribute("data-page-index", "0");
   await expect(status).toContainText("本窗口已缓存");
   await expect(resume).toBeVisible();
   expect(batchRequests).toBe(batchesBeforeReload);
-  expect((await grammarCalls(request)).length - before).toBe(afterWindow0);
+  expect((await grammarCalls(request)).length - before).toBe(afterPrefetch);
 
   await resume.click();
   await expect(status).toContainText("已就绪");
-  const afterWindow1 = (await grammarCalls(request)).length - before;
-  expect(afterWindow1).toBeGreaterThan(afterWindow0);
+  const afterResume = (await grammarCalls(request)).length - before;
+  expect(afterResume).toBeGreaterThan(afterPrefetch);
 
   const fresh = await create(request, "A different document starts without grammar mode.");
   await read(page, fresh.id);
@@ -203,8 +256,7 @@ test("reload restores grammar on the current page without paying for uncached ne
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(status).toBeHidden();
-  await expect(select).toBeHidden();
-  expect((await grammarCalls(request)).length - before).toBe(afterWindow1);
+  expect((await grammarCalls(request)).length - before).toBe(afterResume);
 });
 
 test("turning grammar mode off mid-flight cancels remaining prefetch and stops new paid calls", async ({
@@ -251,10 +303,6 @@ test("turning a page keeps the three in-flight batches and reprioritizes only un
     { length: 80 },
     (_, i) => `Paragraph ${i} states a clear doctrine about the world and its origins. It explains what a careful reader can conclude from the account in section ${i}.`,
   ).join("\n\n"));
-  await page.addInitScript(() => {
-    localStorage.setItem("wr2:page-layout", '"single"');
-    localStorage.setItem("wr2:grammar-mode-window", "1");
-  });
   await read(page, doc.id);
   expect(await pageCount(page)).toBeGreaterThan(3);
 
