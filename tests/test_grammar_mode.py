@@ -472,3 +472,38 @@ def test_batch_requests_an_explicit_token_budget(tmp_path, monkeypatch):
     c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
     c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "budget"}).raise_for_status()
     assert seen.get("max_tokens"), "batch requests must set max_tokens"
+
+
+def test_plan_skips_enumerators_and_bare_punctuation(tmp_path, monkeypatch):
+    """A heading enumerator is not a sentence a model can analyse.
+
+    "1." used to be planned as its own sentence. The batch prompt omits it, so it
+    was retried alone, omitted again, and reported as a permanent failure - which
+    is where the 5 failures in "35/40" came from.
+    """
+    from wise_reader import reading_assist
+
+    c = _client(tmp_path, monkeypatch)
+    _enable_ai(c)
+    text = ("1. NO EVIDENCE OF A DUAL PERSONALITY IN SCRIPTURE. In the first place there is a "
+            "negative consideration of considerable importance.\n\n2. A SECOND HEADING FOLLOWS. "
+            "It states that the doctrine holds.")
+    doc = c.post("/api/documents", json={"title": "Enumerators", "text": text}).json()
+    url = f"/api/documents/{doc['id']}"
+    blocks = c.get(url).json()["blocks"]
+    plan = c.post(url + "/grammar/plan", json={"block_ids": [b["id"] for b in blocks]}).raise_for_status().json()
+    quotes = [s["anchor"]["quote"] for s in plan["sentences"]]
+    assert not [q for q in quotes if not any(ch.isalpha() for ch in q)], quotes
+    # The enumerator is dropped; the heading it introduces stays analysable on
+    # its own, so the reader still gets one usable entry per heading.
+    assert any(q.startswith("NO EVIDENCE") for q in quotes), quotes
+    assert any(q.startswith("A SECOND HEADING") for q in quotes), quotes
+
+
+def test_plan_skips_degenerate_spans_on_the_projection_path(tmp_path, monkeypatch):
+    """The paragraph/projection path must drop them too."""
+    from wise_reader.reading_assist import projected_sentences
+
+    blocks = [{"id": "b1", "text": "1. A HEADING FOLLOWS. The body sentence holds the argument."}]
+    quotes = ["\n\n".join(p.quote for p in parts) for parts in projected_sentences(blocks)]
+    assert all(any(ch.isalpha() for ch in q) for q in quotes), quotes
