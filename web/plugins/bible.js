@@ -10,7 +10,7 @@ function rects(citation) {
   return citation.ranges.flatMap((r) => [...r.getClientRects()]);
 }
 
-function mountPassage(pop, cardScope, body, ref) {
+function mountPassage(pop, cardScope, body, refs) {
   const select = $(".bible-version select", pop);
   const notice = $(".bible-notice", pop);
   let pending;
@@ -22,33 +22,47 @@ function mountPassage(pop, cardScope, body, ref) {
     body.textContent = "正在加载经文…";
     body.scrollTop = 0;
     try {
-      const params = new URLSearchParams({
-        version: version.id,
-        book: ref.book,
-        chapter: ref.chapter,
-        start: ref.first,
-        end: ref.last,
-      });
-      const passage = await api("/bible/passage?" + params, { signal });
+      const passages = await Promise.all(
+        refs.map((ref) => {
+          const params = new URLSearchParams({
+            version: version.id,
+            book: ref.book,
+            chapter: ref.chapter,
+            start: ref.first,
+            end: ref.last,
+          });
+          return api("/bible/passage?" + params, { signal });
+        }),
+      );
       if (signal.aborted) return;
-      $("h3", pop).textContent =
-        `${passage.book_label} ${ref.chapter}:${ref.first}${ref.last === ref.first ? "" : "–" + ref.last}`;
-      const verses = passage.verses.map(({ start, end, text }) => {
-        const line = document.createElement("p");
-        line.className = "meaning";
-        const number = document.createElement("strong");
-        number.textContent = start === end ? start : `${start}–${end}`;
-        line.append(number, " ", text);
-        return line;
+      const labels = passages.map(({ book_label }, i) => {
+        const { chapter, first, last } = refs[i];
+        return `${i === 0 ? book_label + " " : ""}${chapter}:${first}${last === first ? "" : "–" + last}`;
       });
-      body.replaceChildren(...verses);
-      if (passage.missing_verses.length) {
-        const missing = document.createElement("p");
-        missing.className = "meta";
-        missing.textContent =
-          "此译本缺少经文节次：" + passage.missing_verses.join("、");
-        body.append(missing);
-      }
+      $("h3", pop).textContent = labels.join("；");
+      body.replaceChildren(
+        ...passages.flatMap((passage, i) => {
+          const lines = passage.verses.map(({ start, end, text }) => {
+            const line = document.createElement("p");
+            line.className = "meaning";
+            const number = document.createElement("strong");
+            number.textContent = start === end ? start : `${start}–${end}`;
+            line.append(number, " ", text);
+            return line;
+          });
+          if (passage.missing_verses.length) {
+            const missing = document.createElement("p");
+            missing.className = "meta";
+            missing.textContent =
+              "此译本缺少经文节次：" +
+              passage.missing_verses
+                .map((verse) => refs[i].chapter + ":" + verse)
+                .join("、");
+            lines.push(missing);
+          }
+          return lines;
+        }),
+      );
       body.scrollTop = 0;
     } catch (error) {
       if (signal.aborted) return;
@@ -81,10 +95,6 @@ function mountPassage(pop, cardScope, body, ref) {
 function mountReader(r) {
   const scope = new Scope();
   const article = $("#article");
-  const blocks = new Map(
-    r.doc.blocks.map((block) => [String(block.id), block]),
-  );
-  const index = new Map();
   const marks = new Map();
   const layer = document.createElement("div");
   layer.className = "bible-references";
@@ -108,31 +118,14 @@ function mountReader(r) {
       <p class="bible-notice"></p>`;
     $("h3", pop).textContent = citation.text;
     const body = $(".bible-verses", pop);
-    const cardScope = r.mountAnchoredPop(trigger, pop, citation.anchor, {
+    const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
+    const cardScope = r.mountAnchoredPop(trigger, pop, anchor, {
       sourceRect: () => rects(citation)[0],
       scrollBody: body,
       restoreFocus: true,
     });
-    mountPassage(pop, cardScope, body, citation);
+    mountPassage(pop, cardScope, body, citation.passages);
     $(".close", pop).focus({ preventScroll: true });
-  }
-
-  function find(blockId) {
-    if (!index.has(blockId)) {
-      const block = blocks.get(blockId);
-      index.set(
-        blockId,
-        block
-          ? bibleReferences(block.text).map((ref) => ({
-              ...ref,
-              text: block.text.slice(ref.start, ref.end),
-              anchor: r.anchorFor(block.id, ref.start, ref.end),
-              ranges: [],
-            }))
-          : [],
-      );
-    }
-    return index.get(blockId);
   }
 
   function positionMarks() {
@@ -153,17 +146,27 @@ function mountReader(r) {
     frame = undefined;
     for (const citation of visible) citation.ranges = [];
     visible = new Set();
+    const tails = new Map();
     for (const run of sourceRuns(article)) {
       if (run.node.parentElement.closest("a,button,[data-annotation]"))
         continue;
-      for (const citation of find(run.block.dataset.block)) {
+      for (const citation of r.pages.plainSourceRanges.get(
+        run.block.dataset.block,
+      ) || []) {
         const start = Math.max(citation.start, run.start);
         const end = Math.min(citation.end, run.end);
         if (start >= end) continue;
-        const range = document.createRange();
-        range.setStart(run.node, start - run.start);
+        const tail = tails.get(citation);
+        const adjacent = tail?.block === run.block && tail.end === start;
+        const range = adjacent
+          ? citation.ranges.at(-1)
+          : document.createRange();
+        if (!adjacent) {
+          range.setStart(run.node, start - run.start);
+          citation.ranges.push(range);
+        }
         range.setEnd(run.node, end - run.start);
-        citation.ranges.push(range);
+        tails.set(citation, { block: run.block, end });
         visible.add(citation);
       }
     }
@@ -246,6 +249,21 @@ function mountReader(r) {
 
 export function install(ctx) {
   let disposeReader;
+  const unprepare = ctx.hook("prepare-reading", (r) => {
+    const index = new Map();
+    r.plainSourceRanges = (block) => {
+      const cached = index.get(block.id);
+      if (cached?.text === block.text) return cached.citations;
+      const citations = bibleReferences(block.text).map((ref) => ({
+        ...ref,
+        blockId: block.id,
+        text: block.text.slice(ref.start, ref.end),
+        ranges: [],
+      }));
+      index.set(block.id, { text: block.text, citations });
+      return citations;
+    };
+  });
   const unhook = ctx.hook("read", (r) => {
     disposeReader?.();
     const dispose = mountReader(r);
@@ -253,6 +271,7 @@ export function install(ctx) {
     r.scope.cleanup(dispose);
   });
   return () => {
+    unprepare();
     unhook();
     disposeReader?.();
   };

@@ -136,6 +136,7 @@ export function bibleReferences(source) {
   for (const book of text.matchAll(bookPattern)) {
     if (book.index < (references.at(-1)?.end ?? 0)) continue;
     const id = aliases.get(book[0].replace(/[.\s]/g, "").toLowerCase());
+    const passages = [];
     let start = book.index;
     let location = book.index + book[0].length;
     let inherited = 0;
@@ -157,12 +158,18 @@ export function bibleReferences(source) {
         last = Number(verse[2] ?? verse[1]);
       if (first < 1 || last < first || last > 176) break;
       const end = verse.index + verse[0].length;
-      references.push({ start, end, book: id, chapter, first, last });
+      passages.push({ start, end, book: id, chapter, first, last });
       const next = at(separator, text, end);
       if (!next) break;
       start = location = next.index + next[0].length;
       inherited = next[1] === "," ? chapter : 0;
     }
+    if (passages.length)
+      references.push({
+        start: book.index,
+        end: passages.at(-1).end,
+        passages,
+      });
   }
   return references;
 }

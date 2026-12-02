@@ -3,13 +3,15 @@ import test from "node:test";
 import { bibleReferences } from "../web/plugins/bible-reference.js";
 
 const compact = (text) =>
-  bibleReferences(text).map(({ start, end, book, chapter, first, last }) => [
-    text.slice(start, end),
-    book,
-    chapter,
-    first,
-    last,
-  ]);
+  bibleReferences(text)
+    .flatMap(({ passages }) => passages)
+    .map(({ start, end, book, chapter, first, last }) => [
+      text.slice(start, end),
+      book,
+      chapter,
+      first,
+      last,
+    ]);
 
 test("parses the CCEL Hodge edition's chapter and list forms", () => {
   assert.deepEqual(compact("📖 Matt. x. 15; xi. 20-24."), [
@@ -48,4 +50,12 @@ test("ignores dates, plain numbers, non-Bible titles and malformed references", 
     "https://example.com/Rom.5:12",
   ])
     assert.deepEqual(compact(text), [], text);
+});
+
+test("groups inherited passages into one citation but leaves explicit books separate", () => {
+  const text = "📖 Matt. x. 15; xi. 20-24; Rom. v. 18, 19.";
+  assert.deepEqual(
+    bibleReferences(text).map(({ start, end }) => text.slice(start, end)),
+    ["Matt. x. 15; xi. 20-24", "Rom. v. 18, 19"],
+  );
 });
