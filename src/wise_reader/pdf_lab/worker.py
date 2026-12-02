@@ -34,29 +34,32 @@ PUBLICATION_DATABASE = "published.sqlite3"
 
 
 async def stop_process_group(pid: int):
-    """Stop an already verified, private process group, even without its leader."""
+    """Stop an already verified, private process group, even without its leader.
+
+    On macOS, zombie-only groups can return EPERM until launchd reaps them.
+    """
     try:
         os.killpg(pid, signal.SIGCONT)
         os.killpg(pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:
             os.killpg(pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             return
         await asyncio.sleep(.05)
     try:
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return
     # Grandchildren are reparented/reaped by the OS, not waitpid-able here.
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
         try:
             os.killpg(pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             return
         await asyncio.sleep(.05)
     raise RuntimeError("Owned PDF process group did not exit after SIGKILL.")
