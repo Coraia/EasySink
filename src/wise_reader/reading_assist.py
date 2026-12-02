@@ -194,7 +194,7 @@ def projected_sentences(blocks):
         literal = joined[start:end]
         start += len(literal) - len(literal.lstrip())
         end -= len(literal) - len(literal.rstrip())
-        if end <= start:
+        if end <= start or not analysable(joined[start:end]):
             continue
         parts = []
         for block, cursor in zip(blocks, offsets):
@@ -206,6 +206,19 @@ def projected_sentences(blocks):
                     suffix=text[hi:hi + 40]))
         if parts:
             yield parts
+
+
+_GRAMMAR_TEXT = re.compile(r"[A-Za-z]")
+
+
+def analysable(quote):
+    """True when a sentence span carries words a model can actually analyse.
+
+    A heading enumerator ("1."), a stray "." or a bare footnote marker splits off
+    as its own span. Sending it wastes a batch slot, and the grammar prompt
+    rightly omits it, which the reader then reports as a permanent failure.
+    """
+    return bool(_GRAMMAR_TEXT.search(quote))
 
 
 def source_ranges(anchor, start, end):
@@ -620,6 +633,8 @@ def grammar_plan(app, ctx, doc_id, body: GrammarPlanIn):
                     continue
                 wanted = set(body.block_ids)
                 for start, end in paragraph.sentences():
+                    if not analysable(paragraph.text[start:end]):
+                        continue
                     target = projected_anchor(paragraph, version, start, end)
                     seed = next((part for part in (target.segments or [target])
                                  if part.doc_id == doc_id and part.block_id in wanted), None)
@@ -648,7 +663,7 @@ def grammar_plan(app, ctx, doc_id, body: GrammarPlanIn):
             start, end = span.start, span.end
             while start < end and text[start].isspace():
                 start += 1
-            if end <= start or not text[start:end].strip():
+            if end <= start or not analysable(text[start:end]):
                 continue
             quote = text[start:end]
             target = Anchor(
