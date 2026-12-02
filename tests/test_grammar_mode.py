@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -87,13 +88,14 @@ def test_batch_is_partial_and_shares_single_sentence_cache(tmp_path, monkeypatch
     assert [sorted(item["sentences"] and [s["id"] for s in item["sentences"]]) for item in calls[1:]] == [[1, 2, 3, 4], [4]]
     assert c.post(url + "/grammar/batch", json={**body, "anchors": anchors * 2}).status_code == 422
 
-    # A manual analysis can reuse the batch record; cancelling the batch only
-    # removes its unretained records, not pre-existing or reused cache entries.
+    # Closing a batch cannot discard results already returned by the provider.
     reused = c.post(url + "/grammar", json={"anchor": anchors[1]}).raise_for_status().json()
     assert reused == {**results["1"]["assist"], "cached": True}
     assert len(calls) == 3  # solo, batch, missing-id retry
     c.delete(url + "/assist-requests/batch-grammar").raise_for_status()
-    assert [row["id"] for row in c.get(url + "/assists").json()] == [solo["id"], reused["id"]]
+    assert {row["id"] for row in c.get(url + "/assists").json()} == {
+        solo["id"], reused["id"], results["3"]["assist"]["id"],
+    }
 
 
 def test_grammar_plan_splits_sentences_and_matches_assist_cache(tmp_path: Path, monkeypatch):
@@ -363,6 +365,93 @@ def _batch_analysis(item):
         "id": "root", "parent": None, "label": "整句", "explanation": "主干",
         "ranges": [{"first": 0, "last": len(item["tokens"]) - 1}],
     }]}
+
+
+def test_stopping_a_sent_batch_caches_valid_results_without_retrying_omissions(tmp_path, monkeypatch):
+    from wise_reader import reading_assist
+
+    c, url, anchors = _batch_input(tmp_path, monkeypatch)
+    calls = []
+
+    async def scenario():
+        sent, release = asyncio.Event(), asyncio.Event()
+
+        async def model(app, request, system, user, provider, diagnostic, **kwargs):
+            items = user["sentences"]
+            calls.append([item["source"] for item in items])
+            sent.set()
+            await release.wait()
+            return {"results": [{"id": item["id"], "analysis": _batch_analysis(item)}
+                                for item in items if item["source"] == anchors[0]["quote"]]}
+
+        monkeypatch.setattr(reading_assist, "model_json", model)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=c.app), base_url="http://test") as http:
+            await http.delete(url + "/assist-requests/unsent")
+            unsent = await http.post(url + "/grammar/batch",
+                                     json={"anchors": anchors[:2], "request_id": "unsent"})
+            assert unsent.status_code == 499
+            assert calls == []
+            first = asyncio.create_task(http.post(url + "/grammar/batch",
+                                                   json={"anchors": anchors[:2], "request_id": "first"}))
+            await asyncio.wait_for(sent.wait(), 2)
+            flights = list(c.app.state.assist_flights.values())
+            (await http.delete(url + "/assist-requests/first")).raise_for_status()
+            assert (await asyncio.wait_for(first, 2)).status_code == 499
+            release.set()
+            await asyncio.wait_for(asyncio.shield(flights[0]["task"]), 2)
+            plan = (await http.post(url + "/grammar/plan",
+                                   json={"block_ids": [anchors[0]["block_id"]]})).raise_for_status().json()
+            assert [row["anchor"]["quote"] for row in plan["sentences"] if row["cached"]] == [
+                anchors[0]["quote"],
+            ]
+
+    with c:
+        c.portal.call(scenario)
+    assert calls == [[anchor["quote"] for anchor in anchors[:2]]]
+
+
+def test_reopened_batch_joins_sent_sentences_even_when_order_and_membership_change(tmp_path, monkeypatch):
+    from wise_reader import reading_assist
+
+    c, url, anchors = _batch_input(tmp_path, monkeypatch)
+    calls = []
+
+    async def scenario():
+        sent, release, new_sentence = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def model(app, request, system, user, provider, diagnostic, **kwargs):
+            items = user["sentences"]
+            calls.append([item["source"] for item in items])
+            if not sent.is_set():
+                sent.set()
+                await release.wait()
+            else:
+                new_sentence.set()
+            return {"results": [{"id": item["id"], "analysis": _batch_analysis(item)} for item in items]}
+
+        monkeypatch.setattr(reading_assist, "model_json", model)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=c.app), base_url="http://test") as http:
+            async def run(request_id, batch):
+                return await http.post(url + "/grammar/batch", json={"anchors": batch, "request_id": request_id})
+
+            first = asyncio.create_task(run("first", anchors[:2]))
+            await asyncio.wait_for(sent.wait(), 2)
+            (await http.delete(url + "/assist-requests/first")).raise_for_status()
+            assert (await asyncio.wait_for(first, 2)).status_code == 499
+            batch = [anchors[1], anchors[2], anchors[0]]
+            reopened = asyncio.create_task(run("reopened", batch))
+            try:
+                await asyncio.wait_for(new_sentence.wait(), 2)
+            finally:
+                release.set()
+            results = (await asyncio.wait_for(reopened, 2)).raise_for_status().json()["results"]
+            assert [results[str(i)]["assist"]["anchor"]["quote"] for i in range(3)] == [
+                anchor["quote"] for anchor in batch
+            ]
+
+    with c:
+        c.portal.call(scenario)
+    assert calls == [[anchor["quote"] for anchor in anchors[:2]], [anchors[2]["quote"]]]
 
 
 def _batch_fixture(tmp_path, monkeypatch, model):

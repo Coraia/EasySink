@@ -207,39 +207,40 @@ test("reload restores grammar on the current page without paying for uncached ne
   expect((await grammarCalls(request)).length - before).toBe(afterWindow1);
 });
 
-test("turning grammar mode off mid-flight cancels remaining prefetch and stops new paid calls", async ({
+test("turning grammar mode off keeps sent results and only sends the unsent sentences on reopen", async ({
   page,
   request,
 }) => {
   await enableAI(request, "slow-assist");
-  const manySentences = Array.from(
-    { length: 8 },
+  const sentences = Array.from(
+    { length: 18 },
     (_, i) =>
       `Sentence ${i + 1} states that the doctrine holds in section ${i + 1}.`,
-  ).join(" ");
-  const doc = await create(request, manySentences);
+  );
+  const doc = await create(request, sentences.join(" "));
   await read(page, doc.id);
 
   const before = (await grammarCalls(request)).length;
+  const sent = async () => (await grammarCalls(request)).slice(before);
+  const saved = async () => (
+    await (await request.get(`/api/documents/${doc.id}/assists`)).json()
+  ).map(assist => assist.anchor.quote);
   const toggle = page.locator("[data-grammar-mode-toggle]");
+  const status = page.locator("[data-grammar-mode-status]");
   await toggle.click();
-  await expect(page.locator("[data-grammar-mode-status]")).toContainText(
-    "分析中",
-  );
+  await expect.poll(async () => (await sent()).length).toBe(3);
+  expect(await saved()).toEqual([]);
 
-  // Turn off immediately while the first batch of <=3 is in flight.
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await page.waitForTimeout(1600);
+  await expect.poll(async () => (await saved()).sort()).toEqual(sentences.slice(0, 15).sort());
+  expect(await sent()).toHaveLength(3);
 
-  // At most the initial concurrency batch (<=3) could have hit the provider;
-  // remaining queued sentences must never be dispatched, and cancelled ones must not persist.
-  const totalCalls = (await grammarCalls(request)).length - before;
-  expect(totalCalls).toBeLessThanOrEqual(3);
-  const saved = await (
-    await request.get(`/api/documents/${doc.id}/assists`)
-  ).json();
-  expect(saved).toEqual([]);
+  await toggle.click();
+  await expect(status).toContainText("已就绪 18/18");
+  const calls = await sent();
+  expect(calls).toHaveLength(4);
+  expect(calls[3].sentences.map(item => item.source)).toEqual(sentences.slice(15));
 });
 
 test("turning a page keeps the three in-flight batches and reprioritizes only undispatched sentences", async ({

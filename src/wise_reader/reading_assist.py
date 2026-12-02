@@ -353,13 +353,9 @@ def receipt(app, doc_id, request_id):
     for key, value in list(items.items()):
         if now - value["created"] > 180:
             items.pop(key, None)
-    retained_states = {id(value) for value in items.values()}
-    for key, group in list(app.state.assist_records.items()):
-        if not any(id(owner) in retained_states for owner in group["owners"]):
-            app.state.assist_records.pop(key, None)
     if len(items) >= 1000 and (doc_id, request_id) not in items:
         raise HTTPException(429, "请求较多，请稍后重试")
-    return items.setdefault((doc_id, request_id), {"created": now, "cancelled": False, "owned": [], "event": asyncio.Event()})
+    return items.setdefault((doc_id, request_id), {"created": now, "cancelled": False, "event": asyncio.Event()})
 
 
 def ensure_active(state):
@@ -375,6 +371,13 @@ def require_consumers(flight):
 def require_provider_open(app):
     if app.state.provider_stopping:
         raise HTTPException(499, "已取消请求")
+
+
+async def has_connected_consumer(flight):
+    for probe in [connection["probe"] for connection in flight["connections"].values()]:
+        if await probe():
+            return True
+    return False
 
 
 async def shared(app, identity, state, request, produce, *, retain_disconnected=False):
@@ -500,7 +503,7 @@ async def close_assistance(app):
     await cancel_assistance(app)
     app.state.assist_flights.clear()
     app.state.assist_requests.clear()
-    app.state.assist_records.clear()
+    app.state.grammar_inflight.clear()
 
 
 def _preceding_grammar_context(ctx, doc_id, target, max_sentences=2, max_chars=420):
@@ -682,7 +685,7 @@ async def assist(app, ctx, request, doc_id, kind, body: SelectionIn):
     if body.regenerate and not body.request_id:
         raise HTTPException(400, "重新生成需要请求标识")
     state = receipt(app, doc_id, body.request_id)
-    state = state or {"cancelled": False, "event": asyncio.Event(), "owned": []}
+    state = state or {"cancelled": False, "event": asyncio.Event()}
     ensure_active(state)
     _, target, text = selected(ctx, doc_id, body.anchor, sentence=kind == "grammar")
     p = app.state.ai.snapshot("text")
@@ -700,7 +703,7 @@ async def assist(app, ctx, request, doc_id, kind, body: SelectionIn):
             raise HTTPException(409, "原请求仍在处理中，未再次发送；请先获取原结果")
     else:
         if not body.regenerate or replay:
-            if existing := cached_assist(app, ctx, identity):
+            if existing := cached_assist(ctx, identity):
                 return existing
             if replay or ctx.store.query_one("SELECT 1 FROM wr_selection_assist_attempt WHERE identity=?", (identity,)):
                 raise HTTPException(409, {"code": "assist_regenerate_required",
@@ -719,10 +722,8 @@ def bind_assist_receipt(state, identity):
     state["identity"] = identity
 
 
-def cached_assist(app, ctx, identity):
+def cached_assist(ctx, identity):
     if existing := ctx.store.query_one("SELECT * FROM wr_assist WHERE identity=?", (identity,)):
-        if group := app.state.assist_records.get(existing["id"]):
-            group["retained"] = True
         return {**record(existing), "cached": True}
 
 
@@ -749,16 +750,19 @@ async def grammar_batch(app, ctx, request, doc_id, body):
         return {"results": results}
 
     async def produce(flight):
+        if not await has_connected_consumer(flight):
+            raise HTTPException(499, "已取消请求")
+        active = app.state.grammar_inflight
         analyses, pending = {}, {}
+        joining = []
         for identity, (target, text, positions) in inputs.items():
-            if existing := cached_assist(app, ctx, identity):
+            if existing := cached_assist(ctx, identity):
                 analyses.update((i, {"assist": existing}) for i in positions)
-                continue
-            payload, tokens, preceding = grammar_input(ctx, doc_id, target, text)
-            i = positions[0]
-            pending[i] = (identity, target, tokens, preceding, positions, payload)
-        if not pending:
-            return analyses
+            elif job := active.get(identity):
+                joining.append((positions, job))
+            else:
+                payload, tokens, preceding = grammar_input(ctx, doc_id, target, text)
+                pending[positions[0]] = (identity, target, tokens, preceding, positions, payload)
 
         def diagnostic_for(i):
             diagnostic = AssistFailureDiagnostic(
@@ -768,12 +772,31 @@ async def grammar_batch(app, ctx, request, doc_id, body):
             diagnostic.data["sentence_id"] = i
             return diagnostic
 
-        failures = {}
+        def finish(i, outcome):
+            analyses.update((pos, outcome) for pos in pending[i][4])
+
+        def validate(i, analysis):
+            identity, target, tokens, preceding, _, _ = pending[i]
+            try:
+                payload = grammar_payload(target, tokens, preceding, analysis)
+            except HTTPException as exc:
+                diagnostic = diagnostic_for(i)
+                diagnostic.stage = "validation"
+                diagnostic.save(exc)
+                finish(i, {"error": exc.detail})
+            else:
+                finish(i, {"assist": save_batch_assist(ctx, doc_id, target, payload, p, identity)})
 
         async def analyse(indices):
+            # Fallbacks are new paid requests, not part of an already sent call.
+            if flight.get("sent") and not await has_connected_consumer(flight):
+                for i in indices:
+                    finish(i, {"error": "已取消请求"})
+                return
             first = indices[0]
             diagnostic = diagnostic_for(first)
             sentences = [{"id": i, **pending[i][5]} for i in indices]
+            flight["sent"] = True
             try:
                 raw = await model_json(app, None, GRAMMAR_BATCH_SYSTEM + GRAMMAR_SYSTEM,
                                        {"task": "grammar-map-batch", "sentences": sentences}, p,
@@ -791,39 +814,38 @@ async def grammar_batch(app, ctx, request, doc_id, body):
                         if isinstance(item, dict) and type(item.get("id")) is int and item["id"] in indices:
                             i = item["id"]
                             found[i] = None if i in found else item.get("analysis")
-                    return found
+                    for i, analysis in found.items():
+                        validate(i, analysis)
+                    return
                 error = HTTPException(502, "批量语法分析格式不完整")
 
             if len(indices) == 1:
                 diagnostic.save(error)
-                failures[first] = error.detail
-                return {}
+                finish(first, {"error": error.detail})
+                return
             middle = len(indices) // 2
-            left = await analyse(indices[:middle])
-            right = await analyse(indices[middle:])
-            return {**left, **right}
+            await analyse(indices[:middle])
+            await analyse(indices[middle:])
 
-        by_id = await analyse(sorted(pending))
-
-        # The batch prompt permits omitting a sentence it cannot analyse. Retry
-        # each omission alone before reporting it as failed.
-        for i in sorted(pending):
-            if i not in by_id and i not in failures:
-                by_id.update(await analyse([i]))
-
-        for i, (identity, target, tokens, preceding, positions, _) in pending.items():
-            if i in failures:
-                outcome = {"error": failures[i]}
-            else:
-                try:
-                    payload = grammar_payload(target, tokens, preceding, by_id.get(i))
-                except HTTPException as exc:
-                    diagnostic = diagnostic_for(i)
-                    diagnostic.stage = "validation"
-                    diagnostic.save(exc)
-                    outcome = {"error": exc.detail}
-                else:
-                    outcome = {"assist": save_assist(app, ctx, doc_id, "grammar", target, payload, p, identity, flight)}
+        if pending:
+            # Reopening can regroup the same sentences into different batches.
+            for i, (identity, *_) in pending.items():
+                active[identity] = (flight["task"], i)
+            try:
+                await analyse(sorted(pending))
+                for i in sorted(pending):
+                    if i not in analyses:
+                        await analyse([i])
+                        if i not in analyses:
+                            validate(i, None)
+            finally:
+                for identity, *_ in pending.values():
+                    del active[identity]
+        for positions, (task, i) in joining:
+            try:
+                outcome = (await asyncio.shield(task))[i]
+            except HTTPException as exc:
+                outcome = {"error": exc.detail}
             analyses.update((pos, outcome) for pos in positions)
         return analyses
 
@@ -835,10 +857,7 @@ async def produce_assist(app, ctx, doc_id, kind, target, text, p, identity, flig
     diagnostic = AssistFailureDiagnostic(ctx.store, doc_id, kind, body.request_id, body.anchor, target, p["api_key"])
     diagnostic.data["prompt_version"] = PROMPT_VERSION
     try:
-        for probe in [connection["probe"] for connection in flight["connections"].values()]:
-            if await probe():
-                break
-        else:
+        if not await has_connected_consumer(flight):
             raise HTTPException(499, "已取消请求")
         ctx.store.execute("INSERT INTO wr_selection_assist_attempt VALUES(?,?,?,?)",
                           (doc_id, body.request_id or uuid.uuid4().hex, identity, int(body.regenerate)))
@@ -988,21 +1007,12 @@ async def _produce_assist(app, ctx, doc_id, kind, target, text, p, identity, dia
         if not rows:
             raise HTTPException(404, "原文不存在")
     row = rows[0]
-    if group := app.state.assist_records.get(row["id"]):
-        group["retained"] = True
     return record(row)
 
 
-def save_assist(app, ctx, doc_id, kind, target, payload, p, identity, flight):
-    require_consumers(flight)
-    already = ctx.store.query_one("SELECT id FROM wr_assist WHERE identity=?", (identity,))
-    ctx.store.execute("INSERT OR IGNORE INTO wr_assist(doc_id,version,kind,identity,anchor,payload,source,created_at) VALUES(?,?,?,?,?,?,?,?)", (doc_id, target.version, kind, identity, target.model_dump_json(), json.dumps(payload, ensure_ascii=False), "AI · " + p["model"], _now()))
+def save_batch_assist(ctx, doc_id, target, payload, p, identity):
+    ctx.store.execute("INSERT OR IGNORE INTO wr_assist(doc_id,version,kind,identity,anchor,payload,source,created_at) VALUES(?,?,?,?,?,?,?,?)", (doc_id, target.version, "grammar", identity, target.model_dump_json(), json.dumps(payload, ensure_ascii=False), "AI · " + p["model"], _now()))
     row = ctx.store.query_one("SELECT * FROM wr_assist WHERE identity=?", (identity,))
-    if not already:
-        group = {"id": row["id"], "owners": list(flight["owners"].values()), "retained": False}
-        app.state.assist_records[row["id"]] = group
-        for owner in group["owners"]:
-            owner["owned"].append(group)
     return record(row)
 
 
@@ -1284,7 +1294,7 @@ def register(app, ctx):
     assist_context.migrate(ctx.store)
     app.state.assist_requests = {}
     app.state.assist_flights = {}
-    app.state.assist_records = {}
+    app.state.grammar_inflight = {}
     router = APIRouter()
 
     @router.delete("/api/documents/{doc_id}/assist-requests/{request_id}")
@@ -1307,10 +1317,6 @@ def register(app, ctx):
                     ctx.store.execute("UPDATE wr_review SET body=?,sources=?,confirmed=?,created_at=? WHERE doc_id=?", (previous["body"], previous["sources"], previous["confirmed"], previous["created_at"], doc_id))
                 else:
                     ctx.store.execute("DELETE FROM wr_review WHERE doc_id=?", (doc_id,))
-        for group in state["owned"]:
-            if not group["retained"] and all(o["cancelled"] for o in group["owners"]):
-                ctx.store.execute("DELETE FROM wr_assist WHERE id=? AND doc_id=?", (group["id"], doc_id))
-                app.state.assist_records.pop(group["id"], None)
         # Cancelling a waiter is not proof that a provider stopped or a result was
         # discarded. Expose only a read-only durable context receipt, if known.
         result = {"ok": True, "result_state": "unknown"}
@@ -1405,7 +1411,7 @@ def register(app, ctx):
                     traces.append({"id": source_id, "kind": "note" if table == "wr_note" else "bookmark", "text": row.get("body", row.get("label", "")), "quote": row.get("quote", "")})
         if not traces or len(json.dumps(traces, ensure_ascii=False)) > 24000:
             raise HTTPException(400, "请选择少量阅读痕迹后再整理")
-        state = state or {"cancelled": False, "event": asyncio.Event(), "owned": []}
+        state = state or {"cancelled": False, "event": asyncio.Event()}
         p = app.state.ai.snapshot("text")
         identity = "review:" + hashlib.sha256(json.dumps([doc_id, traces, p], sort_keys=True).encode()).hexdigest()
         if state.get("identity") not in (None, identity):
