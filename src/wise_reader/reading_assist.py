@@ -760,63 +760,70 @@ async def grammar_batch(app, ctx, request, doc_id, body):
         if not pending:
             return analyses
 
-        def diagnose(indices, exc):
-            """Record one failure per sentence so every lost id stays explainable."""
-            for i in indices:
-                diagnostic = AssistFailureDiagnostic(
-                    ctx.store, doc_id, "grammar-batch", body.request_id,
-                    body.anchors[i], pending[i][1], p["api_key"])
-                diagnostic.data["prompt_version"] = PROMPT_VERSION
-                diagnostic.data["sentence_id"] = i
-                diagnostic.save(exc)
-
-        async def request(indices):
-            """One model call for these sentences; returns id -> analysis (may be partial)."""
-            sentences = [{"id": i, **pending[i][5]} for i in indices]
+        def diagnostic_for(i):
             diagnostic = AssistFailureDiagnostic(
                 ctx.store, doc_id, "grammar-batch", body.request_id,
-                body.anchors[indices[0]], pending[indices[0]][1], p["api_key"])
+                body.anchors[i], pending[i][1], p["api_key"])
             diagnostic.data["prompt_version"] = PROMPT_VERSION
-            raw = await model_json(app, None, GRAMMAR_BATCH_SYSTEM + GRAMMAR_SYSTEM,
-                                   {"task": "grammar-map-batch", "sentences": sentences}, p,
-                                   diagnostic, timeout=120, max_tokens=GRAMMAR_BATCH_TOKENS)
-            if not isinstance(raw.get("results"), list):
-                raise HTTPException(502, "批量语法分析格式不完整")
-            found = {}
-            for item in raw["results"]:
-                if isinstance(item, dict) and type(item.get("id")) is int and item["id"] in indices:
-                    i = item["id"]
-                    found[i] = None if i in found else item.get("analysis")
-            return found
+            diagnostic.data["sentence_id"] = i
+            return diagnostic
+
+        failures = {}
 
         async def analyse(indices):
-            """Bisect on transport/schema failure so one bad sentence cannot sink its batch."""
+            first = indices[0]
+            diagnostic = diagnostic_for(first)
+            sentences = [{"id": i, **pending[i][5]} for i in indices]
             try:
-                return await request(indices)
+                raw = await model_json(app, None, GRAMMAR_BATCH_SYSTEM + GRAMMAR_SYSTEM,
+                                       {"task": "grammar-map-batch", "sentences": sentences}, p,
+                                       diagnostic, timeout=120, max_tokens=GRAMMAR_BATCH_TOKENS)
             except HTTPException as exc:
-                if len(indices) == 1:
-                    diagnose(indices, exc)
-                    return {}
-                middle = len(indices) // 2
-                left = await analyse(indices[:middle])
-                right = await analyse(indices[middle:])
-                return {**left, **right}
+                if not (isinstance(exc, ModelRequestError) and exc.code == "model_format"
+                        and diagnostic.stage in {"provider_envelope", "model_json"}):
+                    diagnostic.save(exc)
+                    raise
+                error = exc
+            else:
+                if isinstance(raw.get("results"), list):
+                    found = {}
+                    for item in raw["results"]:
+                        if isinstance(item, dict) and type(item.get("id")) is int and item["id"] in indices:
+                            i = item["id"]
+                            found[i] = None if i in found else item.get("analysis")
+                    return found
+                error = HTTPException(502, "批量语法分析格式不完整")
+
+            if len(indices) == 1:
+                diagnostic.save(error)
+                failures[first] = error.detail
+                return {}
+            middle = len(indices) // 2
+            left = await analyse(indices[:middle])
+            right = await analyse(indices[middle:])
+            return {**left, **right}
 
         by_id = await analyse(sorted(pending))
 
         # The batch prompt permits omitting a sentence it cannot analyse. Retry
         # each omission alone before reporting it as failed.
-        for i in [i for i in sorted(pending) if i not in by_id]:
-            by_id.update(await analyse([i]))
+        for i in sorted(pending):
+            if i not in by_id and i not in failures:
+                by_id.update(await analyse([i]))
 
         for i, (identity, target, tokens, preceding, positions, _) in pending.items():
-            try:
-                payload = grammar_payload(target, tokens, preceding, by_id.get(i))
-            except HTTPException as exc:
-                diagnose([i], exc)
-                outcome = {"error": exc.detail}
+            if i in failures:
+                outcome = {"error": failures[i]}
             else:
-                outcome = {"assist": save_assist(app, ctx, doc_id, "grammar", target, payload, p, identity, flight)}
+                try:
+                    payload = grammar_payload(target, tokens, preceding, by_id.get(i))
+                except HTTPException as exc:
+                    diagnostic = diagnostic_for(i)
+                    diagnostic.stage = "validation"
+                    diagnostic.save(exc)
+                    outcome = {"error": exc.detail}
+                else:
+                    outcome = {"assist": save_assist(app, ctx, doc_id, "grammar", target, payload, p, identity, flight)}
             analyses.update((pos, outcome) for pos in positions)
         return analyses
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from wise_reader.app import create_app
@@ -342,10 +344,7 @@ def test_cross_sentence_and_cross_block_antecedent_resolution(tmp_path: Path, mo
     ]
 
 
-def _batch_fixture(tmp_path, monkeypatch, model):
-    """Five sentences, one cached by a prior single-sentence request."""
-    from wise_reader import reading_assist
-
+def _batch_input(tmp_path, monkeypatch):
     c = _client(tmp_path, monkeypatch)
     _enable_ai(c)
     doc = c.post("/api/documents", json={
@@ -356,19 +355,27 @@ def _batch_fixture(tmp_path, monkeypatch, model):
     plan = c.post(url + "/grammar/plan", json={"block_ids": [block["id"]]}).json()
     anchors = [item["anchor"] for item in plan["sentences"]]
     assert len(anchors) == 5
-    calls = []
+    return c, url, anchors
 
-    def node(item):
-        return {"summary": "结构", "nodes": [{
-            "id": "root", "parent": None, "label": "整句", "explanation": "主干",
-            "ranges": [{"first": 0, "last": len(item["tokens"]) - 1}],
-        }]}
+
+def _batch_analysis(item):
+    return {"summary": "结构", "nodes": [{
+        "id": "root", "parent": None, "label": "整句", "explanation": "主干",
+        "ranges": [{"first": 0, "last": len(item["tokens"]) - 1}],
+    }]}
+
+
+def _batch_fixture(tmp_path, monkeypatch, model):
+    from wise_reader import reading_assist
+
+    c, url, anchors = _batch_input(tmp_path, monkeypatch)
+    calls = []
 
     async def fake(app, request, system, user, provider, diagnostic, **kwargs):
         calls.append(user)
         if user["task"] == "grammar-map":
-            return node(user)
-        return model({item["id"]: item for item in user["sentences"]}, node, **kwargs)
+            return _batch_analysis(user)
+        return model({item["id"]: item for item in user["sentences"]}, _batch_analysis, **kwargs)
 
     monkeypatch.setattr(reading_assist, "model_json", fake)
     return c, url, anchors, calls
@@ -407,23 +414,52 @@ def test_batch_accepts_flat_target_ranges(tmp_path, monkeypatch):
         assert results[str(i)]["assist"]["payload"]["nodes"][0]["target_ranges"]
 
 
-def test_truncated_batch_is_bisected_and_partial_success_kept(tmp_path, monkeypatch):
-    """A response cut mid-JSON used to discard the whole batch."""
-    from wise_reader.ai import AssistFailureDiagnostic
-    from fastapi import HTTPException
+@pytest.mark.parametrize(("status", "message"), [
+    (429, "服务额度或请求频率已达上限，请稍后重试"),
+    (503, "服务请求失败（HTTP 503），请检查地址和模型名称"),
+    (None, "服务响应超时，请稍后重试"),
+])
+def test_batch_provider_failure_is_not_retried(tmp_path, monkeypatch, status, message):
+    c, url, anchors = _batch_input(tmp_path, monkeypatch)
+    calls = []
 
-    def model(by_id, node, **kwargs):
-        if len(by_id) > 1:
-            raise HTTPException(502, "无法读取服务返回的数据，请检查接口格式和模型名称")
-        i = next(iter(by_id))
-        return {"results": [{"id": i, "analysis": node(by_id[i])}]}
+    async def respond(_, request):
+        calls.append(request.url.path)
+        if status is None:
+            raise httpx.ReadTimeout("test timeout", request=request)
+        return httpx.Response(status, json={"error": {"message": "test provider failure"}})
 
-    c, url, anchors, calls = _batch_fixture(tmp_path, monkeypatch, model)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    response = c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "provider-failure"})
+    assert calls == ["/v1/chat/completions"]
+    assert response.status_code == 502
+    assert response.json() == {"detail": message}
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_truncated_batch_is_bisected_and_partial_success_kept(tmp_path, monkeypatch, terminal):
+    c, url, anchors = _batch_input(tmp_path, monkeypatch)
+    calls = []
+
+    async def respond(_, request):
+        message = json.loads(request.content)["messages"][-1]["content"]
+        sentences = json.loads(message)["sentences"]
+        ids = [item["id"] for item in sentences]
+        calls.append(ids)
+        if len(ids) > 1 or (terminal and ids == [4]):
+            content, finish_reason = '{"results": [{"id":', "length"
+        else:
+            content = json.dumps({"results": [{"id": ids[0], "analysis": _batch_analysis(sentences[0])}]})
+            finish_reason = "stop"
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": finish_reason}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
     results = c.post(url + "/grammar/batch", json={"anchors": anchors, "request_id": "bisect"}).raise_for_status().json()["results"]
-    for i in range(5):
+    assert calls == [[0, 1, 2, 3, 4], [0, 1], [0], [1], [2, 3, 4], [2], [3, 4], [3], [4]]
+    for i in range(4 if terminal else 5):
         assert "assist" in results[str(i)], results[str(i)]
-    # 5 -> (2,3) -> (1,2) ... each split request that failed again was bisected.
-    assert all(len(item["sentences"]) <= 5 for item in calls[1:])
+    if terminal:
+        assert results["4"] == {"error": "无法读取服务返回的数据，请检查接口格式和模型名称"}
 
 
 def test_batch_requests_an_explicit_token_budget(tmp_path, monkeypatch):
