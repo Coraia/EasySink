@@ -1,0 +1,1179 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EasySink · 圣经年表与人物关系原型</title>
+    <style>
+      :root {
+        --bg: #f5f4ef;
+        --paper: #fffefa;
+        --ink: #282f2a;
+        --muted: #626c62;
+        --line: #dedfd5;
+        --accent: #315c49;
+        --soft: #e7ede2;
+        --linked: #f5dfaa;
+        color: var(--ink);
+        background: var(--bg);
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      blockquote {
+        margin: 0;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 3px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .top,
+      .brand,
+      .samples,
+      .reader-head,
+      .reader-foot,
+      .panel-head,
+      .tabs,
+      .filters,
+      .options,
+      .board-title,
+      .detail-head,
+      .detail-foot,
+      .evidence {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .top {
+        justify-content: space-between;
+        min-height: 60px;
+        padding: 10px 32px;
+        border-bottom: 1px solid var(--line);
+        background: var(--paper);
+      }
+      .brand strong {
+        font-size: 16px;
+      }
+      .brand-icon {
+        display: grid;
+        place-items: center;
+        width: 31px;
+        height: 31px;
+        border-radius: 9px;
+        color: white;
+        background: var(--accent);
+      }
+      .samples {
+        font-size: 13px;
+      }
+      .samples [aria-current] {
+        background: var(--soft);
+        color: var(--accent);
+        border-radius: 7px;
+        padding: 4px 9px;
+        font-weight: bold;
+      }
+      .badge,
+      .chip {
+        border-radius: 20px;
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        white-space: nowrap;
+      }
+      .quiet {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: minmax(285px, 0.7fr) minmax(0, 1.38fr);
+        gap: 18px;
+        max-width: 1570px;
+        margin: auto;
+        padding: 24px 28px;
+        min-height: calc(100vh - 60px);
+      }
+      .reader,
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: var(--paper);
+        box-shadow: 0 12px 36px #293b290c;
+        overflow: hidden;
+      }
+      .reader {
+        display: flex;
+        flex-direction: column;
+      }
+      .reader-head,
+      .reader-foot {
+        padding: 15px 22px;
+        justify-content: space-between;
+        background: #fcfbf6;
+      }
+      .reader-head {
+        border-bottom: 1px solid var(--line);
+      }
+      .reader-foot {
+        border-top: 1px solid var(--line);
+        margin-top: auto;
+      }
+      .reading {
+        padding: 36px clamp(23px, 3.6vw, 52px);
+      }
+      .reading h2 {
+        font:
+          500 26px/1.35 "Songti SC",
+          Georgia,
+          serif;
+        margin: 5px 0 24px;
+      }
+      .reading .verse {
+        font:
+          17px/1.95 "Songti SC",
+          Georgia,
+          serif;
+        margin: 0 0 17px;
+      }
+      .verseno {
+        color: var(--accent);
+        font: 11px/1 sans-serif;
+        margin-right: 5px;
+      }
+      mark {
+        color: inherit;
+        background: linear-gradient(transparent 64%, var(--linked) 64%);
+      }
+      .panel-head {
+        justify-content: space-between;
+        padding: 22px 24px 13px;
+      }
+      .panel h1 {
+        font-size: 26px;
+        line-height: 1.25;
+        margin: 2px 0 0;
+      }
+      .tabs {
+        padding: 0 24px;
+        gap: 5px;
+        border-bottom: 1px solid var(--line);
+      }
+      .tab {
+        background: transparent;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 5px 5px 0 0;
+        padding: 9px 13px;
+        color: var(--muted);
+      }
+      .tab[aria-pressed="true"] {
+        background: var(--soft);
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+        font-weight: 700;
+      }
+      .panel-body {
+        padding: 15px 20px;
+      }
+      .filters {
+        padding: 10px 12px;
+        background: #f8f8f1;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        justify-content: space-between;
+        margin-bottom: 14px;
+      }
+      .filters label {
+        color: var(--muted);
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      input[type="checkbox"] {
+        accent-color: var(--accent);
+        width: 16px;
+        height: 16px;
+      }
+      .cutoff {
+        font-size: 12px;
+        color: var(--accent);
+        margin: 0 0 12px;
+      }
+      .content {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(220px, 0.6fr);
+        gap: 13px;
+        align-items: start;
+      }
+      .board,
+      .details {
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        overflow: hidden;
+      }
+      .board-title {
+        justify-content: space-between;
+        padding: 10px 13px;
+        background: #faf9f4;
+        border-bottom: 1px solid var(--line);
+      }
+      .board-title h2 {
+        font-size: 14px;
+      }
+      .group,
+      .tree {
+        padding: 10px 12px 12px;
+      }
+      .group h3 {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        padding-bottom: 6px;
+        color: var(--accent);
+      }
+      .event {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 68px minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        margin: 3px 0;
+        text-align: left;
+        border-color: transparent;
+        line-height: 1.35;
+      }
+      .event span:first-child {
+        font-size: 11px;
+        color: var(--accent);
+      }
+      .event strong {
+        display: block;
+        font-size: 13px;
+      }
+      .event small {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        margin-top: 2px;
+      }
+      button[aria-pressed="true"]:not(.tab) {
+        background: var(--soft);
+        border-color: #b9cbb5;
+        color: var(--accent);
+      }
+      .tree {
+        background:
+          radial-gradient(#c2cbbd84 1px, transparent 1px) 0 0/15px 15px,
+          #fafbf6;
+        min-height: 335px;
+      }
+      .tree ul {
+        margin: 0;
+        padding: 0 0 0 20px;
+        list-style: none;
+      }
+      .tree > ul {
+        padding: 0;
+      }
+      .tree ul ul {
+        border-left: 1px solid #879b8a;
+        margin-left: 16px;
+      }
+      .tree li {
+        padding: 7px 0 0;
+        position: relative;
+      }
+      .tree ul ul > li::before {
+        content: "";
+        position: absolute;
+        width: 18px;
+        top: 25px;
+        left: -20px;
+        border-top: 1px solid #879b8a;
+      }
+      .person {
+        font-size: 13px;
+        margin: 0 3px 3px 0;
+      }
+      .person small {
+        color: var(--muted);
+        font-size: 10px;
+        margin-left: 5px;
+      }
+      .person.partner {
+        border-style: dashed;
+      }
+      .tree-note,
+      .footnote {
+        padding: 10px 12px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .footnote {
+        padding-left: 0;
+      }
+      .details {
+        padding: 13px;
+        background: #fcfbf6;
+      }
+      .detail-head {
+        justify-content: space-between;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: bold;
+      }
+      .details h2 {
+        font-size: 18px;
+        line-height: 1.4;
+        margin: 6px 0;
+      }
+      .summary {
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+      .evidence {
+        gap: 4px;
+        align-items: start;
+      }
+      .chip {
+        font-size: 11px;
+        padding: 3px 7px;
+      }
+      .quote {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 3px solid #b9cbb5;
+        border-radius: 5px;
+        padding: 9px;
+        margin: 8px 0;
+        font:
+          15px/1.65 "Songti SC",
+          Georgia,
+          serif;
+      }
+      .detail-foot {
+        justify-content: space-between;
+      }
+      .jump {
+        background: var(--accent);
+        color: white;
+        border-radius: 7px;
+        padding: 5px 8px;
+        text-decoration: none;
+        font-size: 12px;
+      }
+      .alias {
+        border-top: 1px solid var(--line);
+        margin-top: 12px;
+        padding-top: 10px;
+        font-size: 12px;
+      }
+      .alias-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin: 4px 0 8px;
+      }
+      .alias button,
+      .correction button {
+        font-size: 11px;
+      }
+      .correction {
+        border-top: 1px solid var(--line);
+        margin-top: 10px;
+        padding-top: 8px;
+      }
+      .correction p {
+        font-size: 12px;
+        margin-bottom: 6px;
+      }
+      @media (max-width: 1060px) {
+        .content {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 720px) {
+        .shell {
+          grid-template-columns: 1fr;
+          padding: 12px;
+        }
+        .top {
+          padding: 8px 12px;
+        }
+        .panel-body,
+        .panel-head,
+        .tabs {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"
+          ><svg
+            width="19"
+            height="19"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path
+              d="M12 6c-2.5-2-6-2.5-9-1.5v13c3-1 6.5-.5 9 1.5 2.5-2 6-2.5 9-1.5v-13c-3-1-6.5-.5-9 1.5Zm0 0v13"
+            /></svg
+        ></span>
+        <strong>EasySink</strong
+        ><span class="badge quiet">交互原型 · 方案待确认</span>
+      </div>
+      <nav class="samples" aria-label="切换样本">
+        <span class="quiet">样本</span><a href="prototype.html">傲慢与偏见</a
+        ><span aria-current="page">圣经</span>
+      </nav>
+    </header>
+    <main class="shell">
+      <section class="reader" aria-label="示例阅读器">
+        <header class="reader-head">
+          <strong>圣经 · 和合本</strong
+          ><span class="quiet">1919 译文 · 简体</span>
+        </header>
+        <article class="reading" id="reading"></article>
+        <footer class="reader-foot">
+          <span class="quiet">示例进度 · 创世记 18 章末</span
+          ><button type="button" id="return" hidden>← 回到刚才</button>
+        </footer>
+      </section>
+      <section class="panel" aria-labelledby="panel-title">
+        <header class="panel-head">
+          <div>
+            <p class="quiet">阅读工具 / 圣经样本</p>
+            <h1 id="panel-title">年表与人物关系</h1>
+          </div>
+          <span class="badge quiet">创世记 12–25 章精选</span>
+        </header>
+        <nav class="tabs" aria-label="插件视图">
+          <button
+            class="tab"
+            id="timeline-tab"
+            type="button"
+            aria-pressed="true"
+          >
+            年表
+          </button>
+          <button class="tab" id="tree-tab" type="button" aria-pressed="false">
+            人物关系 · 家谱
+          </button>
+        </nav>
+        <div class="panel-body">
+          <div class="filters">
+            <div class="options">
+              <label
+                >书卷
+                <select id="book">
+                  <option value="Gen">创世记（当前卷）</option>
+                  <option value="Luke">路加福音</option>
+                  <option value="Matt">马太福音</option>
+                  <option value="2Kgs">列王纪下</option>
+                </select></label
+              >
+              <label
+                >焦点人物
+                <select id="person"></select
+              ></label>
+            </div>
+            <label
+              ><input id="spoiler" type="checkbox" />防剧透（只限当前卷）</label
+            >
+          </div>
+          <p class="cutoff" id="cutoff" role="status"></p>
+          <div class="content">
+            <section class="board" id="board" aria-label="当前视图"></section>
+            <aside class="details" id="details" aria-label="详情"></aside>
+          </div>
+          <p class="footnote">
+            事件与关系为手工标注；经文取自 EasySink 内置和合本，不调用 AI
+            或外部人物库。
+          </p>
+        </div>
+      </section>
+    </main>
+    <script>
+      const verses = {
+        "Gen 12:4":
+          "亚伯兰就照著耶和华的吩咐去了；罗得也和他同去。亚伯兰出哈兰的时候年七十五岁。",
+        "Gen 16:15": "后来夏甲给亚伯兰生了一个儿子；亚伯兰给他起名叫以实玛利。",
+        "Gen 17:5":
+          "从此以后，你的名不再叫亚伯兰，要叫亚伯拉罕，因为我已立你作多国的父。",
+        "Gen 17:15":
+          "神又对亚伯拉罕说：你的妻子撒莱不可再叫撒莱，他的名要叫撒拉。",
+        "Gen 18:1":
+          "耶和华在幔利橡树那里向亚伯拉罕显现出来。那时正热，亚伯拉罕坐在帐棚门口，",
+        "Gen 18:2":
+          "举目观看，见有三个人在对面站著。他一见，就从帐棚门口跑去迎接他们，俯伏在地，",
+        "Gen 18:20": "耶和华说：所多玛和蛾摩拉的罪恶甚重，声闻于我。",
+        "Gen 19:1":
+          "那两个天使晚上到了所多玛；罗得正坐在所多玛城门口，看见他们，就起来迎接，脸伏于地下拜，",
+        "Gen 19:24":
+          "当时，耶和华将硫磺与火从天上耶和华那里降与所多玛和蛾摩拉，",
+        "Gen 21:3": "亚伯拉罕给撒拉所生的儿子起名叫以撒。",
+        "Gen 22:2":
+          "神说：你带著你的儿子，就是你独生的儿子，你所爱的以撒，往摩利亚地去，在我所要指示你的山上，把他献为燔祭。",
+        "Gen 22:12":
+          "天使说：你不可在这童子身上下手。一点不可害他！现在我知道你是敬畏神的了；因为你没有将你的儿子，就是你独生的儿子，留下不给我。",
+        "Gen 24:67":
+          "以撒便领利百加进了他母亲撒拉的帐棚，娶了他为妻，并且爱他。以撒自从他母亲不在了，这才得了安慰。",
+        "Gen 25:8":
+          "亚伯拉罕寿高年迈，气绝而死，归到他列祖【原文作本民】那里。",
+        "Gen 25:9":
+          "他两个儿子以撒、以实玛利把他埋葬在麦比拉洞里。这洞在幔利前、赫人琐辖的儿子以弗仑的田中，",
+        "Gen 25:25":
+          "先产的身体发红，浑身有毛，如同皮衣，他们就给他起名叫以扫【就是有毛的意思】。",
+        "Gen 25:26":
+          "随后又生了以扫的兄弟，手抓住以扫的脚跟，因此给他起名叫雅各【就是抓住的意思】。利百加生下两个儿子的时候，以撒年正六十岁。",
+        "Gen 25:33":
+          "雅各说：你今日对我起誓吧。以扫就对他起了誓，把长子的名分卖给雅各。",
+        "Luke 17:29":
+          "到罗得出所多玛的那日，就有火与硫磺从天上降下来，把他们全都灭了。",
+        "Matt 1:2": "亚伯拉罕生以撒；以撒生雅各；雅各生犹大和他的弟兄；",
+        "Matt 1:16":
+          "雅各生约瑟，就是马利亚的丈夫。那称为基督的耶稣是从马利亚生的。",
+        "2Kgs 25:8":
+          "巴比伦王尼布甲尼撒十九年五月初七日，巴比伦王的臣仆、护卫长尼布撒拉旦来到耶路撒冷，",
+        "2Kgs 25:9":
+          "用火焚烧耶和华的殿和王宫，又焚烧耶路撒冷的房屋，就是各大户家的房屋。",
+      };
+      const books = {
+        Gen: ["创世记", "创"],
+        Luke: ["路加福音", "路"],
+        Matt: ["马太福音", "太"],
+        "2Kgs": ["列王纪下", "王下"],
+      };
+      const people = {
+        abraham: {
+          name: "亚伯拉罕",
+          refs: ["Gen 17:5"],
+          alias: "亚伯兰",
+          summary: "亚伯兰在出哈兰时七十五岁；改名经文明确指向同一人。",
+        },
+        sarah: {
+          name: "撒拉",
+          refs: ["Gen 17:15"],
+          alias: "撒莱",
+          summary: "亚伯拉罕的妻子。经文在此明确记载其改名。",
+        },
+        hagar: {
+          name: "夏甲",
+          refs: ["Gen 16:15"],
+          summary: "以实玛利的母亲。",
+        },
+        ishmael: {
+          name: "以实玛利",
+          refs: ["Gen 16:15", "Gen 25:9"],
+          summary: "夏甲和亚伯拉罕的儿子。",
+        },
+        isaac: {
+          name: "以撒",
+          refs: ["Gen 21:3"],
+          summary: "亚伯拉罕和撒拉的儿子。",
+        },
+        rebekah: {
+          name: "利百加",
+          refs: ["Gen 24:67"],
+          summary: "以撒的妻子。",
+        },
+        esau: {
+          name: "以扫",
+          refs: ["Gen 25:25", "Gen 25:26"],
+          summary: "以撒和利百加的儿子，双生子中先出生。",
+        },
+        jacob: {
+          name: "雅各",
+          label: "以撒的儿子",
+          refs: ["Gen 25:26", "Matt 1:2"],
+          summary: "以撒和利百加的儿子；不是马太福音 1:16 中约瑟的父亲。",
+        },
+        jacobJoseph: {
+          name: "雅各",
+          label: "约瑟的父亲",
+          refs: ["Matt 1:16"],
+          summary: "马太福音家谱后段的雅各；与 1:2 以撒之子的身份分开。",
+        },
+        lot: {
+          name: "罗得",
+          refs: ["Gen 12:4", "Gen 19:1"],
+          summary: "与亚伯兰同出哈兰。",
+        },
+        nebuchadnezzar: {
+          name: "尼布甲尼撒",
+          refs: ["2Kgs 25:8"],
+          summary: "巴比伦王。经文用他的在位年记时。",
+        },
+      };
+      const events = [
+        {
+          id: "leave",
+          title: "亚伯兰与罗得离开哈兰",
+          time: "亚伯兰七十五岁",
+          refs: ["Gen 12:4"],
+          cast: ["abraham", "lot"],
+          summary: "亚伯兰照耶和华吩咐启程，罗得同行。",
+        },
+        {
+          id: "ishmael",
+          title: "以实玛利出生",
+          refs: ["Gen 16:15"],
+          cast: ["abraham", "hagar", "ishmael"],
+          summary: "夏甲为亚伯兰生子，亚伯兰给儿子起名。",
+        },
+        {
+          id: "rename",
+          title: "亚伯兰与撒莱改名",
+          refs: ["Gen 17:5", "Gen 17:15"],
+          cast: ["abraham", "sarah"],
+          summary: "经文明确给出旧名和新名，保留各自的改名证据。",
+        },
+        {
+          id: "visit",
+          title: "幔利的来访与所多玛事件",
+          refs: [
+            "Gen 18:1",
+            "Gen 18:2",
+            "Gen 18:20",
+            "Gen 19:1",
+            "Gen 19:24",
+            "Luke 17:29",
+          ],
+          cast: ["abraham", "lot"],
+          summary:
+            "创世记依次记载幔利来访、罗得迎接和所多玛被毁；路加福音只回顾毁城，同一事件不另开一条。",
+        },
+        {
+          id: "birth",
+          title: "以撒出生",
+          refs: ["Gen 21:3"],
+          cast: ["abraham", "sarah", "isaac"],
+          summary: "亚伯拉罕给撒拉所生之子起名叫以撒。",
+        },
+        {
+          id: "testing",
+          title: "亚伯拉罕受试验",
+          refs: ["Gen 22:2", "Gen 22:12"],
+          cast: ["abraham", "isaac"],
+          summary: "亚伯拉罕带以撒去摩利亚；天使拦阻他向以撒下手。",
+        },
+        {
+          id: "marriage",
+          title: "以撒娶利百加",
+          refs: ["Gen 24:67"],
+          cast: ["isaac", "rebekah"],
+          summary: "利百加进入撒拉的帐棚，以撒娶她为妻。",
+        },
+        {
+          id: "burial",
+          title: "亚伯拉罕去世，两子安葬父亲",
+          refs: ["Gen 25:8", "Gen 25:9"],
+          cast: ["abraham", "isaac", "ishmael"],
+          summary: "以撒和以实玛利将父亲亚伯拉罕葬在麦比拉洞。",
+        },
+        {
+          id: "twins",
+          title: "以扫、雅各出生",
+          time: "以撒六十岁",
+          refs: ["Gen 25:25", "Gen 25:26"],
+          cast: ["isaac", "rebekah", "jacob", "esau"],
+          summary: "利百加生下一对双生子，以扫先出生，雅各抓住他的脚跟。",
+        },
+        {
+          id: "birthright",
+          title: "以扫卖掉长子的名分",
+          refs: ["Gen 25:33"],
+          cast: ["jacob", "esau"],
+          summary: "以扫向雅各起誓，把长子的名分卖给他。",
+        },
+        {
+          id: "ancestors",
+          title: "家谱中的两位雅各",
+          refs: ["Matt 1:2", "Matt 1:16"],
+          cast: ["abraham", "isaac", "jacob", "jacobJoseph"],
+          summary:
+            "以撒的儿子与约瑟的父亲同名，但在家谱中属于不同世代，不合并身份。",
+        },
+        {
+          id: "fire",
+          title: "耶路撒冷的殿与王宫被焚烧",
+          time: "巴比伦王尼布甲尼撒十九年五月初七日",
+          refs: ["2Kgs 25:8", "2Kgs 25:9"],
+          cast: ["nebuchadnezzar"],
+          summary: "保留经文的在位年写法，不换算公元纪年。",
+        },
+      ];
+      const family = {
+        abraham: { partners: ["sarah"], children: ["ishmael", "isaac"] },
+        isaac: { partners: ["rebekah"], children: ["esau", "jacob"] },
+        ishmael: { partners: ["hagar"], role: "母亲" },
+      };
+      const $ = (id) => document.getElementById(id);
+      const refParts = (ref) => ref.split(/[ :]/);
+      const bookOf = (ref) => refParts(ref)[0];
+      const shortRef = (ref) => books[bookOf(ref)][1] + " " + ref.split(" ")[1];
+      const idFor = (ref) => ref.replace(/[ :]/g, "-");
+      const primaryBook = (item) => bookOf(item.refs[0]);
+      const originalRead = "Gen 18:2";
+      const reviewed = new Set();
+      let currentBook = "Gen";
+      let focus = "abraham";
+      let panel = "timeline";
+      let selection = "visit";
+      let activeRef = "Gen 18:1";
+      let revealCorrection = false;
+      let readingRef = null;
+
+      function visible(ref) {
+        return (
+          !$("spoiler").checked ||
+          bookOf(ref) !== "Gen" ||
+          Number(refParts(ref)[1]) <= 18
+        );
+      }
+      function partialVisit(item) {
+        return (
+          item.id === "visit" && currentBook === "Gen" && !visible("Gen 19:24")
+        );
+      }
+      function visibleRefs(item) {
+        return item.refs.filter(
+          (ref) =>
+            visible(ref) && (!partialVisit(item) || bookOf(ref) === "Gen"),
+        );
+      }
+      function availablePerson(person) {
+        return person.refs.some(
+          (ref) =>
+            visible(ref) && (currentBook !== "Gen" || bookOf(ref) === "Gen"),
+        );
+      }
+      function neighborhood(id) {
+        const cluster = [id];
+        for (const [root, node] of Object.entries(family)) {
+          const neighbors = [...node.partners, ...(node.children || [])];
+          if (id === root) cluster.push(...neighbors);
+          if (neighbors.includes(id)) cluster.push(root);
+        }
+        return cluster;
+      }
+      function visibleEvents() {
+        return events.filter((item) => {
+          const inBook = item.refs.some(
+            (ref) => bookOf(ref) === currentBook && visible(ref),
+          );
+          return (
+            inBook &&
+            (!focus || item.cast.some((id) => neighborhood(focus).includes(id)))
+          );
+        });
+      }
+      function renderReader() {
+        const [book, chapter] = refParts(readingRef || originalRead);
+        const text = Object.entries(verses).filter(
+          ([ref]) => bookOf(ref) === book && refParts(ref)[1] === chapter,
+        );
+        $("reading").innerHTML =
+          '<p class="quiet">圣经 / ' +
+          books[book][0] +
+          " / 示例摘录</p><h2>" +
+          books[book][0] +
+          " " +
+          chapter +
+          " 章</h2>" +
+          text
+            .map(
+              ([ref, quote]) =>
+                '<p class="verse" tabindex="-1" id="' +
+                idFor(ref) +
+                '"><sup class="verseno">' +
+                refParts(ref)[2] +
+                "</sup>" +
+                (ref === readingRef ? "<mark>" + quote + "</mark>" : quote) +
+                "</p>",
+            )
+            .join("");
+        $("return").hidden = !readingRef;
+      }
+      function renderFilters() {
+        const ids = new Set(
+          events
+            .filter((item) =>
+              item.refs.some(
+                (ref) => bookOf(ref) === currentBook && visible(ref),
+              ),
+            )
+            .flatMap((item) => item.cast),
+        );
+        const here = ([id, person]) => ids.has(id) && availablePerson(person);
+        $("person").innerHTML =
+          '<option value="">全部人物</option>' +
+          Object.entries(people)
+            .filter(here)
+            .map(
+              ([id, person]) =>
+                '<option value="' +
+                id +
+                '">' +
+                person.name +
+                (person.label ? "（" + person.label + "）" : "") +
+                "</option>",
+            )
+            .join("");
+        if (!$("person").querySelector('option[value="' + focus + '"]'))
+          focus = "";
+        $("person").value = focus;
+        $("cutoff").textContent = $("spoiler").checked
+          ? "防剧透已开启 · 创世记限第 18 章末，其他书卷不受影响。"
+          : "防剧透默认关闭 · 可回看整卷示例，含当前进度之后的经节。";
+      }
+      function title(text, sub) {
+        return (
+          '<header class="board-title"><h2>' +
+          text +
+          '</h2><span class="quiet">' +
+          sub +
+          "</span></header>"
+        );
+      }
+      function timeline() {
+        const entries = visibleEvents();
+        const grouped = new Map();
+        for (const item of entries) {
+          const book = primaryBook(item);
+          if (!grouped.has(book)) grouped.set(book, []);
+          grouped.get(book).push(item);
+        }
+        $("board").innerHTML =
+          title("经文年表", "按书卷与经文顺序 · " + entries.length + " 项") +
+          (entries.length
+            ? Array.from(
+                grouped,
+                ([book, rows]) =>
+                  '<div class="group"><h3>' +
+                  books[book][0] +
+                  (book !== currentBook
+                    ? '<span class="quiet">跨卷回顾</span>'
+                    : "") +
+                  "</h3>" +
+                  rows
+                    .map((item) => {
+                      const ref = item.refs.find(
+                        (ref) => bookOf(ref) === currentBook && visible(ref),
+                      );
+                      const count = new Set(visibleRefs(item).map(bookOf)).size;
+                      const partial = partialVisit(item);
+                      return (
+                        '<button class="event" data-event="' +
+                        item.id +
+                        '" aria-pressed="' +
+                        (selection === item.id) +
+                        '"><span>' +
+                        shortRef(ref) +
+                        "</span><span><strong>" +
+                        (partial ? "幔利的来访" : item.title) +
+                        "</strong><small>" +
+                        (item.time ||
+                          (item.id === "visit"
+                            ? partial
+                              ? "创世记 18 章"
+                              : currentBook === "Luke"
+                                ? "路加福音回顾"
+                                : "创世记 18–19 章"
+                            : "日期未说明")) +
+                        (count > 1 ? " · " + count + " 卷经文合为一项" : "") +
+                        "</small></span></button>"
+                      );
+                    })
+                    .join("") +
+                  "</div>",
+              ).join("")
+            : '<p class="tree-note">没有符合筛选的示例事件。</p>');
+      }
+      function personButton(id, role, secondary = false) {
+        const person = people[id];
+        if (!availablePerson(person)) return "";
+        return (
+          '<button class="person' +
+          (secondary ? " partner" : "") +
+          '" type="button" data-person="' +
+          id +
+          '" aria-pressed="' +
+          (selection === id) +
+          '">' +
+          person.name +
+          "<small>" +
+          (role || person.label || "") +
+          "</small></button>"
+        );
+      }
+      function treeNode(id, root = false) {
+        if (!availablePerson(people[id])) return "";
+        const node = family[id] || {};
+        const partners = (node.partners || [])
+          .map((partner) => personButton(partner, node.role || "配偶", true))
+          .join("");
+        const children = (node.children || [])
+          .map((child) => treeNode(child))
+          .join("");
+        return (
+          "<li>" +
+          personButton(
+            id,
+            root ? (id === focus ? "焦点" : "分支起点") : "子代",
+          ) +
+          partners +
+          (children ? "<ul>" + children + "</ul>" : "") +
+          "</li>"
+        );
+      }
+      function genealogy() {
+        let branch;
+        if (currentBook === "Matt") {
+          const ids = ["jacob", "jacobJoseph"];
+          branch = (ids.includes(focus) ? [focus] : ids)
+            .map((id) => "<li>" + personButton(id) + "</li>")
+            .join("");
+        } else if (currentBook === "Gen") {
+          const root =
+            {
+              sarah: "abraham",
+              hagar: "ishmael",
+              rebekah: "isaac",
+              esau: "isaac",
+              jacob: "isaac",
+            }[focus] ||
+            focus ||
+            "abraham";
+          branch = treeNode(root, true);
+        }
+        $("board").innerHTML =
+          title(
+            currentBook === "Matt" ? "家谱 · 同名核对" : "家谱 · 亲属分支",
+            books[currentBook][0],
+          ) +
+          (branch
+            ? '<div class="tree"><ul>' +
+              branch +
+              '</ul></div><p class="tree-note">' +
+              (currentBook === "Matt"
+                ? "分列同名人物；不补画中间世代。"
+                : "实线连接父子代；虚线边框标出配偶或母亲。仅展示样本中的部分支系。") +
+              "</p>"
+            : '<p class="tree-note">这个书卷的样本没有家谱关系；可切回创世记或马太福音。</p>');
+      }
+      function detail() {
+        const person =
+          panel === "tree" &&
+          $("board").querySelector('[data-person="' + selection + '"]')
+            ? people[selection]
+            : null;
+        const item =
+          person ||
+          (panel === "timeline"
+            ? visibleEvents().find((item) => item.id === selection)
+            : null);
+        const refs = item ? visibleRefs(item) : [];
+        if (!refs.length) {
+          $("details").innerHTML =
+            '<p class="quiet">点选' +
+            (panel === "timeline" ? "事件" : "人物") +
+            "查看经文依据。</p>";
+          return;
+        }
+        if (!refs.includes(activeRef))
+          activeRef =
+            refs.find((ref) => bookOf(ref) === currentBook) || refs[0];
+        const partial = partialVisit(item);
+        const heading = partial ? "幔利的来访" : item.title || item.name;
+        const summary = partial
+          ? "亚伯拉罕在幔利迎接三位来访者。"
+          : item.id === "visit" && !visible("Gen 19:24")
+            ? "路加福音回顾所多玛被毁；创世记引文受当前卷防剧透设置限制。"
+            : person?.alias && reviewed.has(selection)
+              ? "这一条别名匹配已标记为待核对，原文保持不变。"
+              : item.summary;
+        const chip = (ref, label) =>
+          '<button class="chip" type="button" data-ref="' +
+          ref +
+          '" aria-pressed="' +
+          (activeRef === ref) +
+          '">' +
+          (label || shortRef(ref)) +
+          "</button>";
+        const reference = (ref) =>
+          item.id === "visit" && bookOf(ref) === "Luke"
+            ? shortRef(ref) + " · 回顾"
+            : shortRef(ref);
+        $("details").innerHTML =
+          '<header class="detail-head"><span>' +
+          (person ? "人物身份" : "事件详情") +
+          "</span><span>" +
+          (person?.label || books[primaryBook(item)][0]) +
+          "</span></header><h2>" +
+          heading +
+          '</h2><p class="summary">' +
+          summary +
+          '</p><p class="quiet">经文依据 · 1919 和合本</p><div class="evidence">' +
+          refs.map((ref) => chip(ref, reference(ref))).join("") +
+          '</div><blockquote class="quote">' +
+          verses[activeRef] +
+          '</blockquote><footer class="detail-foot"><span class="quiet">' +
+          books[bookOf(activeRef)][0] +
+          " " +
+          activeRef.split(" ")[1] +
+          '</span><a class="jump" id="jump" href="#' +
+          idFor(activeRef) +
+          '">跳到原文 ↗</a></footer>' +
+          (person?.alias
+            ? '<div class="alias"><strong>别名</strong><div class="alias-line">' +
+              (reviewed.has(selection)
+                ? "<span>" + person.alias + " · 待核对，未合并</span>"
+                : "<span>" + person.alias + " → " + person.name + "</span>") +
+              '</div><button type="button" id="correction" aria-expanded="' +
+              revealCorrection +
+              '">' +
+              (reviewed.has(selection) ? "恢复经文匹配" : "手动纠正") +
+              "</button>" +
+              (revealCorrection
+                ? '<div class="correction"><p>将别名标记为待核对，暂时解除合并；原文不变。</p><button type="button" id="unlink">解除合并</button> <button type="button" id="cancel">取消</button></div>'
+                : "") +
+              "</div>"
+            : "");
+      }
+      function render() {
+        renderFilters();
+        $("timeline-tab").setAttribute("aria-pressed", panel === "timeline");
+        $("tree-tab").setAttribute("aria-pressed", panel === "tree");
+        if (panel === "timeline") timeline();
+        else genealogy();
+        detail();
+      }
+      function clearDetail(id) {
+        selection = id || null;
+        activeRef = null;
+        revealCorrection = false;
+      }
+      function selectVisible() {
+        if (panel === "timeline") return visibleEvents()[0]?.id;
+        return $("board").querySelector("[data-person]")?.dataset.person;
+      }
+      function reselect() {
+        clearDetail(null);
+        render();
+        clearDetail(selectVisible());
+        render();
+      }
+      $("book").addEventListener("change", (event) => {
+        currentBook = event.target.value;
+        focus = currentBook === "Gen" ? "abraham" : "";
+        reselect();
+      });
+      $("person").addEventListener("change", (event) => {
+        focus = event.target.value;
+        reselect();
+      });
+      $("spoiler").addEventListener("change", () => {
+        if (readingRef && !visible(readingRef)) {
+          readingRef = null;
+          renderReader();
+        }
+        render();
+      });
+      $("timeline-tab").addEventListener("click", () => {
+        panel = "timeline";
+        reselect();
+      });
+      $("tree-tab").addEventListener("click", () => {
+        panel = "tree";
+        reselect();
+      });
+      $("board").addEventListener("click", (event) => {
+        const target = event.target.closest("[data-event],[data-person]");
+        if (!target) return;
+        clearDetail(target.dataset.event || target.dataset.person);
+        render();
+        $("board")
+          .querySelector("[aria-pressed=true]")
+          ?.focus({ preventScroll: true });
+      });
+      $("details").addEventListener("click", (event) => {
+        const ref = event.target.closest("[data-ref]")?.dataset.ref;
+        if (ref) {
+          activeRef = ref;
+          detail();
+          $("details").querySelector("[data-ref][aria-pressed=true]").focus();
+        } else if (event.target.id === "jump") {
+          event.preventDefault();
+          readingRef = activeRef;
+          renderReader();
+          $(idFor(readingRef)).focus();
+        } else if (event.target.id === "correction") {
+          if (reviewed.has(selection)) reviewed.delete(selection);
+          else revealCorrection = !revealCorrection;
+          detail();
+          $(revealCorrection ? "unlink" : "correction").focus();
+        } else if (
+          event.target.id === "unlink" ||
+          event.target.id === "cancel"
+        ) {
+          if (event.target.id === "unlink") reviewed.add(selection);
+          revealCorrection = false;
+          detail();
+          $("correction").focus();
+        }
+      });
+      $("return").addEventListener("click", () => {
+        readingRef = null;
+        renderReader();
+        ($("jump") || $("book")).focus();
+      });
+      renderReader();
+      render();
+    </script>
+  </body>
+</html>
