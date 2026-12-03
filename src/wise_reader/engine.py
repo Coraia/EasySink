@@ -253,7 +253,8 @@ class Engine:
                 pieces.append({"type": "plain", "text": doc.text[pos : block["end"]]})
             rendered.append({**block, "fragments": pieces})
         chapter = self.store.query_one(
-            "SELECT * FROM wr_chapter WHERE doc_id=?", (doc_id,)
+            "SELECT c.*, b.source FROM wr_chapter c JOIN wr_book b ON b.id=c.book_id"
+            " WHERE c.doc_id=? ORDER BY c.id LIMIT 1", (doc_id,)
         )
         siblings = (
             self.store.query(

@@ -59,6 +59,7 @@ PLUGINS: tuple[PluginSpec, ...] = (
     PluginSpec("evidence", "本机阅读证据", "首次明确开启后才采集；独立关闭、导出与清除。", backend="evidence"),
     PluginSpec("shortcuts", "快捷键", "键盘操作密度、沉浸、搜索。"),
     PluginSpec("bible", "圣经", "点按正文引用，就地查看经文并切换译本。", default_on=False, backend="bible"),
+    PluginSpec("timeline", "年表与人物关系", "按阅读进度整理 EPUB 情节与人物关系，并跳到原文。", default_on=False, backend="timeline"),
 )
 
 BY_ID = {p.id: p for p in PLUGINS}
