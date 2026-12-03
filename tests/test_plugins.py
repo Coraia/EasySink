@@ -65,11 +65,14 @@ def test_current_plugin_catalog(tmp_path, monkeypatch):
         "auth", "library", "importer", "pdf", "immersive", "notes",
         "collections", "translate", "grammar", "bookmarks", "progress",
         "export", "tts", "theme", "typography", "search", "stats",
-        "evidence", "shortcuts", "bible",
+        "evidence", "shortcuts", "bible", "timeline",
     ]
-    assert all(p["enabled"] for p in data["plugins"] if p["id"] != "bible")
-    bible = data["plugins"][-1]
-    assert bible["backend"] and not bible["enabled"] and not bible["default_on"]
+    default_off = {"bible", "timeline"}
+    for plugin in data["plugins"]:
+        if plugin["id"] in default_off:
+            assert plugin["backend"] and not plugin["enabled"] and not plugin["default_on"]
+        else:
+            assert plugin["enabled"]
 
 
 def test_toggle_hides_api(tmp_path, monkeypatch):

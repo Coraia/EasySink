@@ -58,6 +58,52 @@ def grammar_analysis(selection, model):
     return {"summary": "先读主干，再读 since 引出的原因；两个 that 内容并列。", "nodes": nodes}
 
 
+def timeline_output(blocks):
+    people, events, relationships, aliases = {}, [], [], []
+    names = {
+        "Bennet": "Bennet", "Elizabeth": "Elizabeth", "Darcy": "Darcy",
+        "Bingley": "Bingley", "亚伯兰": "亚伯兰", "亚伯拉罕": "亚伯拉罕",
+        "撒拉": "撒拉", "以撒": "以撒", "雅各": "雅各",
+    }
+    titles = [
+        ("Netherfield Park is let at last", "内瑟菲尔德庄园租出"),
+        ("ball", "舞会相遇"),
+        ("danced", "人物共舞"),
+        ("叙述到此", "后续情节"),
+        ("亚伯兰出哈兰的时候年七十五岁", "亚伯兰离开哈兰"),
+        ("你的名不再叫亚伯兰", "亚伯兰改名"),
+        ("从此以后，你的名不再叫亚伯兰", "亚伯兰改名"),
+        ("硫磺与火", "所多玛被毁"),
+        ("到罗得出所多玛的那日", "所多玛的回顾"),
+        ("一百岁的人还能得孩子吗", "亚伯拉罕听见生子的应许"),
+        ("亚伯拉罕年一百岁", "以撒出生"),
+        ("一百七十五岁", "亚伯拉罕享年一百七十五岁"),
+        ("六十岁", "以扫与雅各出生"),
+    ]
+    seen = set()
+    for block in blocks:
+        text = block["text"]
+        quote = text.strip()
+        if not quote or len(quote) > 1000:
+            continue
+        evidence = [{"block": block["id"], "quote": quote}]
+        cast = [name for needle, name in names.items() if needle in quote]
+        for name in cast:
+            people.setdefault(name, dict(id=name, name=name, evidence=evidence))
+        match = next((title for phrase, title in titles if phrase in quote and title not in seen), None)
+        if match:
+            seen.add(match)
+            time = next((term for term in ("一百七十五岁", "七十五岁", "一百岁", "六十岁") if term in quote), "")
+            events.append(dict(title=match, summary="依照已发送的原文。", people=cast, evidence=evidence, time=time))
+        if "亚伯兰" in cast and "亚伯拉罕" in cast and "不再叫" in quote:
+            aliases.append(dict(people=["亚伯兰", "亚伯拉罕"], evidence=evidence))
+        if "亚伯拉罕" in cast and "以撒" in cast and not relationships:
+            relationships.append(dict(people=["亚伯拉罕", "以撒"], label="父子", kind="parent", evidence=evidence))
+        if "Bingley" in cast and "Darcy" in cast and not relationships:
+            relationships.append(dict(people=["Bingley", "Darcy"], label="朋友", kind="other", evidence=evidence))
+    return dict(people=list(people.values()), events=events, relationships=relationships, aliases=aliases)
+
+
 class Provider:
     def __init__(self):
         self.observed = {"speech": [], "chat": []}
@@ -100,6 +146,7 @@ class Provider:
                         "traces": selection.get("traces"),
                         "paragraphs": selection.get("paragraphs"),
                         "sentences": selection.get("sentences"),
+                        "blocks": selection.get("blocks"),
                     })
                     if p["model"] in ("slow-assist", "slow-assist-rate-limit"):
                         time.sleep(1.2)
@@ -107,7 +154,9 @@ class Provider:
                         self.send(200, b"not json")
                         return
                     system = p["messages"][0]["content"]
-                    if task == "selection-translation":
+                    if task == "reading-timeline":
+                        content = json.dumps(timeline_output(selection["blocks"]), ensure_ascii=False)
+                    elif task == "selection-translation":
                         source = selection["source"]
                         pieces = re.findall(r"[^,;.!?]+[,;.!?]*", source)
                         content = json.dumps({"segments": [{"quote": text.lstrip(), "zh": "测试译文：" + str(i + 1)} for i, text in enumerate(pieces) if text.strip()]})
