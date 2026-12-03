@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>EasySink · 微信读书导入原型</title>
+    <title>EasySink · 微信读书连接原型 v2</title>
     <style>
       :root {
         --paper: #f6f4ef;
@@ -307,7 +307,7 @@
         color: var(--green);
         font-weight: 600;
       }
-      .filters input {
+      .filters input:not([type="checkbox"]) {
         margin-left: auto;
         border: 1px solid var(--line);
         border-radius: 10px;
@@ -436,431 +436,442 @@
       [hidden] {
         display: none !important;
       }
+
+      .key {
+        display: flex;
+        gap: 8px;
+      }
+      .key input {
+        flex: 1;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font: inherit;
+      }
+      ol.steps {
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      ol.steps a {
+        color: var(--green);
+      }
+      .shelf {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        gap: 12px;
+        margin-top: 12px;
+      }
+      .wr-card {
+        display: grid;
+        grid-template-columns: 56px 1fr;
+        gap: 12px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 14px;
+        padding: 12px;
+      }
+      .wr-card .cover {
+        width: 56px;
+        height: 76px;
+      }
+      .wr-card .meta {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .bar2 {
+        height: 4px;
+        border-radius: 9px;
+        background: #ece9e2;
+        margin: 6px 0;
+      }
+      .bar2 i {
+        display: block;
+        height: 100%;
+        border-radius: 9px;
+        background: var(--green);
+      }
+      .links {
+        display: flex;
+        gap: 10px;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .links a {
+        color: var(--green);
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .tabs {
+        display: flex;
+        gap: 16px;
+        border-bottom: 1px solid var(--line);
+        margin: 18px 0 4px;
+      }
+      .tabs span {
+        padding: 8px 2px;
+        color: var(--muted);
+      }
+      .tabs span.on {
+        color: var(--ink);
+        border-bottom: 2px solid var(--green);
+        font-weight: 600;
+      }
+      .marks {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .chap {
+        font-size: 12px;
+        color: var(--muted);
+        margin: 10px 0 2px;
+      }
+      .mark {
+        display: grid;
+        grid-template-columns: 22px 1fr;
+        gap: 8px;
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+      .mark q {
+        font-family: Georgia, serif;
+        quotes: none;
+      }
+      .mark .thought {
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--muted);
+        border-left: 2px solid var(--amber);
+        padding-left: 8px;
+      }
+      .saved {
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-top: 12px;
+      }
+      .saved q {
+        font:
+          17px/1.6 Georgia,
+          serif;
+        quotes: none;
+      }
+      .saved .src {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .word {
+        background: #fbf1e3;
+        border-radius: 3px;
+        padding: 0 2px;
+        cursor: pointer;
+      }
+      .acts {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      .card-pop {
+        margin-top: 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px 14px;
+        background: #fff;
+        font-size: 13px;
+      }
     </style>
   </head>
   <body>
     <div class="proto-bar">
-      <b>原型 · 假数据</b>
-      <button data-go="entry">1 添加阅读入口</button>
-      <button data-go="risk">2 首次提示</button>
-      <button data-go="login">3 扫码登录</button>
-      <button data-go="shelf">4 选书</button>
-      <button data-go="progress">5 导入中</button>
-      <button data-go="done">6 完成</button>
-      <button data-go="web">网页版</button>
+      <b>原型 v2 · 假数据 · 只用官方 API</b>
+      <button data-go="connect">1 连接</button>
+      <button data-go="shelf">2 微信读书书架</button>
+      <button data-go="marks">3 导入划线</button>
+      <button data-go="saved">4 在 EasySink 里学</button>
     </div>
     <header>
       <div class="logo">EasySink<small>轻松读进去。</small></div>
     </header>
     <div class="shell">
       <aside>
-        <a class="on">书架</a><a>词句收藏</a><a>笔记</a><a>书签</a
-        ><a>阅读记录</a><br /><a
-          >功能管理 · 微信读书 <span class="tag">已开启</span></a
-        >
+        <a data-go="shelf" class="on" id="nav-shelf">书架</a
+        ><a data-go="saved" id="nav-saved">词句收藏</a><a>笔记</a><a>书签</a
+        ><a>阅读记录</a><br /><a data-go="connect">功能管理 · 微信读书</a>
       </aside>
       <main>
-        <div class="eyebrow">Your reading space</div>
-        <h1>留在故事里。</h1>
-        <p style="color: var(--muted)">从一篇文章开始，让语言不再打断思考。</p>
-        <button class="btn primary" data-go="entry">＋ 添加阅读</button>
+        <section data-page="connect">
+          <div class="eyebrow">功能管理</div>
+          <h1>微信读书</h1>
+          <p style="color: var(--muted)">
+            把微信读书的书架和划线带进
+            EasySink，用来查词、讲句子、复习。正文仍在微信读书里读。
+          </p>
+          <div class="saved" style="max-width: 640px">
+            <b>连接你的微信读书</b>
+            <ol class="steps">
+              <li>
+                打开
+                <a href="https://weread.qq.com/r/weread-skills" target="_blank"
+                  >weread.qq.com/r/weread-skills</a
+                >，用微信扫码登录
+              </li>
+              <li>复制页面上的 API Key（以 <code>wrk-</code> 开头）</li>
+              <li>粘贴到下面</li>
+            </ol>
+            <div class="key">
+              <input id="key" placeholder="wrk-xxxxxxxx" /><button
+                class="btn primary"
+                id="connect"
+                disabled
+              >
+                连接
+              </button>
+            </div>
+            <p style="font-size: 12px; color: var(--muted)">
+              这是微信读书官方提供的只读接口：可以读取书架、阅读进度、你的划线和想法，读不到书的正文，也不会改动你的微信读书数据。Key
+              只保存在这台电脑，随时可以断开。
+            </p>
+          </div>
+        </section>
+
+        <section data-page="shelf">
+          <div class="eyebrow">Your reading space</div>
+          <h1>书架</h1>
+          <div class="tabs">
+            <span>EasySink</span><span class="on">微信读书 · 已连接</span>
+          </div>
+          <div class="filters" style="margin-top: 12px">
+            <span class="chip on">英文书</span><span class="chip">全部</span
+            ><span class="chip">有划线</span>
+            <span
+              style="margin-left: auto; font-size: 12px; color: var(--muted)"
+              >上次同步：刚刚</span
+            ><button class="btn">同步</button>
+          </div>
+          <div class="shelf" id="shelf"></div>
+        </section>
+
+        <section data-page="marks">
+          <div class="eyebrow">
+            <a data-go="shelf" style="color: var(--green); cursor: pointer"
+              >← 微信读书书架</a
+            >
+          </div>
+          <h1 style="font-size: 28px">Pride and Prejudice</h1>
+          <p style="color: var(--muted); margin: 0">
+            Jane Austen · 读到 Chapter 6 · 12 条划线 · 3 条想法 ·
+            <a href="#" style="color: var(--green)">在微信读书打开</a>
+          </p>
+          <div class="filters" style="margin-top: 16px">
+            <label style="font-size: 13px"
+              ><input type="checkbox" id="all" checked /> 全选未导入</label
+            >
+            <span
+              style="margin-left: auto; font-size: 12px; color: var(--muted)"
+              id="sel-count"
+            ></span>
+          </div>
+          <div class="marks" id="marks"></div>
+          <div class="row">
+            <span style="font-size: 12px; color: var(--muted)"
+              >划线 → 词句收藏 · 摘录；想法 →
+              这条收藏的笔记。重复导入不会产生重复收藏。</span
+            ><button class="btn primary" id="import" data-go="saved">
+              导入到词句收藏
+            </button>
+          </div>
+        </section>
+
+        <section data-page="saved">
+          <div class="eyebrow">Saved words and passages</div>
+          <h1>词句收藏</h1>
+          <div class="filters">
+            <span class="chip">全部</span
+            ><span class="chip on">来源 · 微信读书</span
+            ><span class="chip">单词</span><span class="chip">摘录</span>
+          </div>
+          <div class="saved">
+            <q
+              >It is a truth universally
+              <span class="word" data-word>acknowledged</span>, that a single
+              man in possession of a good fortune, must be in want of a wife.</q
+            >
+            <div class="src">
+              摘录 · 微信读书 · Pride and Prejudice · Chapter 1 · 划线于
+              2026-11-28 ·
+              <a href="#" style="color: var(--green)">在微信读书打开</a>
+            </div>
+            <div
+              class="thought"
+              style="
+                margin-top: 8px;
+                font-size: 13px;
+                border-left: 2px solid var(--amber);
+                padding-left: 8px;
+              "
+            >
+              我的想法：反讽开篇，“举世公认”其实是母亲们的愿望。
+            </div>
+            <div class="acts">
+              <button class="btn" data-word>查词</button
+              ><button class="btn">讲解这句</button
+              ><button class="btn">语法</button><button class="btn">朗读</button
+              ><button class="btn ghost">加入回顾</button>
+            </div>
+            <div class="card-pop" id="pop" hidden>
+              <b>acknowledged</b> /əkˈnɒlɪdʒd/ adj. 公认的<br /><span
+                style="color: var(--muted)"
+                >此处：universally acknowledged =
+                普遍认可的；作者用正式口吻制造反讽。</span
+              >
+            </div>
+          </div>
+          <div class="saved">
+            <q>She is tolerable; but not handsome enough to tempt me.</q>
+            <div class="src">
+              摘录 · 微信读书 · Pride and Prejudice · Chapter 3 ·
+              <a href="#" style="color: var(--green)">在微信读书打开</a> ·
+              <span class="tag">已定位到你导入的 EPUB 原文</span>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
-    <div class="scrim" id="scrim" hidden>
-      <div class="dialog">
-        <section data-step="entry">
-          <div class="head">
-            <div>
-              <small>添加阅读</small>
-              <h2>把内容放进来</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="drop">粘贴网页链接或文字，也可以把文件拖到这里</div>
-          <div class="drop-foot">
-            <span>支持 PDF、EPUB、TXT、Markdown</span
-            ><button class="btn">选择文件</button>
-          </div>
-          <div class="sources">
-            <div class="source" data-go="risk">
-              <b>从微信读书导入 <span class="tag">插件</span></b
-              ><span>扫码登录后，从你的微信读书书架选书，逐章保存到本机。</span>
-            </div>
-            <div class="source" style="cursor: default; opacity: 0.6">
-              <b>更多来源</b><span>以后的导入插件会出现在这里。</span>
-            </div>
-          </div>
-          <div class="row">
-            <button class="btn">清除</button
-            ><button class="btn primary" disabled>继续</button>
-          </div>
-        </section>
-
-        <section data-step="risk">
-          <div class="head">
-            <div>
-              <small>从微信读书导入 · 第一次使用</small>
-              <h2>导入前请确认</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="note warn">
-            <p style="margin-top: 0">
-              <b>这是把你账号里能读的书，逐章保存到这台电脑。</b>
-            </p>
-            <ul style="margin: 0; padding-left: 18px">
-              <li>
-                只能导入你在微信读书里有权限阅读的章节；付费或会员到期的章节会标为“未授权”。
-              </li>
-              <li>
-                内容只保存在本机，不上传、不分享，EasySink 不提供再导出为 EPUB。
-              </li>
-              <li>
-                这种方式可能不符合微信读书用户协议，账号存在被限制的风险。EasySink
-                会放慢速度（默认每章间隔 30 秒），但不能保证不被限制。
-              </li>
-              <li>
-                微信读书网页改版后导入可能失效，届时会明确提示，而不是导入残缺的书。
-              </li>
-            </ul>
-          </div>
-          <label style="display: flex; gap: 8px; margin-top: 14px"
-            ><input type="checkbox" id="ack" />
-            我了解以上说明，只导入自己可以阅读的书</label
-          >
-          <div class="row">
-            <button class="btn" data-go="entry">返回</button
-            ><button class="btn primary" id="ack-go" data-go="login" disabled>
-              继续，扫码登录
-            </button>
-          </div>
-        </section>
-
-        <section data-step="login">
-          <div class="head">
-            <div>
-              <small>从微信读书导入</small>
-              <h2>用微信扫码登录微信读书</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="window-chrome">
-            <div class="bar">
-              <span class="dot"></span><span class="dot"></span
-              ><span class="dot"></span>&nbsp; 微信读书登录（EasySink 独立窗口 ·
-              weread.qq.com）
-            </div>
-            <div class="body qr-wrap">
-              <div class="qr" aria-label="二维码"></div>
-              <div>
-                <p style="margin-top: 0"><b>打开手机微信，扫一扫。</b></p>
-                <p style="color: var(--muted); font-size: 13px">
-                  这是微信读书自己的登录页，在 EasySink
-                  的独立窗口里打开。登录状态只保存在这台电脑，与阅读数据分开存放，可随时退出。
-                </p>
-                <button class="btn primary" data-go="shelf">
-                  （原型）模拟扫码成功
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section data-step="shelf">
-          <div class="head">
-            <div>
-              <small
-                >从微信读书导入 · 已登录：读书的小徐 ·
-                <a href="#" style="color: var(--green)">退出</a></small
-              >
-              <h2>选择要导入的书</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="filters">
-            <span class="chip on" data-filter="en">英文书</span
-            ><span class="chip" data-filter="all">全部</span
-            ><span class="chip" data-filter="new">未导入</span>
-            <input placeholder="搜索书名或作者" />
-          </div>
-          <div class="books" id="books"></div>
-          <div class="opts">
-            <label
-              ><input type="checkbox" id="opt-en" />
-              只保留英文段落（中英对照版适用）</label
-            >
-            <label
-              >每章间隔
-              <select>
-                <option>15 秒</option>
-                <option selected>30 秒</option>
-                <option>60 秒</option>
-                <option>120 秒</option>
-              </select>
-              <span style="color: var(--muted)">间隔越长越稳妥</span></label
-            >
-          </div>
-          <div class="row">
-            <span id="est" style="color: var(--muted)"></span
-            ><button class="btn primary" id="start" data-go="progress" disabled>
-              导入这本书
-            </button>
-          </div>
-        </section>
-
-        <section data-step="progress">
-          <div class="head">
-            <div>
-              <small>从微信读书导入</small>
-              <h2 id="p-title">正在导入</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="note">
-            逐章保存到本机。关闭窗口或退出 App
-            不会丢失已完成的章节，下次从未完成处继续。
-          </div>
-          <div class="progress"><i id="bar"></i></div>
-          <div
-            style="
-              display: flex;
-              justify-content: space-between;
-              font-size: 13px;
-              color: var(--muted);
-            "
-          >
-            <span id="p-count"></span><span id="p-eta"></span>
-          </div>
-          <div class="chapters" id="chapters"></div>
-          <div class="row">
-            <button class="btn" id="cancel">取消导入</button>
-            <div>
-              <button class="btn" id="pause">暂停</button>
-              <button class="btn primary" data-go="done">
-                （原型）跳到完成
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <section data-step="done">
-          <div class="head">
-            <div>
-              <small>从微信读书导入</small>
-              <h2>导入完成</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="done">
-            <div class="libcard">
-              <div class="cover">P&amp;P</div>
-              <div>
-                <b>Pride and Prejudice</b>
-                <div class="meta" style="color: var(--muted); font-size: 12px">
-                  Jane Austen · 61 章 · 来源：微信读书
-                </div>
-                <div style="font-size: 12px; margin-top: 6px">
-                  <span class="ok">59 章已保存</span> ·
-                  <span class="bad">2 章未授权</span>
-                </div>
-              </div>
-            </div>
-            <p style="color: var(--muted); font-size: 13px">
-              未授权的章节在目录里标灰，开通权限后可“补全缺失章节”，已有章节和阅读记录保留。
-            </p>
-          </div>
-          <div class="row">
-            <button class="btn" data-go="shelf">继续选书</button
-            ><button class="btn primary" data-close>打开阅读 →</button>
-          </div>
-        </section>
-
-        <section data-step="web">
-          <div class="head">
-            <div>
-              <small>添加阅读 · 网页版</small>
-              <h2>从微信读书导入</h2>
-            </div>
-            <button class="close" data-close>×</button>
-          </div>
-          <div class="note">
-            微信读书导入需要在 EasySink Mac App 中使用：登录和逐章保存依赖 App
-            内的独立浏览窗口，网页版浏览器无法安全完成。
-          </div>
-          <div class="row">
-            <span></span><button class="btn primary" data-close>知道了</button>
-          </div>
-        </section>
-      </div>
-    </div>
-
     <script>
-      const books = [
+      const shelf = [
         {
-          id: 1,
           t: "Pride and Prejudice",
           a: "Jane Austen",
-          lang: "en",
-          fmt: "EPUB",
-          ch: 61,
-          imported: false,
+          p: 18,
+          marks: 12,
+          last: "2026-11-28",
         },
         {
-          id: 2,
           t: "The Old Man and the Sea",
           a: "Ernest Hemingway",
-          lang: "en",
-          fmt: "EPUB",
-          ch: 12,
-          imported: true,
+          p: 100,
+          marks: 31,
+          last: "2026-10-03",
+          done: true,
         },
         {
-          id: 3,
-          t: "Sapiens: A Brief History of Humankind",
+          t: "Sapiens",
           a: "Yuval Noah Harari",
-          lang: "en",
-          fmt: "EPUB",
-          ch: 24,
-          imported: false,
+          p: 42,
+          marks: 57,
+          last: "2026-11-30",
+          synced: 40,
         },
         {
-          id: 4,
           t: "Atomic Habits",
           a: "James Clear",
-          lang: "en",
-          fmt: "EPUB",
-          ch: 25,
-          imported: false,
-          locked: true,
-        },
-        {
-          id: 5,
-          t: "三体",
-          a: "刘慈欣",
-          lang: "zh",
-          fmt: "EPUB",
-          ch: 36,
-          imported: false,
-        },
-        {
-          id: 6,
-          t: "Python编程：从入门到实践",
-          a: "埃里克·马瑟斯",
-          lang: "zh",
-          fmt: "EPUB",
-          ch: 40,
-          imported: false,
+          p: 7,
+          marks: 0,
+          last: "2026-09-14",
         },
       ];
-      let filter = "en",
-        selected = 1,
-        timer = null,
-        done = 0,
-        paused = false;
+      const marks = [
+        {
+          ch: "Chapter 1",
+          q: "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
+          th: "反讽开篇，“举世公认”其实是母亲们的愿望。",
+        },
+        {
+          ch: "Chapter 1",
+          q: "She was a woman of mean understanding, little information, and uncertain temper.",
+        },
+        {
+          ch: "Chapter 3",
+          q: "She is tolerable; but not handsome enough to tempt me.",
+          done: true,
+        },
+        {
+          ch: "Chapter 5",
+          q: "Pride relates more to our opinion of ourselves, vanity to what we would have others think of us.",
+          th: "pride 和 vanity 的区别，值得背下来。",
+        },
+        {
+          ch: "Chapter 6",
+          q: "Happiness in marriage is entirely a matter of chance.",
+        },
+      ];
       const $ = (s) => document.querySelector(s);
-      function go(step) {
-        $("#scrim").hidden = !step;
+      function go(page) {
         document
-          .querySelectorAll("[data-step]")
-          .forEach((el) => (el.hidden = el.dataset.step !== step));
+          .querySelectorAll("[data-page]")
+          .forEach((el) => (el.hidden = el.dataset.page !== page));
         document
           .querySelectorAll(".proto-bar button")
-          .forEach((b) => b.classList.toggle("on", b.dataset.go === step));
-        clearInterval(timer);
-        if (step === "shelf") renderBooks();
-        if (step === "progress") startProgress();
-      }
-      function renderBooks() {
-        const list = books.filter(
-          (b) =>
-            filter === "all" ||
-            (filter === "en" ? b.lang === "en" : !b.imported),
+          .forEach((b) => b.classList.toggle("on", b.dataset.go === page));
+        $("#nav-shelf").classList.toggle(
+          "on",
+          page === "shelf" || page === "marks",
         );
-        $("#books").innerHTML = list
+        $("#nav-saved").classList.toggle("on", page === "saved");
+        if (page === "shelf") renderShelf();
+        if (page === "marks") renderMarks();
+      }
+      function renderShelf() {
+        $("#shelf").innerHTML = shelf
           .map(
-            (b) => `
-    <div class="book ${b.id === selected ? "sel" : ""} ${b.imported ? "dim" : ""}" data-id="${b.id}">
-      <input type="radio" name="b" ${b.id === selected ? "checked" : ""} />
-      <div class="cover">${b.t.slice(0, 10)}</div>
-      <div><b>${b.t}</b><div class="meta">${b.a} · ${b.lang === "en" ? "英文" : "中文"} · ${b.fmt} · ${b.ch} 章</div></div>
-      <div>${b.imported ? '<span class="tag gray">已导入 · 可补全</span>' : b.locked ? '<span class="tag warn">部分章节需会员</span>' : ""}</div>
-    </div>`,
+            (b, i) => `
+    <div class="wr-card"><div class="cover">${b.t.slice(0, 12)}</div><div>
+      <b>${b.t}</b><div class="meta">${b.a} · ${b.done ? "已读完" : "读到 " + b.p + "%"} · 上次阅读 ${b.last}</div>
+      <div class="bar2"><i style="width:${b.p}%"></i></div>
+      <div class="meta">${b.marks ? b.marks + " 条划线" + (b.synced ? ` · 已导入 ${b.synced}，<b style="color:#9a5b12">${b.marks - b.synced} 条新划线</b>` : "") : "还没有划线"}</div>
+      <div class="links"><a href="#">在微信读书打开</a>${b.marks ? `<a data-go="marks">${b.synced ? "导入新划线" : "导入划线"}</a>` : ""}</div>
+    </div></div>`,
           )
           .join("");
-        const b = books.find((x) => x.id === selected);
-        $("#start").disabled = !b;
-        $("#est").textContent = b
-          ? `${b.t} · ${b.ch} 章 · 预计约 ${Math.ceil((b.ch * 30) / 60)} 分钟`
-          : "选择一本书";
-        $("#start").textContent = b?.imported ? "补全缺失章节" : "导入这本书";
       }
-      function startProgress() {
-        const b = books.find((x) => x.id === selected) || books[0];
-        $("#p-title").textContent = `正在导入《${b.t}》`;
-        done = 0;
-        paused = false;
-        $("#pause").textContent = "暂停";
-        const tick = () => {
-          const rows = Array.from({ length: Math.min(b.ch, 14) }, (_, i) => {
-            const s =
-              i < done
-                ? i === 6 && b.id === 1
-                  ? ["bad", "未授权"]
-                  : ["ok", "已保存"]
-                : i === done
-                  ? paused
-                    ? ["wait", "已暂停"]
-                    : ["run", "正在读取…"]
-                  : ["wait", "等待"];
-            return `<div><span>${i === 0 ? "版权信息" : "Chapter " + i}</span><span class="${s[0]}">${s[1]}</span></div>`;
-          });
-          $("#chapters").innerHTML = rows.join("");
-          $("#bar").style.width = `${(done / b.ch) * 100}%`;
-          $("#p-count").textContent = `${done} / ${b.ch} 章`;
-          $("#p-eta").textContent = paused
-            ? "已暂停"
-            : `剩余约 ${Math.ceil(((b.ch - done) * 30) / 60)} 分钟 · 下一章 30 秒后`;
-        };
-        tick();
-        timer = setInterval(() => {
-          if (!paused && done < Math.min(b.ch, 14)) {
-            done++;
-            tick();
-          }
-        }, 900);
-        $("#pause").onclick = () => {
-          paused = !paused;
-          $("#pause").textContent = paused ? "继续" : "暂停";
-          tick();
-        };
-        $("#cancel").onclick = () => {
-          clearInterval(timer);
-          go("shelf");
-        };
+      function renderMarks() {
+        let last = "";
+        $("#marks").innerHTML = marks
+          .map((m, i) => {
+            const head =
+              m.ch !== last ? `<div class="chap">${(last = m.ch)}</div>` : "";
+            return (
+              head +
+              `<label class="mark" style="${m.done ? "opacity:.55" : ""}"><input type="checkbox" ${m.done ? "disabled" : "checked"} data-i="${i}" />
+      <div><q>${m.q}</q>${m.th ? `<div class="thought">想法：${m.th}</div>` : ""}${m.done ? '<div class="thought" style="border-color:#ccc">已导入</div>' : ""}</div></label>`
+            );
+          })
+          .join("");
+        count();
       }
-      document.addEventListener("click", (e) => {
-        const t = e.target.closest(
-          "[data-go],[data-close],[data-filter],.book",
-        );
-        if (!t) return;
-        if (t.dataset.close !== undefined) return go(null);
-        if (t.dataset.filter) {
-          filter = t.dataset.filter;
+      function count() {
+        const n = document.querySelectorAll("#marks input:checked").length;
+        $("#sel-count").textContent = `已选 ${n} 条`;
+        $("#import").textContent = `导入 ${n} 条到词句收藏`;
+        $("#import").disabled = !n;
+      }
+      document.addEventListener("change", (e) => {
+        if (e.target.id === "all")
           document
-            .querySelectorAll(".chip")
-            .forEach((c) => c.classList.toggle("on", c === t));
-          return renderBooks();
-        }
-        if (t.classList.contains("book")) {
-          selected = Number(t.dataset.id);
-          return renderBooks();
-        }
-        if (!t.disabled) go(t.dataset.go);
+            .querySelectorAll("#marks input:not(:disabled)")
+            .forEach((c) => (c.checked = e.target.checked));
+        count();
       });
-      $("#ack").onchange = (e) => ($("#ack-go").disabled = !e.target.checked);
-      const initial = new URLSearchParams(location.search).get("step");
-      go(initial);
+      $("#key").oninput = (e) =>
+        ($("#connect").disabled = !/^wrk-\w{4,}/.test(e.target.value));
+      $("#connect").onclick = () => go("shelf");
+      document.addEventListener("click", (e) => {
+        if (e.target.closest("[data-word]")) $("#pop").hidden = false;
+        const t = e.target.closest("[data-go]");
+        if (t && !t.disabled) {
+          e.preventDefault();
+          go(t.dataset.go);
+        }
+      });
+      go(new URLSearchParams(location.search).get("step") || "connect");
     </script>
   </body>
 </html>
