@@ -944,8 +944,24 @@ export class ReadingPages {
         const a = Math.max(start, f.start),
           z = Math.min(end, f.end),
           source = b.text.slice(a, z);
-        const render = (value, offset) => measure ? e(value)
-          : b.type === "code" ? this.r.highlight(value) : this.words(value, offset, b.id);
+        const render = (value, offset) => {
+          if (measure) return e(value);
+          const words = (text, at) =>
+            b.type === "code" ? this.r.highlight(text) : this.words(text, at, b.id);
+          const className = this.r.plainSourceClass;
+          if (!className) return words(value, offset);
+          let cursor = 0;
+          let marked = "";
+          for (const range of this.plainSourceRanges.get(b.id) || []) {
+            const start = Math.max(0, range.start - offset);
+            const end = Math.min(value.length, range.end - offset);
+            if (start >= end) continue;
+            marked += words(value.slice(cursor, start), offset + cursor);
+            marked += `<span class="${e(className)}">${this.r.highlight(value.slice(start, end))}</span>`;
+            cursor = end;
+          }
+          return marked + words(value.slice(cursor), offset + cursor);
+        };
         const styles = this.inlineStyles.get(b.id) || [];
         const objects = this.inlineObjects.get(b.id) || [];
         const rendered = styles.length || objects.length

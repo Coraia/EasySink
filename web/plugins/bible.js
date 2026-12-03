@@ -6,6 +6,10 @@ import { bibleReferences } from "./bible-reference.js";
 const versionKey = "bible-version";
 const highlightName = "bible-reference";
 
+function hasCustomHighlights() {
+  return Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
+}
+
 function rects(citation) {
   return citation.ranges.flatMap((r) => [...r.getClientRects()]);
 }
@@ -22,7 +26,7 @@ function mountPassage(pop, cardScope, body, refs) {
     body.textContent = "正在加载经文…";
     body.scrollTop = 0;
     try {
-      const passages = await Promise.all(
+      const results = await Promise.allSettled(
         refs.map((ref) => {
           const params = new URLSearchParams({
             version: version.id,
@@ -35,18 +39,36 @@ function mountPassage(pop, cardScope, body, refs) {
         }),
       );
       if (signal.aborted) return;
-      const labels = passages.map(({ book_label }, i) => {
-        const { chapter, first, last } = refs[i];
+      const passages = results.flatMap((result, i) =>
+        result.status === "fulfilled"
+          ? [{ passage: result.value, ref: refs[i] }]
+          : [],
+      );
+      if (!passages.length) {
+        const errors = results.map((result) => result.reason);
+        throw (
+          errors.find((error) => error.code === "version_unavailable") ??
+          errors.find((error) => error.code !== "verse_not_found") ??
+          errors[0]
+        );
+      }
+      const multiChapter =
+        new Set(passages.map(({ ref }) => ref.chapter)).size > 1;
+      const labels = passages.map(({ passage: { book_label }, ref }, i) => {
+        const { chapter, first, last } = ref;
         return `${i === 0 ? book_label + " " : ""}${chapter}:${first}${last === first ? "" : "–" + last}`;
       });
       $("h3", pop).textContent = labels.join("；");
       body.replaceChildren(
-        ...passages.flatMap((passage, i) => {
+        ...passages.flatMap(({ passage, ref }) => {
           const lines = passage.verses.map(({ start, end, text }) => {
             const line = document.createElement("p");
             line.className = "meaning";
             const number = document.createElement("strong");
-            number.textContent = start === end ? start : `${start}–${end}`;
+            const verse = start === end ? start : `${start}–${end}`;
+            number.textContent = multiChapter
+              ? `${ref.chapter}:${verse}`
+              : verse;
             line.append(number, " ", text);
             return line;
           });
@@ -56,7 +78,7 @@ function mountPassage(pop, cardScope, body, refs) {
             missing.textContent =
               "此译本缺少经文节次：" +
               passage.missing_verses
-                .map((verse) => refs[i].chapter + ":" + verse)
+                .map((verse) => ref.chapter + ":" + verse)
                 .join("、");
             lines.push(missing);
           }
@@ -98,7 +120,7 @@ function mountReader(r) {
   const marks = new Map();
   const layer = document.createElement("div");
   layer.className = "bible-references";
-  const highlight = globalThis.CSS?.highlights && globalThis.Highlight;
+  const highlight = hasCustomHighlights();
   document.body.append(layer);
   let frame;
   let visible = new Set();
@@ -185,9 +207,7 @@ function mountReader(r) {
       if (marks.has(citation)) continue;
       const mark = document.createElement("button");
       mark.type = "button";
-      mark.className = highlight
-        ? "bible-reference-button"
-        : "bible-reference-button bible-reference-fallback";
+      mark.className = "bible-reference-button";
       mark.setAttribute("aria-label", "查看经文 " + citation.text);
       mark.addEventListener("click", () => open(mark, citation));
       marks.set(citation, mark);
@@ -251,6 +271,7 @@ export function install(ctx) {
   let disposeReader;
   const unprepare = ctx.hook("prepare-reading", (r) => {
     const index = new Map();
+    if (!hasCustomHighlights()) r.plainSourceClass = "bible-reference-fallback";
     r.plainSourceRanges = (block) => {
       const cached = index.get(block.id);
       if (cached?.text === block.text) return cached.citations;

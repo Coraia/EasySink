@@ -81,13 +81,7 @@ for (const row of books.trim().split("\n")) {
       for (const prefix of [ordinal, ["", "I", "II", "III"][ordinal]]) {
         const key = prefix + title;
         aliases.set(key.toLowerCase(), id);
-        patterns.push(
-          prefix +
-            "\\.?(?:" +
-            (prefix === ordinal ? "\\s*" : "\\s+") +
-            ")" +
-            title,
-        );
+        patterns.push(prefix + "\\.?\\s*" + title);
       }
     } else {
       aliases.set(name.replace(/\s/g, "").toLowerCase(), id);

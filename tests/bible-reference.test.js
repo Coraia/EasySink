@@ -48,8 +48,32 @@ test("ignores dates, plain numbers, non-Bible titles and malformed references", 
     "Rom. 5:21–6:3",
     "Rom. vv. 3; John 3:1760",
     "https://example.com/Rom.5:12",
+    "I",
   ])
     assert.deepEqual(compact(text), [], text);
+});
+
+test("recognizes compact Roman book prefixes without treating I as a citation", () => {
+  assert.deepEqual(
+    compact(
+      "IJohn 4:2,3; IIJohn 1:9; IIIJohn 1:2; IICor 5:17; IPet. 5:2; IPet.5:2,3",
+    ),
+    [
+      ["IJohn 4:2", "1John", 4, 2, 2],
+      ["3", "1John", 4, 3, 3],
+      ["IIJohn 1:9", "2John", 1, 9, 9],
+      ["IIIJohn 1:2", "3John", 1, 2, 2],
+      ["IICor 5:17", "2Cor", 5, 17, 17],
+      ["IPet. 5:2", "1Pet", 5, 2, 2],
+      ["IPet.5:2", "1Pet", 5, 2, 2],
+      ["3", "1Pet", 5, 3, 3],
+    ],
+  );
+  assert.deepEqual(compact("I John 4:2; 1John 4:2. I saw John 3:16."), [
+    ["I John 4:2", "1John", 4, 2, 2],
+    ["1John 4:2", "1John", 4, 2, 2],
+    ["John 3:16", "John", 3, 16, 16],
+  ]);
 });
 
 test("groups inherited passages into one citation but leaves explicit books separate", () => {
