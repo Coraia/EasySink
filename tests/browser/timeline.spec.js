@@ -91,10 +91,30 @@ test("EPUB timeline requires consent, jumps across chapters, and respects rewind
   expect(requests.length).toBe(2);
   expect(JSON.stringify(requests)).not.toContain("very much she admired");
   await screenshot(page, "novel-timeline");
+  const zoom = page.locator(".tl-zoom output");
+  const fit = page.getByRole("button", { name: "适应画面" });
+  await page.locator(".tl-scroll").hover();
+  await page.mouse.wheel(0, -120);
+  await expect(zoom).toHaveText("100%");
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect(zoom).toHaveText("118%");
+  await fit.click();
   await page.getByRole("button", { name: "人物关系", exact: true }).click();
   await expect(page.locator(".tl-node")).toHaveCount(4);
   await expect(page.locator(".tl-link")).toHaveCount(1);
   await screenshot(page, "novel-graph");
+  const node = page.locator(".tl-node").first();
+  const start = await node.boundingBox();
+  await page.locator(".tl-canvas").hover();
+  await page.mouse.wheel(120, 0);
+  await expect
+    .poll(async () => Math.round((await node.boundingBox()).x - start.x))
+    .toBe(-120);
+  await expect(zoom).toHaveText("100%");
+  await page.mouse.wheel(0, -120);
+  await expect(zoom).toHaveText("113%");
   await page.getByRole("button", { name: "年表", exact: true }).click();
   await page
     .locator(".tl-event")
@@ -128,6 +148,11 @@ test("CUV EPUB preserves relative ages, merges cross-book evidence, and supports
   await expect(page.locator(".tl-event").first()).toBeVisible({
     timeout: 20000,
   });
+  await page.locator("[data-field=book]").selectOption("Luke");
+  const lukeEvent = page.locator(".tl-event");
+  await expect(lukeEvent).toHaveCount(1);
+  const sourceCell = await page.locator("[data-row] > div").first().boundingBox();
+  expect((await lukeEvent.boundingBox()).x).toBeGreaterThan(sourceCell.x);
   await page.locator("[data-field=book]").selectOption("Gen");
   await expect(page.locator(".tl-index")).toContainText("七十五岁");
   await page

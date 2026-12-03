@@ -397,9 +397,26 @@ export function install(ctx) {
       board,
       "wheel",
       (event) => {
-        if (!graphView) return;
+        const { deltaX, deltaY, deltaMode, ctrlKey, shiftKey } = event;
+        const factor = deltaY < 0 ? 1.13 : 1 / 1.13;
+        if (!graphView) {
+          if (!ctrlKey || !deltaY || !board.querySelector(".tl-grid")) return;
+          event.preventDefault();
+          zoom(factor);
+          return;
+        }
+        if (!deltaX && !deltaY) return;
         event.preventDefault();
-        zoom(event.deltaY < 0 ? 1.13 : 1 / 1.13, point(event));
+        if (!ctrlKey && (shiftKey || Math.abs(deltaX) > Math.abs(deltaY))) {
+          const unit =
+            deltaMode === 1 ? 16 : deltaMode === 2 ? board.clientWidth : 1;
+          const svg = board.querySelector("svg");
+          const scale = svg.getScreenCTM().a;
+          graphView.camera.x -= ((deltaX || deltaY) * unit) / scale;
+          graphView.draw(board);
+        } else if (deltaY) {
+          zoom(factor, point(event));
+        }
       },
       { passive: false },
     );

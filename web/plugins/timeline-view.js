@@ -101,7 +101,7 @@ export function timeline(model, selected, height) {
         `<button type="button" data-index="${safe(item)}" title="${e(item.title)}"><strong>${e(reference(item.evidence[0]))}</strong><small>${e(item.time || "原文顺序")}</small></button>`,
     )
     .join("")}</div>
-    <div class="tl-scroll"><div class="tl-grid" style="--lanes:${people.length};--row:${height}px">
+    <div class="tl-scroll"><div class="tl-grid${people.length ? "" : " tl-no-lanes"}" style="--lanes:${people.length};--row:${height}px">
       <div class="tl-row tl-lanes"><b>原文位置</b>${people
         .map(
           (p) =>

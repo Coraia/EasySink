@@ -176,6 +176,9 @@
   min-height: var(--row);
   border-bottom: 1px solid var(--tl-line);
 }
+.tl-no-lanes .tl-row {
+  grid-template-columns: 132px minmax(330px, 1fr);
+}
 .tl-row > div:first-child,
 .tl-row > b {
   align-content: center;
