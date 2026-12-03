@@ -183,12 +183,12 @@ test("an inherited Bible citation replaces the xi vocabulary gloss with one scri
       "马太福音 10:15；11:20–24",
     );
     await expect(scripture.locator(".bible-verses strong")).toHaveText([
-      "15",
-      "20",
-      "21",
-      "22",
-      "23",
-      "24",
+      "10:15",
+      "11:20",
+      "11:21",
+      "11:22",
+      "11:23",
+      "11:24",
     ]);
     await expect(wordCard).toHaveCount(0);
   } finally {
@@ -196,4 +196,61 @@ test("an inherited Bible citation replaces the xi vocabulary gloss with one scri
   }
   await expect(xiGloss.locator(".gloss")).toBeVisible();
   expect(await references(page)).toBe(0);
+});
+
+async function withBibleDocument(page, request, text, check) {
+  await readerDefaults(page);
+  await expect(
+    await request.patch("/api/profile", { data: { density: 0 } }),
+  ).toBeOK();
+  const post = await request.post("/api/documents", {
+    data: { title: "Bible citation follow-ups", text },
+  });
+  await expect(post).toBeOK();
+  const { id } = await post.json();
+  const enable = (enabled) =>
+    request.patch("/api/plugins/bible", { data: { enabled } });
+  await expect(await enable(true)).toBeOK();
+  try {
+    await page.goto("/#/read/" + id);
+    await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+    await check();
+  } finally {
+    await expect(await enable(false)).toBeOK();
+  }
+}
+
+test("scripture cards label cross-chapter verses and keep successful segments", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "John 3:13; 6:62. John 3:16-18. Gal. 4:4; 9:5. Gal. 9:5; 10:1.",
+    async () => {
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      const heading = card.getByRole("heading");
+      const body = card.getByRole("region", { name: "经文正文" });
+      const numbers = body.locator("strong");
+      const close = card.getByRole("button", { name: "关闭经文" });
+      await clickCitation(page, "John 3:13");
+      await expect(heading).toHaveText("约翰福音 3:13；6:62");
+      await expect(numbers).toHaveText(["3:13", "6:62"]);
+      await close.click();
+      await clickCitation(page, "John 3:16-18");
+      await expect(numbers).toHaveText(["16", "17", "18"]);
+      await close.click();
+      await clickCitation(page, "Gal. 4:4");
+      await expect(heading).toHaveText("加拉太书 4:4");
+      await expect(numbers).toHaveText(["4"]);
+      await expect(body).toContainText("及至时候满足");
+      await expect(body).not.toContainText("未找到");
+      await close.click();
+      await clickCitation(page, "Gal. 9:5");
+      await expect(body).toHaveText("该译本未找到所引经文。");
+      await card.getByLabel("译本").selectOption("cnv");
+      await expect(body).toHaveText("新译本正文需授权后提供。");
+    },
+  );
 });

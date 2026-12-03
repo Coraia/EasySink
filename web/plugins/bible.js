@@ -22,7 +22,7 @@ function mountPassage(pop, cardScope, body, refs) {
     body.textContent = "正在加载经文…";
     body.scrollTop = 0;
     try {
-      const passages = await Promise.all(
+      const results = await Promise.allSettled(
         refs.map((ref) => {
           const params = new URLSearchParams({
             version: version.id,
@@ -35,18 +35,36 @@ function mountPassage(pop, cardScope, body, refs) {
         }),
       );
       if (signal.aborted) return;
-      const labels = passages.map(({ book_label }, i) => {
-        const { chapter, first, last } = refs[i];
+      const passages = results.flatMap((result, i) =>
+        result.status === "fulfilled"
+          ? [{ passage: result.value, ref: refs[i] }]
+          : [],
+      );
+      if (!passages.length) {
+        const errors = results.map((result) => result.reason);
+        throw (
+          errors.find((error) => error.code === "version_unavailable") ??
+          errors.find((error) => error.code !== "verse_not_found") ??
+          errors[0]
+        );
+      }
+      const multiChapter =
+        new Set(passages.map(({ ref }) => ref.chapter)).size > 1;
+      const labels = passages.map(({ passage: { book_label }, ref }, i) => {
+        const { chapter, first, last } = ref;
         return `${i === 0 ? book_label + " " : ""}${chapter}:${first}${last === first ? "" : "–" + last}`;
       });
       $("h3", pop).textContent = labels.join("；");
       body.replaceChildren(
-        ...passages.flatMap((passage, i) => {
+        ...passages.flatMap(({ passage, ref }) => {
           const lines = passage.verses.map(({ start, end, text }) => {
             const line = document.createElement("p");
             line.className = "meaning";
             const number = document.createElement("strong");
-            number.textContent = start === end ? start : `${start}–${end}`;
+            const verse = start === end ? start : `${start}–${end}`;
+            number.textContent = multiChapter
+              ? `${ref.chapter}:${verse}`
+              : verse;
             line.append(number, " ", text);
             return line;
           });
@@ -56,7 +74,7 @@ function mountPassage(pop, cardScope, body, refs) {
             missing.textContent =
               "此译本缺少经文节次：" +
               passage.missing_verses
-                .map((verse) => refs[i].chapter + ":" + verse)
+                .map((verse) => ref.chapter + ":" + verse)
                 .join("、");
             lines.push(missing);
           }
