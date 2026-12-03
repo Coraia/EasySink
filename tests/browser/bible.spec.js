@@ -254,3 +254,68 @@ test("scripture cards label cross-chapter verses and keep successful segments", 
     },
   );
 });
+
+test("Bible citations use a thin solid underline without selection fill", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "For example, John 3:16.",
+    async () => {
+      await expect.poll(() => references(page)).toBe(1);
+      const styles = await page.evaluate(() => {
+        const rules = Array.from(document.styleSheets).flatMap((sheet) =>
+          Array.from(sheet.cssRules),
+        );
+        const style = (selector) =>
+          rules.find((rule) => rule.selectorText === selector).style;
+        const citation = style("::highlight(bible-reference)");
+        return {
+          color: citation.color,
+          line: citation.textDecorationLine,
+          type: citation.textDecorationStyle,
+          thickness: citation.textDecorationThickness,
+          offset: citation.textUnderlineOffset,
+          fill: citation.backgroundColor,
+          selectionFill: style("::highlight(reader-selection)").backgroundColor,
+        };
+      });
+      expect(styles).toEqual({
+        color: "var(--accent)",
+        line: "underline",
+        type: "solid",
+        thickness: "1px",
+        offset: "3px",
+        fill: "",
+        selectionFill: "var(--accent-soft)",
+      });
+
+      await page.addInitScript(() => {
+        Object.defineProperty(CSS, "highlights", { value: undefined });
+      });
+      await page.reload();
+      const fallback = page.locator(".bible-reference-fallback");
+      await expect(fallback).toHaveText("John 3:16");
+      const accent = await fallback.evaluate((el) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--accent)";
+        el.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(fallback).toHaveCSS("color", accent);
+      await expect(fallback).toHaveCSS("text-decoration-line", "underline");
+      await expect(fallback).toHaveCSS("text-decoration-style", "solid");
+      await expect(fallback).toHaveCSS("text-decoration-thickness", "1px");
+      await expect(fallback).toHaveCSS("text-underline-offset", "3px");
+      await expect(fallback).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await fallback.click();
+      await expect(
+        page.getByRole("dialog", { name: "圣经经文" }).getByRole("heading"),
+      ).toHaveText("约翰福音 3:16");
+    },
+  );
+});

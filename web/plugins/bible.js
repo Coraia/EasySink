@@ -6,6 +6,10 @@ import { bibleReferences } from "./bible-reference.js";
 const versionKey = "bible-version";
 const highlightName = "bible-reference";
 
+function hasCustomHighlights() {
+  return Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
+}
+
 function rects(citation) {
   return citation.ranges.flatMap((r) => [...r.getClientRects()]);
 }
@@ -116,7 +120,7 @@ function mountReader(r) {
   const marks = new Map();
   const layer = document.createElement("div");
   layer.className = "bible-references";
-  const highlight = globalThis.CSS?.highlights && globalThis.Highlight;
+  const highlight = hasCustomHighlights();
   document.body.append(layer);
   let frame;
   let visible = new Set();
@@ -203,9 +207,7 @@ function mountReader(r) {
       if (marks.has(citation)) continue;
       const mark = document.createElement("button");
       mark.type = "button";
-      mark.className = highlight
-        ? "bible-reference-button"
-        : "bible-reference-button bible-reference-fallback";
+      mark.className = "bible-reference-button";
       mark.setAttribute("aria-label", "查看经文 " + citation.text);
       mark.addEventListener("click", () => open(mark, citation));
       marks.set(citation, mark);
@@ -269,6 +271,7 @@ export function install(ctx) {
   let disposeReader;
   const unprepare = ctx.hook("prepare-reading", (r) => {
     const index = new Map();
+    if (!hasCustomHighlights()) r.plainSourceClass = "bible-reference-fallback";
     r.plainSourceRanges = (block) => {
       const cached = index.get(block.id);
       if (cached?.text === block.text) return cached.citations;

@@ -3919,10 +3919,20 @@ dialog.ai-reading-dialog[open] {
 @media (pointer:coarse) { .annotation-pop button { min-height:44px; } }
 .annotation-pop .word-card-title h3 { line-height:1.2; }
 .annotation-pop[data-annotation-source="dictionary"] > .meta { display:none; }
-::highlight(bible-reference) { color: var(--accent); background-color: var(--accent-soft); text-decoration: underline; }
+::highlight(bible-reference) {
+  color: var(--accent);
+  text-decoration: underline solid;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
 .bible-reference-button { position:fixed; z-index:2; pointer-events:none; border:0; background:none; padding:0; border-radius:0; }
 .bible-reference-button:focus-visible { outline:2px solid var(--accent); }
-.bible-reference-fallback { border-bottom:1px solid var(--accent); }
+.bible-reference-fallback {
+  color: var(--accent);
+  text-decoration: underline solid;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
 .bible-version { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .annotation-pop[data-annotation-source="bible"] { display:flex; flex-direction:column; overflow:hidden; }
 .annotation-pop[data-annotation-source="bible"] > :not(.bible-verses) { flex:none; }
