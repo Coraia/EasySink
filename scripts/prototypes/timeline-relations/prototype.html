@@ -1,0 +1,1244 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>EasySink · 年表与人物关系原型</title>
+    <style>
+      :root {
+        --bg: #f5f4ef;
+        --paper: #fffefa;
+        --surface: #efeee7;
+        --ink: #282f2a;
+        --muted: #626c62;
+        --line: #dedfd5;
+        --accent: #315c49;
+        --soft: #e7ede2;
+        --linked: #f5dfaa;
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      a {
+        -webkit-tap-highlight-color: transparent;
+      }
+      button,
+      select {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 10px;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      blockquote {
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-height: 60px;
+        padding: 10px 32px;
+        border-bottom: 1px solid var(--line);
+        background: var(--paper);
+      }
+      .brand,
+      .demo,
+      .reader-head,
+      .panel-head,
+      .tabs,
+      .progress,
+      .card-head,
+      .card-foot,
+      .reader-foot,
+      .graph-top,
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .logo {
+        display: grid;
+        place-items: center;
+        width: 31px;
+        height: 31px;
+        border-radius: 9px;
+        color: white;
+        background: var(--accent);
+      }
+      .brand strong {
+        font-size: 16px;
+      }
+      .divider {
+        height: 18px;
+        width: 1px;
+        background: var(--line);
+      }
+      .demo,
+      .quiet {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .badge,
+      .source-chip {
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 2px 8px;
+        white-space: nowrap;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: minmax(320px, 0.72fr) minmax(0, 1.35fr);
+        gap: 18px;
+        max-width: 1570px;
+        margin: auto;
+        padding: 24px 28px;
+      }
+      .reader,
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+        background: var(--paper);
+        box-shadow: 0 12px 36px #293b290c;
+      }
+      .reader {
+        display: flex;
+        flex-direction: column;
+        min-height: 760px;
+      }
+      .reader-head,
+      .reader-foot {
+        justify-content: space-between;
+        padding: 15px 22px;
+        background: #fcfbf6;
+      }
+      .reader-head {
+        border-bottom: 1px solid var(--line);
+      }
+      .reader-foot {
+        border-top: 1px solid var(--line);
+        margin-top: auto;
+      }
+      .reader-head button[aria-expanded="true"] {
+        background: var(--soft);
+        color: var(--accent);
+      }
+      .reader-tools {
+        padding: 11px 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      .reader-tools button {
+        color: var(--accent);
+      }
+      .reading {
+        padding: 34px clamp(25px, 4vw, 58px);
+        color: #30362f;
+      }
+      .book-title {
+        font:
+          italic 15px/1.5 Georgia,
+          serif;
+        color: var(--muted);
+      }
+      .reading h2 {
+        font:
+          normal 32px/1.25 Georgia,
+          serif;
+        margin: 6px 0 23px;
+      }
+      .reading p:not(.book-title) {
+        font:
+          17px/1.8 Georgia,
+          serif;
+        margin: 0 0 17px;
+      }
+      .reading .marked {
+        background: linear-gradient(transparent 65%, var(--linked) 65%);
+        border-radius: 2px;
+      }
+      .panel-head {
+        justify-content: space-between;
+        align-items: flex-start;
+        padding: 22px 24px 14px;
+      }
+      .kicker {
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 3px;
+      }
+      .panel h1 {
+        font-size: 26px;
+        line-height: 1.22;
+        letter-spacing: 0.02em;
+      }
+      .close {
+        border: none;
+        background: transparent;
+        font-size: 20px;
+        line-height: 1;
+        padding: 5px 8px;
+        color: var(--muted);
+      }
+      .tabs {
+        padding: 0 24px;
+        gap: 5px;
+        border-bottom: 1px solid var(--line);
+      }
+      .tab {
+        background: transparent;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 5px 5px 0 0;
+        color: var(--muted);
+        padding: 9px 13px 10px;
+      }
+      .tab[aria-pressed="true"] {
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+        font-weight: 700;
+        background: var(--soft);
+      }
+      .panel-body {
+        padding: 15px 20px 20px;
+      }
+      .progress {
+        color: var(--accent);
+        background: var(--soft);
+        border: 1px solid #d8e3d4;
+        border-radius: 9px;
+        padding: 8px 11px;
+        margin-bottom: 15px;
+        font-size: 12px;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+      }
+      .progress span:last-child {
+        color: #465b4d;
+      }
+      .content {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(210px, 0.51fr);
+        gap: 13px;
+        align-items: start;
+      }
+      .board,
+      .details {
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        background: var(--paper);
+      }
+      .board {
+        overflow: hidden;
+      }
+      .board-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 13px;
+        background: #faf9f4;
+        border-bottom: 1px solid var(--line);
+      }
+      .board-title h2 {
+        font-size: 14px;
+      }
+      .timeline {
+        --lanes: repeat(var(--lane-count), minmax(25px, 32px));
+        padding: 0 9px;
+      }
+      .timeline-row {
+        display: grid;
+        grid-template-columns: clamp(48px, 6.4vw, 76px) var(--lanes) minmax(
+            0,
+            1fr
+          );
+        align-items: stretch;
+      }
+      .lane-head {
+        font-size: 11px;
+        color: var(--muted);
+        min-height: 39px;
+        text-align: center;
+        align-items: stretch;
+        border-bottom: 1px solid var(--line);
+      }
+      .lane-head span {
+        display: grid;
+        place-items: center;
+      }
+      .lane-label {
+        font-weight: 700;
+        color: var(--tone);
+      }
+      .event-row {
+        min-height: 62px;
+        border-bottom: 1px solid #edeee8;
+      }
+      .stamp {
+        padding: 10px 2px;
+        align-self: center;
+        line-height: 1.36;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .stamp b {
+        font-size: 12px;
+        color: var(--ink);
+        font-weight: 600;
+        display: block;
+      }
+      .lane {
+        position: relative;
+        display: grid;
+        place-items: center;
+      }
+      .lane:before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        border-left: 1px solid var(--tone);
+        opacity: 0.24;
+      }
+      .pin {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--tone);
+        z-index: 1;
+        box-shadow: 0 0 0 2px var(--paper);
+      }
+      .event {
+        align-self: center;
+        text-align: left;
+        border-color: transparent;
+        background: transparent;
+        margin: 4px 0 4px 3px;
+        padding: 5px 7px;
+        font-size: 13px;
+        font-weight: 650;
+        line-height: 1.35;
+      }
+      .event small {
+        color: var(--muted);
+        display: block;
+        font-size: 11px;
+        margin-top: 3px;
+        font-weight: 400;
+      }
+      .event.on,
+      .edge-button.on {
+        border-color: #c1d0bd;
+        background: var(--soft);
+        color: var(--accent);
+      }
+      .cut {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        border-top: 1px dashed #a7bba8;
+        color: var(--accent);
+        padding: 9px 5px;
+        margin-top: 5px;
+        font-size: 12px;
+      }
+      .details {
+        padding: 12px;
+        background: #fcfbf6;
+      }
+      .card-head {
+        justify-content: space-between;
+        gap: 4px;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 650;
+      }
+      .details h2 {
+        font-size: 17px;
+        line-height: 1.36;
+        margin: 7px 0;
+      }
+      .summary {
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 12px;
+      }
+      .quote {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 3px solid #b9cbb5;
+        border-radius: 5px;
+        padding: 10px;
+        margin: 7px 0 10px;
+        font:
+          italic 15px/1.55 Georgia,
+          serif;
+        overflow-wrap: anywhere;
+      }
+      .card-foot {
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .jump {
+        white-space: nowrap;
+        text-decoration: none;
+        border-radius: 7px;
+        background: var(--accent);
+        color: white;
+        padding: 5px 8px;
+        font-weight: 650;
+      }
+      .empty-detail {
+        padding: 8px 3px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .graph-canvas {
+        width: 100%;
+        display: block;
+        height: auto;
+        background:
+          radial-gradient(#c2cbbd80 1px, transparent 1px) 0 0/15px 15px,
+          #fafbf6;
+      }
+      .graph-canvas [role="button"] {
+        cursor: pointer;
+      }
+      .node rect {
+        fill: #fffefa;
+        stroke: var(--tone);
+        stroke-width: 1.4;
+      }
+      .node.active rect,
+      .node:hover rect,
+      .node:focus-visible rect {
+        fill: #e7ede2;
+        stroke-width: 2.6;
+      }
+      .node text {
+        fill: var(--ink);
+        font-weight: 700;
+        font-size: 18px;
+        text-anchor: middle;
+      }
+      .node text:last-child {
+        fill: var(--muted);
+        font-weight: 400;
+        font-size: 12px;
+      }
+      .edge line {
+        stroke: #718776;
+        stroke-width: 2;
+      }
+      .edge.interaction line {
+        stroke: #a4794f;
+        stroke-dasharray: 5 4;
+      }
+      .edge text {
+        font-size: 15px;
+        text-anchor: middle;
+        fill: #46574a;
+        paint-order: stroke;
+        stroke: #fafbf6;
+        stroke-width: 5px;
+      }
+      .edge.active line,
+      .edge:hover line,
+      .edge:focus-visible line {
+        stroke: var(--accent);
+        stroke-width: 4;
+      }
+      .edge.active text {
+        fill: var(--accent);
+        font-weight: 700;
+      }
+      .edge .hit {
+        stroke: transparent !important;
+        stroke-width: 30px !important;
+      }
+      .graph-list {
+        padding: 10px 11px;
+        border-top: 1px solid var(--line);
+      }
+      .legend {
+        color: var(--muted);
+        font-size: 11px;
+        gap: 10px;
+        margin-bottom: 7px;
+        flex-wrap: wrap;
+      }
+      .key {
+        display: inline-block;
+        width: 15px;
+        border-top: 2px solid #718776;
+        vertical-align: middle;
+        margin-right: 5px;
+      }
+      .key.dashed {
+        border-top: 2px dashed #a4794f;
+      }
+      .edge-button {
+        font-size: 11px;
+        padding: 3px 6px;
+        margin: 0 3px 4px 0;
+      }
+      .footnote {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      @media (max-width: 1150px) {
+        .content {
+          grid-template-columns: 1fr;
+        }
+        .reader {
+          min-height: 0;
+        }
+        .details {
+          min-width: 0;
+        }
+      }
+      @media (max-width: 800px) {
+        .shell {
+          grid-template-columns: 1fr;
+          padding: 14px 12px;
+        }
+        .top {
+          padding: 8px 12px;
+        }
+        .brand .badge,
+        .brand .divider {
+          display: none;
+        }
+        .panel-body {
+          padding: 10px;
+        }
+        .panel-head {
+          padding: 16px 13px;
+        }
+        .tabs {
+          padding: 0 13px;
+        }
+        .reading {
+          padding: 23px;
+        }
+        .demo {
+          gap: 5px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"
+          ><svg
+            width="19"
+            height="19"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path
+              d="M12 6c-2.5-2-6-2.5-9-1.5v13c3-1 6.5-.5 9 1.5 2.5-2 6-2.5 9-1.5v-13c-3-1-6.5-.5-9 1.5Zm0 0v13"
+            /></svg
+        ></span>
+        <strong>EasySink</strong><span class="divider"></span
+        ><span class="badge quiet">交互原型 · 方案待确认</span>
+      </div>
+      <div class="demo">
+        <label for="position">模拟进度</label>
+        <select id="position">
+          <option value="1">读完第 1 章</option>
+          <option value="2">读完第 2 章</option>
+          <option value="3" selected>读完第 3 章</option>
+          <option value="4">读完第 4 章</option>
+        </select>
+      </div>
+    </header>
+    <main class="shell" id="workspace">
+      <section class="reader" aria-label="示例阅读器">
+        <header class="reader-head">
+          <strong>傲慢与偏见</strong>
+          <button
+            id="more"
+            type="button"
+            aria-expanded="false"
+            aria-controls="reader-tools"
+          >
+            ··· 更多
+          </button>
+        </header>
+        <div class="reader-tools" id="reader-tools" hidden>
+          <button id="open" type="button" aria-controls="panel">
+            年表与人物关系 →
+          </button>
+        </div>
+        <article class="reading" id="reading" lang="en"></article>
+        <footer class="reader-foot">
+          <span class="quiet" id="reading-chapter"></span
+          ><button type="button" id="return" hidden>← 回到刚才</button
+          ><span class="quiet">公版原文 · 精选摘录</span>
+        </footer>
+      </section>
+      <section class="panel" id="panel" aria-labelledby="panel-title">
+        <header class="panel-head">
+          <div>
+            <p class="kicker">阅读工具 / 当前书籍</p>
+            <h1 id="panel-title">年表与人物关系</h1>
+          </div>
+          <button
+            class="close"
+            type="button"
+            id="close-panel"
+            aria-label="关闭插件面板"
+          >
+            ×
+          </button>
+        </header>
+        <nav class="tabs" aria-label="插件视图">
+          <button
+            class="tab"
+            type="button"
+            id="timeline-tab"
+            aria-pressed="true"
+            aria-controls="board"
+          >
+            年表
+          </button>
+          <button
+            class="tab"
+            type="button"
+            id="graph-tab"
+            aria-pressed="false"
+            aria-controls="board"
+          >
+            人物关系
+          </button>
+        </nav>
+        <div class="panel-body">
+          <p class="progress" role="status">
+            <b>防剧透已开启</b><span id="cutoff"></span>
+          </p>
+          <div class="content">
+            <section class="board" id="board" aria-label="当前视图"></section>
+            <aside class="details" id="details" aria-label="详情"></aside>
+          </div>
+          <p class="footnote">
+            《傲慢与偏见》 · Jane Austen ／ 方案演示使用手工标注，不调用 AI
+          </p>
+        </div>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const sources = {
+        p1a: [
+          1,
+          "“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”",
+        ],
+        p1b: [
+          1,
+          "But consider your daughters. Only think what an establishment it would be for one of them.",
+        ],
+        p1c: [
+          1,
+          "I dare say Mr. Bingley will be very glad to see you; and I will send a few lines by you to assure him of my hearty consent to his marrying which ever he chooses of the girls; though I must throw in a good word for my little Lizzy.",
+        ],
+        p2a: [
+          2,
+          "Mr. Bennet was among the earliest of those who waited on Mr. Bingley. He had always intended to visit him, though to the last always assuring his wife that he should not go; and till the evening after the visit was paid, she had no knowledge of it.",
+        ],
+        p3a: [
+          3,
+          "His brother-in-law, Mr. Hurst, merely looked the gentleman; but his friend Mr. Darcy soon drew the attention of the room by his fine, tall person, handsome features, noble mien;",
+        ],
+        p3b: [
+          3,
+          "“You are dancing with the only handsome girl in the room,” said Mr. Darcy, looking at the eldest Miss Bennet.",
+        ],
+        p3c: [
+          3,
+          "But there is one of her sisters sitting down just behind you, who is very pretty, and I dare say, very agreeable. Do let me ask my partner to introduce you.",
+        ],
+        p3d: [
+          3,
+          "“Which do you mean?” and turning round, he looked for a moment at Elizabeth, till catching her eye, he withdrew his own and coldly said, “She is tolerable; but not handsome enough to tempt me;",
+        ],
+        p3e: [
+          3,
+          "The evening altogether passed off pleasantly to the whole family. Mrs. Bennet had seen her eldest daughter much admired by the Netherfield party. Mr. Bingley had danced with her twice, and she had been distinguished by his sisters. Jane was as much gratified by this, as her mother could be, though in a quieter way. Elizabeth felt Jane’s pleasure.",
+        ],
+        p4a: [
+          4,
+          "When Jane and Elizabeth were alone, the former, who had been cautious in her praise of Mr. Bingley before, expressed to her sister how very much she admired him.",
+        ],
+      };
+      const people = {
+        mr: {
+          name: "班纳特先生",
+          full: "Mr. Bennet",
+          tone: "#71634f",
+          x: 85,
+          y: 65,
+          src: "p1a",
+          summary: "班纳特家的父亲。妻子告诉他内瑟菲尔德庄园已租出。",
+        },
+        mrs: {
+          name: "班纳特太太",
+          full: "Mrs. Bennet",
+          tone: "#71634f",
+          x: 85,
+          y: 235,
+          src: "p1a",
+          summary: "班纳特家的母亲。她得知新租客的消息后，立刻告诉丈夫。",
+        },
+        liz: {
+          name: "伊丽莎白",
+          full: "Elizabeth",
+          tone: "#436b58",
+          x: 300,
+          y: 65,
+          src: "p1c",
+          summary: "班纳特家的女儿，父亲称她为 Lizzy。",
+        },
+        jane: {
+          name: "简",
+          full: "Jane",
+          tone: "#926948",
+          x: 300,
+          y: 235,
+          src: "p3e",
+          summary: "班纳特家的长女。宾利先生在舞会上与她跳了两次舞。",
+        },
+        bing: {
+          name: "宾利",
+          full: "Bingley",
+          tone: "#4a6a83",
+          x: 515,
+          y: 235,
+          src: "p2a",
+          summary: "班纳特先生很早就前去拜访的人。",
+        },
+        darcy: {
+          name: "达西",
+          full: "Darcy",
+          tone: "#79658b",
+          x: 515,
+          y: 65,
+          src: "p3a",
+          summary: "宾利的朋友，与他一同出现在舞会上。",
+        },
+      };
+      const events = [
+        {
+          id: "rent",
+          title: "内瑟菲尔德庄园租出",
+          time: "某日",
+          src: "p1a",
+          cast: ["mr", "mrs"],
+          summary: "班纳特太太告诉丈夫，附近的内瑟菲尔德庄园已经租出。",
+        },
+        {
+          id: "visit",
+          title: "班纳特先生拜访宾利",
+          time: "日期未说明",
+          src: "p2a",
+          cast: ["mr", "bing"],
+          summary: "尽管嘴上说不会登门，班纳特先生还是很早就去拜访了宾利。",
+        },
+        {
+          id: "ball",
+          title: "宾利与达西抵达舞会",
+          time: "舞会当晚",
+          src: "p3a",
+          cast: ["bing", "darcy"],
+          summary: "两位朋友一同到场；达西很快引起全场注意。",
+        },
+        {
+          id: "refusal",
+          title: "达西不愿邀伊丽莎白跳舞",
+          time: "舞会当晚",
+          src: "p3d",
+          cast: ["liz", "darcy", "bing"],
+          summary:
+            "宾利主动提出介绍，达西却当场拒绝。这里记录的是当时的言行，不推断人物日后的关系。",
+        },
+        {
+          id: "dance",
+          title: "宾利与简跳了两次舞",
+          time: "舞会当晚",
+          src: "p3e",
+          cast: ["jane", "bing"],
+          summary: "宾利邀简跳了两次舞；简对此很高兴。",
+        },
+        {
+          id: "talk",
+          title: "简向伊丽莎白谈起宾利",
+          time: "日期未说明",
+          src: "p4a",
+          cast: ["jane", "liz"],
+          summary: "两姐妹独处时，简才说出自己对宾利颇有好感。",
+        },
+      ];
+      const edges = [
+        {
+          id: "married",
+          from: "mr",
+          to: "mrs",
+          label: "夫妻",
+          type: "亲属",
+          src: "p2a",
+          summary: "叙述以「他的妻子」称呼班纳特太太。",
+        },
+        {
+          id: "father",
+          from: "mr",
+          to: "liz",
+          label: "父女",
+          type: "亲属",
+          src: "p1c",
+          summary: "班纳特先生谈及自己的女儿，并特别提到小莉齐（Lizzy）。",
+        },
+        {
+          id: "mother",
+          from: "mrs",
+          to: "jane",
+          label: "母女",
+          type: "亲属",
+          src: "p3e",
+          summary: "叙述称简是班纳特太太的长女。",
+        },
+        {
+          id: "sisters",
+          from: "liz",
+          to: "jane",
+          label: "姐妹",
+          type: "亲属",
+          src: "p4a",
+          summary: "简与伊丽莎白独处时，叙述明确称两人是姐妹。",
+        },
+        {
+          id: "friends",
+          from: "darcy",
+          to: "bing",
+          label: "朋友",
+          type: "朋友",
+          src: "p3a",
+          summary: "叙述明说达西是宾利的朋友。",
+        },
+        {
+          id: "declined",
+          from: "liz",
+          to: "darcy",
+          label: "未共舞",
+          type: "互动",
+          src: "p3d",
+          summary: "达西没有接受宾利的介绍提议，也没有邀请伊丽莎白跳舞。",
+        },
+        {
+          id: "partners",
+          from: "jane",
+          to: "bing",
+          label: "共舞",
+          type: "互动",
+          src: "p3e",
+          summary: "梅里顿舞会上，宾利两次邀请简共舞。这条线只记录已发生的事。",
+        },
+      ];
+      const seen = (item) => sources[item.src][0] <= cutoff;
+      const escape = (value) =>
+        String(value).replace(
+          /[&<>"']/g,
+          (char) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[char],
+        );
+      let cutoff = Number($("position").value);
+      let view = "timeline";
+      let timelinePick = "refusal";
+      let graphPick = "partners";
+      let sourceTarget = null;
+
+      function renderReader() {
+        const chapter = sourceTarget ? sources[sourceTarget][0] : cutoff;
+        const passages = Object.entries(sources).filter(
+          ([, entry]) => entry[0] === chapter,
+        );
+        $("reading-chapter").textContent = "第 " + chapter + " 章";
+        $("reading").innerHTML =
+          '<p class="book-title">Pride and Prejudice</p><h2>Chapter ' +
+          ["", "I", "II", "III", "IV"][chapter] +
+          "</h2>" +
+          passages
+            .map(
+              ([id, entry]) =>
+                '<p tabindex="-1" id="' +
+                id +
+                '"><span class="' +
+                (sourceTarget === id ? "marked" : "") +
+                '">' +
+                escape(entry[1]) +
+                "</span></p>",
+            )
+            .join("");
+        $("return").hidden = !sourceTarget;
+      }
+
+      function renderTimeline() {
+        const visibleEvents = events.filter(seen);
+        const lanes = ["liz", "jane", "bing", "darcy"].filter((id) =>
+          seen(people[id]),
+        );
+        const row = (item) =>
+          '<div class="timeline-row event-row"><div class="stamp"><b>第 ' +
+          sources[item.src][0] +
+          " 章</b>" +
+          item.time +
+          "</div>" +
+          lanes
+            .map(
+              (id) =>
+                '<span class="lane" style="--tone:' +
+                people[id].tone +
+                '">' +
+                (item.cast.includes(id)
+                  ? '<span class="pin" title="' + people[id].name + '"></span>'
+                  : "") +
+                "</span>",
+            )
+            .join("") +
+          '<button type="button" class="event ' +
+          (item.id === timelinePick ? "on" : "") +
+          '" data-pick="' +
+          item.id +
+          '" aria-pressed="' +
+          (item.id === timelinePick) +
+          '">' +
+          item.title +
+          "<small>" +
+          item.cast.map((id) => people[id].name).join(" · ") +
+          "</small></button></div>";
+        $("board").innerHTML =
+          '<header class="board-title"><h2>情节年表</h2><span class="quiet">按原文顺序 · ' +
+          visibleEvents.length +
+          ' 个事件</span></header><div class="timeline" style="--lane-count:' +
+          lanes.length +
+          '">' +
+          '<div class="timeline-row lane-head"><span>原文位置</span>' +
+          lanes
+            .map(
+              (id) =>
+                '<span class="lane-label" style="--tone:' +
+                people[id].tone +
+                '" title="' +
+                people[id].name +
+                '">' +
+                { liz: "伊", jane: "简", bing: "宾", darcy: "达" }[id] +
+                "</span>",
+            )
+            .join("") +
+          "<span>事件</span></div>" +
+          visibleEvents.map(row).join("") +
+          '<p class="cut">●　阅读截点 · 第 ' +
+          cutoff +
+          " 章末</p></div>";
+      }
+
+      function visibleEdges() {
+        return edges.filter(
+          (item) =>
+            seen(item) && seen(people[item.from]) && seen(people[item.to]),
+        );
+      }
+
+      function renderGraph() {
+        const nodes = Object.entries(people).filter(([, person]) =>
+          seen(person),
+        );
+        const allEdges = visibleEdges();
+        const relations = Object.hasOwn(people, graphPick)
+          ? allEdges.filter((item) => [item.from, item.to].includes(graphPick))
+          : allEdges;
+        const edgeName = ({ from, to, label }) =>
+          people[from].name + "—" + people[to].name + " · " + label;
+        const line = (item) => {
+          const a = people[item.from],
+            b = people[item.to];
+          const vertical = a.x === b.x;
+          const coords =
+            ' x1="' +
+            (vertical ? a.x : a.x + 63) +
+            '" y1="' +
+            (vertical ? a.y + 26 : a.y) +
+            '" x2="' +
+            (vertical ? b.x : b.x - 63) +
+            '" y2="' +
+            (vertical ? b.y - 26 : b.y) +
+            '"';
+          return (
+            '<g tabindex="0" role="button" aria-label="' +
+            edgeName(item) +
+            '" data-pick="' +
+            item.id +
+            '" class="edge ' +
+            (item.type === "互动" ? "interaction " : "") +
+            (item.id === graphPick ||
+            (relations !== allEdges && relations.includes(item))
+              ? "active"
+              : "") +
+            '"><line class="hit"' +
+            coords +
+            "/><line" +
+            coords +
+            '/><text x="' +
+            (a.x + b.x) / 2 +
+            '" y="' +
+            ((a.y + b.y) / 2 + (vertical ? 4 : -10)) +
+            '">' +
+            item.label +
+            "</text></g>"
+          );
+        };
+        const node = ([id, p]) =>
+          '<g tabindex="0" role="button" aria-label="' +
+          p.name +
+          '" data-pick="' +
+          id +
+          '" class="node ' +
+          (id === graphPick ? "active" : "") +
+          '" transform="translate(' +
+          p.x +
+          "," +
+          p.y +
+          ')" style="--tone:' +
+          p.tone +
+          '"><rect x="-63" y="-26" width="126" height="52" rx="12"/><text y="-1">' +
+          p.name +
+          '</text><text y="16">' +
+          p.full +
+          "</text></g>";
+        $("board").innerHTML =
+          '<header class="board-title"><h2>人物关系图</h2><span class="quiet">' +
+          nodes.length +
+          " 人 · " +
+          allEdges.length +
+          " 条关系</span></header>" +
+          '<svg class="graph-canvas" viewBox="0 0 600 300" role="group" aria-label="点人物或连线查看关系">' +
+          allEdges.map(line).join("") +
+          nodes.map(node).join("") +
+          "</svg>" +
+          '<div class="graph-list"><div class="legend"><span><i class="key"></i>亲属 / 朋友</span><span><i class="key dashed"></i>情节互动</span></div>' +
+          (relations.length
+            ? relations
+                .map(
+                  (item) =>
+                    '<button type="button" class="edge-button ' +
+                    (item.id === graphPick ? "on" : "") +
+                    '" data-pick="' +
+                    item.id +
+                    '" aria-pressed="' +
+                    (item.id === graphPick) +
+                    '">' +
+                    edgeName(item) +
+                    "</button>",
+                )
+                .join("")
+            : '<p class="quiet">当前读到的位置还没有这组关系的证据。</p>') +
+          "</div>";
+      }
+
+      function renderDetail() {
+        const id = view === "timeline" ? timelinePick : graphPick;
+        const item =
+          view === "timeline"
+            ? events.find((event) => event.id === id)
+            : Object.hasOwn(people, id)
+              ? people[id]
+              : visibleEdges().find((edge) => edge.id === id);
+        if (!item || !seen(item)) {
+          $("details").innerHTML =
+            '<p class="empty-detail">点选' +
+            (view === "timeline" ? "事件" : "人物或连线") +
+            "查看详情和原文出处。</p>";
+          return;
+        }
+        const isEdge = Boolean(item.from);
+        const label =
+          item.title ||
+          item.name ||
+          people[item.from].name + " × " + people[item.to].name;
+        const [chapter, quote] = sources[item.src];
+        $("details").innerHTML =
+          '<header class="card-head"><span>' +
+          (isEdge
+            ? "关系详情 · " + item.type
+            : item.name
+              ? "人物详情"
+              : "事件详情") +
+          '</span><button class="close" type="button" id="dismiss-detail" aria-label="收起详情">×</button></header><h2>' +
+          label +
+          '</h2><p class="summary">' +
+          item.summary +
+          '</p><p class="quiet">原文依据 · 第 ' +
+          chapter +
+          ' 章</p><blockquote class="quote" lang="en">' +
+          escape(quote) +
+          "</blockquote>" +
+          '<footer class="card-foot"><span>公版英文原文</span><a class="jump" id="jump" href="#' +
+          item.src +
+          '">跳到原文 ↗</a></footer>';
+      }
+
+      function render() {
+        $("cutoff").textContent =
+          "仅显示读到第 " + cutoff + " 章末已揭示的信息";
+        $("timeline-tab").setAttribute("aria-pressed", view === "timeline");
+        $("graph-tab").setAttribute("aria-pressed", view === "graph");
+        if (view === "timeline") renderTimeline();
+        else renderGraph();
+        renderDetail();
+      }
+
+      function selectItem(target) {
+        if (view === "timeline") timelinePick = target.dataset.pick;
+        else graphPick = target.dataset.pick;
+        const selector =
+          target.localName + '[data-pick="' + target.dataset.pick + '"]';
+        render();
+        $("board").querySelector(selector)?.focus({ preventScroll: true });
+      }
+
+      $("position").addEventListener("change", (event) => {
+        cutoff = Number(event.target.value);
+        sourceTarget = null;
+        if (!events.some((item) => item.id === timelinePick && seen(item)))
+          timelinePick = events.filter(seen).at(-1).id;
+        if (
+          !visibleEdges().some((item) => item.id === graphPick) &&
+          !(Object.hasOwn(people, graphPick) && seen(people[graphPick]))
+        )
+          graphPick = visibleEdges().at(-1)?.id ?? "liz";
+        renderReader();
+        render();
+      });
+      $("timeline-tab").addEventListener("click", () => {
+        view = "timeline";
+        render();
+      });
+      $("graph-tab").addEventListener("click", () => {
+        view = "graph";
+        render();
+      });
+      $("board").addEventListener("click", (event) => {
+        const target = event.target.closest("[data-pick]");
+        if (target) selectItem(target);
+      });
+      $("board").addEventListener("keydown", (event) => {
+        if (
+          event.target.matches("g[data-pick]") &&
+          ["Enter", " "].includes(event.key)
+        ) {
+          event.preventDefault();
+          selectItem(event.target);
+        }
+      });
+      $("details").addEventListener("click", (event) => {
+        if (event.target.id === "dismiss-detail") {
+          const previous = view === "timeline" ? timelinePick : graphPick;
+          if (view === "timeline") timelinePick = null;
+          else graphPick = null;
+          render();
+          $("board")
+            .querySelector('[data-pick="' + previous + '"]')
+            ?.focus({ preventScroll: true });
+        }
+        if (event.target.id === "jump") {
+          event.preventDefault();
+          sourceTarget = event.target.hash.slice(1);
+          renderReader();
+          $(sourceTarget).focus();
+        }
+      });
+      $("return").addEventListener("click", () => {
+        sourceTarget = null;
+        renderReader();
+        const target = $("panel").hidden
+          ? $("more")
+          : $("jump") || $(view + "-tab");
+        target.focus();
+      });
+      function setTools(open) {
+        $("reader-tools").hidden = !open;
+        $("more").setAttribute("aria-expanded", open);
+      }
+      $("more").addEventListener("click", () =>
+        setTools($("reader-tools").hidden),
+      );
+      $("open").addEventListener("click", () => {
+        $("panel").hidden = false;
+        setTools(false);
+        $(view + "-tab").focus();
+      });
+      $("close-panel").addEventListener("click", () => {
+        $("panel").hidden = true;
+        $("more").focus();
+      });
+      renderReader();
+      render();
+    </script>
+  </body>
+</html>
