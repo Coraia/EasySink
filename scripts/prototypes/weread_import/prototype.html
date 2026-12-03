@@ -1,0 +1,866 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>EasySink · 微信读书导入原型</title>
+    <style>
+      :root {
+        --paper: #f6f4ef;
+        --card: #fffdf8;
+        --ink: #1f2a24;
+        --muted: #6b726c;
+        --line: #e3e0d8;
+        --green: #2f5a48;
+        --green-soft: #e6ece6;
+        --amber: #f2b64e;
+        --red: #b5483b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.6 -apple-system,
+          "PingFang SC",
+          "Helvetica Neue",
+          sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      .proto-bar {
+        position: fixed;
+        inset: 0 0 auto 0;
+        z-index: 50;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 8px 16px;
+        background: #1f2a24;
+        color: #fff;
+        font-size: 12px;
+      }
+      .proto-bar b {
+        margin-right: 8px;
+      }
+      .proto-bar button {
+        border: 0;
+        border-radius: 999px;
+        padding: 4px 10px;
+        background: #3a463f;
+        color: #fff;
+        cursor: pointer;
+      }
+      .proto-bar button.on {
+        background: var(--amber);
+        color: #1f2a24;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 52px 28px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      header .logo {
+        font-weight: 700;
+        font-size: 20px;
+      }
+      header small {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 176px 1fr;
+        min-height: calc(100vh - 100px);
+      }
+      aside {
+        padding: 24px 18px;
+        border-right: 1px solid var(--line);
+        color: var(--muted);
+      }
+      aside a {
+        display: block;
+        padding: 8px 10px;
+        border-radius: 8px;
+        color: inherit;
+        text-decoration: none;
+      }
+      aside a.on {
+        background: var(--green-soft);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      main {
+        padding: 36px 48px;
+      }
+      h1 {
+        font:
+          400 34px/1.2 "Songti SC",
+          serif;
+        margin: 6px 0 8px;
+      }
+      .eyebrow {
+        letter-spacing: 0.14em;
+        font-size: 11px;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .btn {
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 10px;
+        padding: 8px 14px;
+        cursor: pointer;
+        font: inherit;
+        color: var(--ink);
+      }
+      .btn.primary {
+        background: var(--green);
+        border-color: var(--green);
+        color: #fff;
+      }
+      .btn.ghost {
+        border-color: transparent;
+        background: none;
+        color: var(--green);
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .scrim {
+        position: fixed;
+        inset: 0;
+        background: rgba(31, 42, 36, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 20;
+      }
+      .dialog {
+        width: min(720px, 92vw);
+        max-height: 86vh;
+        overflow: auto;
+        background: var(--card);
+        border-radius: 18px;
+        padding: 26px 28px;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.18);
+      }
+      .dialog .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 16px;
+      }
+      .dialog .head small {
+        color: var(--muted);
+      }
+      .dialog .head h2 {
+        margin: 2px 0 0;
+        font-weight: 500;
+        font-size: 20px;
+      }
+      .close {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        border: 1px solid var(--line);
+        background: #fff;
+        cursor: pointer;
+      }
+      .drop {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px;
+        color: var(--muted);
+        min-height: 110px;
+      }
+      .drop-foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border: 1px solid var(--line);
+        border-top: 0;
+        border-radius: 0 0 12px 12px;
+        padding: 10px 16px;
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: -6px;
+      }
+      .sources {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 16px 0;
+      }
+      .source {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+        cursor: pointer;
+        background: #fff;
+      }
+      .source:hover {
+        border-color: var(--green);
+      }
+      .source b {
+        display: block;
+      }
+      .source span {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--green-soft);
+        color: var(--green);
+        margin-left: 6px;
+      }
+      .tag.warn {
+        background: #fbeee0;
+        color: #9a5b12;
+      }
+      .tag.gray {
+        background: #eee;
+        color: #777;
+      }
+      .note {
+        background: var(--green-soft);
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      .note.warn {
+        background: #fbf1e3;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      .qr-wrap {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        gap: 24px;
+        align-items: center;
+      }
+      .qr {
+        width: 200px;
+        height: 200px;
+        border-radius: 12px;
+        background: repeating-conic-gradient(#1f2a24 0 25%, #fff 0 50%) 0 0/20px
+          20px;
+        border: 10px solid #fff;
+        outline: 1px solid var(--line);
+      }
+      .window-chrome {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .window-chrome .bar {
+        background: #ece9e2;
+        padding: 6px 10px;
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #d9d5cc;
+        display: inline-block;
+      }
+      .window-chrome .body {
+        padding: 20px;
+        background: #fff;
+      }
+      .filters {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 4px 12px;
+        cursor: pointer;
+        background: #fff;
+        font-size: 13px;
+      }
+      .chip.on {
+        background: var(--green-soft);
+        border-color: var(--green-soft);
+        color: var(--green);
+        font-weight: 600;
+      }
+      .filters input {
+        margin-left: auto;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 6px 10px;
+        font: inherit;
+        width: 200px;
+      }
+      .books {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .book {
+        display: grid;
+        grid-template-columns: 24px 44px 1fr auto;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: #fff;
+        cursor: pointer;
+      }
+      .book.sel {
+        border-color: var(--green);
+        background: #f4f8f4;
+      }
+      .book.dim {
+        opacity: 0.55;
+      }
+      .cover {
+        width: 44px;
+        height: 60px;
+        border-radius: 4px;
+        background: linear-gradient(135deg, #c9d6cf, #8fa79a);
+        display: flex;
+        align-items: flex-end;
+        padding: 3px;
+        font-size: 9px;
+        color: #fff;
+      }
+      .book .meta {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .opts {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      .opts label {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .progress {
+        height: 8px;
+        border-radius: 99px;
+        background: #ece9e2;
+        overflow: hidden;
+        margin: 10px 0 6px;
+      }
+      .progress i {
+        display: block;
+        height: 100%;
+        background: var(--green);
+        width: 0;
+        transition: width 0.3s;
+      }
+      .chapters {
+        margin-top: 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        max-height: 240px;
+        overflow: auto;
+      }
+      .chapters div {
+        display: flex;
+        justify-content: space-between;
+        padding: 7px 12px;
+        border-bottom: 1px solid #f0ede6;
+        font-size: 13px;
+      }
+      .chapters div:last-child {
+        border-bottom: 0;
+      }
+      .ok {
+        color: var(--green);
+      }
+      .run {
+        color: #9a5b12;
+      }
+      .wait {
+        color: var(--muted);
+      }
+      .bad {
+        color: var(--red);
+      }
+      .done {
+        text-align: center;
+        padding: 10px 0;
+      }
+      .done .big {
+        font:
+          400 26px "Songti SC",
+          serif;
+        margin: 10px 0 4px;
+      }
+      .libcard {
+        display: inline-grid;
+        grid-template-columns: 60px 1fr;
+        gap: 14px;
+        text-align: left;
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 12px;
+        padding: 12px 16px;
+        margin: 12px 0;
+      }
+      .libcard .cover {
+        width: 60px;
+        height: 82px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="proto-bar">
+      <b>原型 · 假数据</b>
+      <button data-go="entry">1 添加阅读入口</button>
+      <button data-go="risk">2 首次提示</button>
+      <button data-go="login">3 扫码登录</button>
+      <button data-go="shelf">4 选书</button>
+      <button data-go="progress">5 导入中</button>
+      <button data-go="done">6 完成</button>
+      <button data-go="web">网页版</button>
+    </div>
+    <header>
+      <div class="logo">EasySink<small>轻松读进去。</small></div>
+    </header>
+    <div class="shell">
+      <aside>
+        <a class="on">书架</a><a>词句收藏</a><a>笔记</a><a>书签</a
+        ><a>阅读记录</a><br /><a
+          >功能管理 · 微信读书 <span class="tag">已开启</span></a
+        >
+      </aside>
+      <main>
+        <div class="eyebrow">Your reading space</div>
+        <h1>留在故事里。</h1>
+        <p style="color: var(--muted)">从一篇文章开始，让语言不再打断思考。</p>
+        <button class="btn primary" data-go="entry">＋ 添加阅读</button>
+      </main>
+    </div>
+
+    <div class="scrim" id="scrim" hidden>
+      <div class="dialog">
+        <section data-step="entry">
+          <div class="head">
+            <div>
+              <small>添加阅读</small>
+              <h2>把内容放进来</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="drop">粘贴网页链接或文字，也可以把文件拖到这里</div>
+          <div class="drop-foot">
+            <span>支持 PDF、EPUB、TXT、Markdown</span
+            ><button class="btn">选择文件</button>
+          </div>
+          <div class="sources">
+            <div class="source" data-go="risk">
+              <b>从微信读书导入 <span class="tag">插件</span></b
+              ><span>扫码登录后，从你的微信读书书架选书，逐章保存到本机。</span>
+            </div>
+            <div class="source" style="cursor: default; opacity: 0.6">
+              <b>更多来源</b><span>以后的导入插件会出现在这里。</span>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn">清除</button
+            ><button class="btn primary" disabled>继续</button>
+          </div>
+        </section>
+
+        <section data-step="risk">
+          <div class="head">
+            <div>
+              <small>从微信读书导入 · 第一次使用</small>
+              <h2>导入前请确认</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="note warn">
+            <p style="margin-top: 0">
+              <b>这是把你账号里能读的书，逐章保存到这台电脑。</b>
+            </p>
+            <ul style="margin: 0; padding-left: 18px">
+              <li>
+                只能导入你在微信读书里有权限阅读的章节；付费或会员到期的章节会标为“未授权”。
+              </li>
+              <li>
+                内容只保存在本机，不上传、不分享，EasySink 不提供再导出为 EPUB。
+              </li>
+              <li>
+                这种方式可能不符合微信读书用户协议，账号存在被限制的风险。EasySink
+                会放慢速度（默认每章间隔 30 秒），但不能保证不被限制。
+              </li>
+              <li>
+                微信读书网页改版后导入可能失效，届时会明确提示，而不是导入残缺的书。
+              </li>
+            </ul>
+          </div>
+          <label style="display: flex; gap: 8px; margin-top: 14px"
+            ><input type="checkbox" id="ack" />
+            我了解以上说明，只导入自己可以阅读的书</label
+          >
+          <div class="row">
+            <button class="btn" data-go="entry">返回</button
+            ><button class="btn primary" id="ack-go" data-go="login" disabled>
+              继续，扫码登录
+            </button>
+          </div>
+        </section>
+
+        <section data-step="login">
+          <div class="head">
+            <div>
+              <small>从微信读书导入</small>
+              <h2>用微信扫码登录微信读书</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="window-chrome">
+            <div class="bar">
+              <span class="dot"></span><span class="dot"></span
+              ><span class="dot"></span>&nbsp; 微信读书登录（EasySink 独立窗口 ·
+              weread.qq.com）
+            </div>
+            <div class="body qr-wrap">
+              <div class="qr" aria-label="二维码"></div>
+              <div>
+                <p style="margin-top: 0"><b>打开手机微信，扫一扫。</b></p>
+                <p style="color: var(--muted); font-size: 13px">
+                  这是微信读书自己的登录页，在 EasySink
+                  的独立窗口里打开。登录状态只保存在这台电脑，与阅读数据分开存放，可随时退出。
+                </p>
+                <button class="btn primary" data-go="shelf">
+                  （原型）模拟扫码成功
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section data-step="shelf">
+          <div class="head">
+            <div>
+              <small
+                >从微信读书导入 · 已登录：读书的小徐 ·
+                <a href="#" style="color: var(--green)">退出</a></small
+              >
+              <h2>选择要导入的书</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="filters">
+            <span class="chip on" data-filter="en">英文书</span
+            ><span class="chip" data-filter="all">全部</span
+            ><span class="chip" data-filter="new">未导入</span>
+            <input placeholder="搜索书名或作者" />
+          </div>
+          <div class="books" id="books"></div>
+          <div class="opts">
+            <label
+              ><input type="checkbox" id="opt-en" />
+              只保留英文段落（中英对照版适用）</label
+            >
+            <label
+              >每章间隔
+              <select>
+                <option>15 秒</option>
+                <option selected>30 秒</option>
+                <option>60 秒</option>
+                <option>120 秒</option>
+              </select>
+              <span style="color: var(--muted)">间隔越长越稳妥</span></label
+            >
+          </div>
+          <div class="row">
+            <span id="est" style="color: var(--muted)"></span
+            ><button class="btn primary" id="start" data-go="progress" disabled>
+              导入这本书
+            </button>
+          </div>
+        </section>
+
+        <section data-step="progress">
+          <div class="head">
+            <div>
+              <small>从微信读书导入</small>
+              <h2 id="p-title">正在导入</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="note">
+            逐章保存到本机。关闭窗口或退出 App
+            不会丢失已完成的章节，下次从未完成处继续。
+          </div>
+          <div class="progress"><i id="bar"></i></div>
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              font-size: 13px;
+              color: var(--muted);
+            "
+          >
+            <span id="p-count"></span><span id="p-eta"></span>
+          </div>
+          <div class="chapters" id="chapters"></div>
+          <div class="row">
+            <button class="btn" id="cancel">取消导入</button>
+            <div>
+              <button class="btn" id="pause">暂停</button>
+              <button class="btn primary" data-go="done">
+                （原型）跳到完成
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section data-step="done">
+          <div class="head">
+            <div>
+              <small>从微信读书导入</small>
+              <h2>导入完成</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="done">
+            <div class="libcard">
+              <div class="cover">P&amp;P</div>
+              <div>
+                <b>Pride and Prejudice</b>
+                <div class="meta" style="color: var(--muted); font-size: 12px">
+                  Jane Austen · 61 章 · 来源：微信读书
+                </div>
+                <div style="font-size: 12px; margin-top: 6px">
+                  <span class="ok">59 章已保存</span> ·
+                  <span class="bad">2 章未授权</span>
+                </div>
+              </div>
+            </div>
+            <p style="color: var(--muted); font-size: 13px">
+              未授权的章节在目录里标灰，开通权限后可“补全缺失章节”，已有章节和阅读记录保留。
+            </p>
+          </div>
+          <div class="row">
+            <button class="btn" data-go="shelf">继续选书</button
+            ><button class="btn primary" data-close>打开阅读 →</button>
+          </div>
+        </section>
+
+        <section data-step="web">
+          <div class="head">
+            <div>
+              <small>添加阅读 · 网页版</small>
+              <h2>从微信读书导入</h2>
+            </div>
+            <button class="close" data-close>×</button>
+          </div>
+          <div class="note">
+            微信读书导入需要在 EasySink Mac App 中使用：登录和逐章保存依赖 App
+            内的独立浏览窗口，网页版浏览器无法安全完成。
+          </div>
+          <div class="row">
+            <span></span><button class="btn primary" data-close>知道了</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const books = [
+        {
+          id: 1,
+          t: "Pride and Prejudice",
+          a: "Jane Austen",
+          lang: "en",
+          fmt: "EPUB",
+          ch: 61,
+          imported: false,
+        },
+        {
+          id: 2,
+          t: "The Old Man and the Sea",
+          a: "Ernest Hemingway",
+          lang: "en",
+          fmt: "EPUB",
+          ch: 12,
+          imported: true,
+        },
+        {
+          id: 3,
+          t: "Sapiens: A Brief History of Humankind",
+          a: "Yuval Noah Harari",
+          lang: "en",
+          fmt: "EPUB",
+          ch: 24,
+          imported: false,
+        },
+        {
+          id: 4,
+          t: "Atomic Habits",
+          a: "James Clear",
+          lang: "en",
+          fmt: "EPUB",
+          ch: 25,
+          imported: false,
+          locked: true,
+        },
+        {
+          id: 5,
+          t: "三体",
+          a: "刘慈欣",
+          lang: "zh",
+          fmt: "EPUB",
+          ch: 36,
+          imported: false,
+        },
+        {
+          id: 6,
+          t: "Python编程：从入门到实践",
+          a: "埃里克·马瑟斯",
+          lang: "zh",
+          fmt: "EPUB",
+          ch: 40,
+          imported: false,
+        },
+      ];
+      let filter = "en",
+        selected = 1,
+        timer = null,
+        done = 0,
+        paused = false;
+      const $ = (s) => document.querySelector(s);
+      function go(step) {
+        $("#scrim").hidden = !step;
+        document
+          .querySelectorAll("[data-step]")
+          .forEach((el) => (el.hidden = el.dataset.step !== step));
+        document
+          .querySelectorAll(".proto-bar button")
+          .forEach((b) => b.classList.toggle("on", b.dataset.go === step));
+        clearInterval(timer);
+        if (step === "shelf") renderBooks();
+        if (step === "progress") startProgress();
+      }
+      function renderBooks() {
+        const list = books.filter(
+          (b) =>
+            filter === "all" ||
+            (filter === "en" ? b.lang === "en" : !b.imported),
+        );
+        $("#books").innerHTML = list
+          .map(
+            (b) => `
+    <div class="book ${b.id === selected ? "sel" : ""} ${b.imported ? "dim" : ""}" data-id="${b.id}">
+      <input type="radio" name="b" ${b.id === selected ? "checked" : ""} />
+      <div class="cover">${b.t.slice(0, 10)}</div>
+      <div><b>${b.t}</b><div class="meta">${b.a} · ${b.lang === "en" ? "英文" : "中文"} · ${b.fmt} · ${b.ch} 章</div></div>
+      <div>${b.imported ? '<span class="tag gray">已导入 · 可补全</span>' : b.locked ? '<span class="tag warn">部分章节需会员</span>' : ""}</div>
+    </div>`,
+          )
+          .join("");
+        const b = books.find((x) => x.id === selected);
+        $("#start").disabled = !b;
+        $("#est").textContent = b
+          ? `${b.t} · ${b.ch} 章 · 预计约 ${Math.ceil((b.ch * 30) / 60)} 分钟`
+          : "选择一本书";
+        $("#start").textContent = b?.imported ? "补全缺失章节" : "导入这本书";
+      }
+      function startProgress() {
+        const b = books.find((x) => x.id === selected) || books[0];
+        $("#p-title").textContent = `正在导入《${b.t}》`;
+        done = 0;
+        paused = false;
+        $("#pause").textContent = "暂停";
+        const tick = () => {
+          const rows = Array.from({ length: Math.min(b.ch, 14) }, (_, i) => {
+            const s =
+              i < done
+                ? i === 6 && b.id === 1
+                  ? ["bad", "未授权"]
+                  : ["ok", "已保存"]
+                : i === done
+                  ? paused
+                    ? ["wait", "已暂停"]
+                    : ["run", "正在读取…"]
+                  : ["wait", "等待"];
+            return `<div><span>${i === 0 ? "版权信息" : "Chapter " + i}</span><span class="${s[0]}">${s[1]}</span></div>`;
+          });
+          $("#chapters").innerHTML = rows.join("");
+          $("#bar").style.width = `${(done / b.ch) * 100}%`;
+          $("#p-count").textContent = `${done} / ${b.ch} 章`;
+          $("#p-eta").textContent = paused
+            ? "已暂停"
+            : `剩余约 ${Math.ceil(((b.ch - done) * 30) / 60)} 分钟 · 下一章 30 秒后`;
+        };
+        tick();
+        timer = setInterval(() => {
+          if (!paused && done < Math.min(b.ch, 14)) {
+            done++;
+            tick();
+          }
+        }, 900);
+        $("#pause").onclick = () => {
+          paused = !paused;
+          $("#pause").textContent = paused ? "继续" : "暂停";
+          tick();
+        };
+        $("#cancel").onclick = () => {
+          clearInterval(timer);
+          go("shelf");
+        };
+      }
+      document.addEventListener("click", (e) => {
+        const t = e.target.closest(
+          "[data-go],[data-close],[data-filter],.book",
+        );
+        if (!t) return;
+        if (t.dataset.close !== undefined) return go(null);
+        if (t.dataset.filter) {
+          filter = t.dataset.filter;
+          document
+            .querySelectorAll(".chip")
+            .forEach((c) => c.classList.toggle("on", c === t));
+          return renderBooks();
+        }
+        if (t.classList.contains("book")) {
+          selected = Number(t.dataset.id);
+          return renderBooks();
+        }
+        if (!t.disabled) go(t.dataset.go);
+      });
+      $("#ack").onchange = (e) => ($("#ack-go").disabled = !e.target.checked);
+      const initial = new URLSearchParams(location.search).get("step");
+      go(initial);
+    </script>
+  </body>
+</html>
