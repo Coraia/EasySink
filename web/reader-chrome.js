@@ -333,6 +333,7 @@ export function installReaderChrome(r) {
       )
         return;
       if (gesture?.dismissedPop || r.popElement) {
+        if (r.popElement && r.handleOutsidePopClick?.(ev)) return;
         r.closePop();
         consume(ev);
         return;
