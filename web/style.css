@@ -18,6 +18,8 @@
   --border: #dedfd5;
   --accent: #315c49;
   --accent-soft: #e7ede2;
+  --scripture: #3f6180;
+  --scripture-soft: #e3ebf2;
   --linked-bg: #f5dfaa;
   --linked-ink: #593b11;
   --linked-edge: #a36c18;
@@ -46,6 +48,8 @@
   --border: #435247;
   --accent: #bbd8ad;
   --accent-soft: #354735;
+  --scripture: #a9c6df;
+  --scripture-soft: #2b3a47;
   --linked-bg: #62471f;
   --linked-ink: #fff0ce;
   --linked-edge: #e4b45b;
@@ -63,6 +67,8 @@
   --border: #d4c6a9;
   --accent: #795737;
   --accent-soft: #e7d8be;
+  --scripture: #5c7285;
+  --scripture-soft: #dde3e6;
   --gloss: #715435;
 }
 * {
@@ -3989,15 +3995,19 @@ dialog.ai-reading-dialog[open] {
 .annotation-pop .word-card-title h3 { line-height:1.2; }
 .annotation-pop[data-annotation-source="dictionary"] > .meta { display:none; }
 ::highlight(bible-reference) {
-  color: var(--accent);
+  color: var(--scripture);
   text-decoration: underline solid;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
+::highlight(bible-reference-hover) {
+  color: var(--scripture);
+  background-color: var(--scripture-soft);
+}
 .bible-reference-button { position:fixed; z-index:2; pointer-events:none; border:0; background:none; padding:0; border-radius:0; }
 .bible-reference-button:focus-visible { outline:2px solid var(--accent); }
 .bible-reference-fallback {
-  color: var(--accent);
+  color: var(--scripture);
   text-decoration: underline solid;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;

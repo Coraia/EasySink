@@ -6,6 +6,7 @@ import { bibleReferences } from "./bible-reference.js";
 
 const versionKey = "bible-version";
 const highlightName = "bible-reference";
+const hoverName = "bible-reference-hover";
 
 function hasCustomHighlights() {
   return Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
@@ -13,6 +14,15 @@ function hasCustomHighlights() {
 
 function rects(citation) {
   return citation.ranges.flatMap((r) => [...r.getClientRects()]);
+}
+
+function containsPoint(rect, { clientX, clientY }) {
+  return (
+    clientX >= rect.left &&
+    clientX <= rect.right &&
+    clientY >= rect.top &&
+    clientY <= rect.bottom
+  );
 }
 
 function mountPassage(pop, cardScope, body, refs) {
@@ -122,6 +132,9 @@ function mountReader(r) {
   const layer = document.createElement("div");
   layer.className = "bible-references";
   const highlight = hasCustomHighlights();
+  const hoverHighlight = highlight ? new Highlight() : null;
+  const hoverRects = new Map();
+  let hovered;
   document.body.append(layer);
   let frame;
   let visible = new Set();
@@ -159,9 +172,19 @@ function mountReader(r) {
     $(".close", pop).focus({ preventScroll: true });
   }
 
+  function setHoveredCitation(citation) {
+    if (hovered === citation) return;
+    hovered = citation;
+    hoverHighlight.clear();
+    for (const range of citation?.ranges ?? []) hoverHighlight.add(range);
+  }
+
   function positionMarks() {
+    setHoveredCitation();
+    hoverRects.clear();
     for (const [citation, mark] of marks) {
       const boxes = rects(citation);
+      if (hoverHighlight) hoverRects.set(citation, boxes);
       const box = boxes.at(-1);
       mark.hidden = !box || box.bottom < 0 || box.top > innerHeight;
       if (mark.hidden) continue;
@@ -240,13 +263,7 @@ function mountReader(r) {
     )
       return;
     return [...visible].find((c) =>
-      rects(c).some(
-        (rect) =>
-          ev.clientX >= rect.left &&
-          ev.clientX <= rect.right &&
-          ev.clientY >= rect.top &&
-          ev.clientY <= rect.bottom,
-      ),
+      rects(c).some((rect) => containsPoint(rect, ev)),
     );
   }
   function handleCitationClick(ev) {
@@ -265,6 +282,21 @@ function mountReader(r) {
   }
   r.handleOutsidePopClick = handleCitationClick;
   scope.on(article, "click", handleCitationClick, { capture: true });
+  if (hoverHighlight) {
+    scope.on(article, "pointermove", (ev) => {
+      if (ev.pointerType === "mouse" && !ev.buttons) {
+        for (const [citation, boxes] of hoverRects) {
+          if (boxes.some((box) => containsPoint(box, ev))) {
+            setHoveredCitation(citation);
+            return;
+          }
+        }
+      }
+      setHoveredCitation();
+    });
+    scope.on(article, "pointerleave", () => setHoveredCitation());
+    scope.on(window, "blur", () => setHoveredCitation());
+  }
   scope.on(r.events, "draw", schedule);
   scope.on(window, "resize", positionMarks);
   scope.on(window, "scroll", positionMarks, { capture: true, passive: true });
@@ -274,9 +306,14 @@ function mountReader(r) {
     cancelAnimationFrame(frame);
     layer.remove();
     globalThis.CSS?.highlights?.delete(highlightName);
+    if (hoverHighlight) {
+      setHoveredCitation();
+      CSS.highlights.delete(hoverName);
+    }
     if (r.popElement?.dataset.annotationSource === "bible") r.closePop();
   });
   draw();
+  if (hoverHighlight) CSS.highlights.set(hoverName, hoverHighlight);
   return () => {
     if (!scope.signal.aborted) scope.dispose();
   };
