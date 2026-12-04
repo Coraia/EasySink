@@ -544,7 +544,7 @@ export function setupReadingInteractions(r) {
     const word = anchor.quote.normalize("NFKC");
     const singleWord = /^[A-Za-z]+(?:['’-][A-Za-z]+)*$/.test(word);
     let result = item;
-    if ((!item.dictionary || (singleWord && !item.phonetic)) && word.trim() && word.length <= 96 && word.trim().split(/\s+/).length <= 6) {
+    if (item.source !== "curated-term" && (!item.dictionary || (singleWord && !item.phonetic)) && word.trim() && word.length <= 96 && word.trim().split(/\s+/).length <= 6) {
       try {
         result = await api("/lookup", {
           method: "POST",

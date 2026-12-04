@@ -146,7 +146,7 @@ export function createAnnotationOverlay(reader) {
           const start = offset;
           offset += fragment.text.length;
           const adopted = meanings.find(value => value.start === start && value.end === offset);
-          return { ...fragment, ...(adopted && fragment.type !== "plain" ? {
+          return { ...fragment, ...(adopted && fragment.type !== "plain" && fragment.source !== "curated-term" ? {
             note: adopted.explanation.payload.meaning,
             detail: adopted.explanation.payload.explanation || "",
             source: "context-adopted",
@@ -185,6 +185,7 @@ export function createAnnotationOverlay(reader) {
           const fragment = fragments[i];
           if (
             fragment.type !== "plain" &&
+            fragment.source !== "curated-term" &&
             active.some((state) => suppressesFragment(state, fragment))
           )
             fragments[i] = {
@@ -204,6 +205,7 @@ export function createAnnotationOverlay(reader) {
                 state.end > fragment.start,
             ),
         );
+        const curatedTerms = fragments.filter(fragment => fragment.source === "curated-term");
         const cuts = [
           ...new Set([
             0,
@@ -211,12 +213,18 @@ export function createAnnotationOverlay(reader) {
             ...fragments.flatMap((f) => [f.start, f.end]),
             ...effective.flatMap((s) => [s.start, s.end]),
           ]),
-        ].sort((a, b) => a - b);
+        ].filter(cut => !curatedTerms.some(term => term.start < cut && cut < term.end))
+          .sort((a, b) => a - b);
         const next = [];
         for (let i = 0; i < cuts.length - 1; i++) {
           const start = cuts[i],
             end = cuts[i + 1],
             base = fragments.find((f) => f.start <= start && f.end >= end);
+          if (base.source === "curated-term") {
+            const { start, end, ...term } = base;
+            next.push(term);
+            continue;
+          }
           const hits = effective.filter(
             (state) => state.start <= start && state.end >= end,
           );
