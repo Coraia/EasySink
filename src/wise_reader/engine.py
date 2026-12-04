@@ -8,7 +8,7 @@ from collections import OrderedDict
 from contextlib import nullcontext
 from threading import RLock
 
-from wise_reader import content, l0, l1, l2, render, semantics
+from wise_reader import content, curated_terms, l0, l1, l2, render, semantics
 from wise_reader.l1 import LLMClient, NullLLM
 from wise_reader.lexicon import Lexicon
 from wise_reader.models import Annotation
@@ -190,9 +190,10 @@ class Engine:
         from wise_reader.reading_learning import effective_profile
         from wise_reader.usage_feedback import engine_preferences
         from wise_reader.collections_source import utf16
-        baseline = l2.filter_candidates(l0_cands, l1_cands, profile, len(doc.tokens), density, verdicts)
-        adjusted, learning_model = effective_profile(self.store, self.lexicon, profile)
         version, blocks = content.get_content(self.store, row)
+        curated = curated_terms.annotations(doc, blocks, urls)
+        baseline = l2.filter_candidates(l0_cands, l1_cands, profile, len(doc.tokens), density, verdicts, curated=curated)
+        adjusted, learning_model = effective_profile(self.store, self.lexicon, profile)
         hidden_words, hidden_spans, forced = engine_preferences(
             self.store, doc_id, doc, blocks, lexicon=self.lexicon
         )
@@ -206,7 +207,7 @@ class Engine:
         force_spans = {(a.first_token,a.last_token) for a in forced}
         selected_words = [a for a in l0_cands if word_allowed(a) and (a.first_token,a.last_token) not in force_spans]
         selected_phrases = [a for a in l1_cands if phrase_allowed(a) and (a.first_token,a.last_token) not in force_spans]
-        shown = l2.filter_candidates(selected_words + forced, selected_phrases, adjusted, len(doc.tokens), density, verdicts)
+        shown = l2.filter_candidates(selected_words + forced, selected_phrases, adjusted, len(doc.tokens), density, verdicts, curated=curated)
         frags = render.fragments(doc, shown) if not compact else []
         dens = profile.density if density is None else density
         baseline_annotations = []
@@ -273,7 +274,7 @@ class Engine:
             "blocks": rendered,
             "chapter": chapter,
             "chapters": siblings,
-            "forced_count": sum(a.forced for a in shown),
+            "forced_count": sum(a.forced and a.source != curated_terms.SOURCE for a in shown),
             "automatic_count": sum(not a.forced for a in shown),
             "automatic_budget": max(1, round(len(doc.tokens) * dens / 100))
             if dens > 0

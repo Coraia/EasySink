@@ -140,7 +140,9 @@ def normalize_block(block, page=None):
     lines = source_lines(block)
     native = bool(lines and 'glyphs' in lines[0])
     if (block.get('type') != 'paragraph' or block.get('asset') or block.get('asset_url')
-            or block.get('inline_objects') or block.get('inline_styles')
+            or block.get('inline_objects') or any(
+                not isinstance(span, dict) or span.get('kind') != 'italic'
+                for span in block.get('inline_styles') or ())
             or geometry.get('rotation', 0) != 0 or len(lines) < (1 if native else 2)
             or geometry.get('coordinate_space') != 'rotated_crop_top_left'
             or not all(isinstance(line, dict) and isinstance(line.get('text'), str) for line in lines)):

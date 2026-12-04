@@ -456,7 +456,8 @@ class DigitalAdapter:
                         'bbox':first['_source_bbox'],'asset':None,'classification':'native_bullet_glyph'}
                 content=re.sub('^['+BULLET_CHARS+']\\s*','',content.lstrip())
                 removed=len(raw)-len(content)
-                inline_styles=[{**s,'start':s['start']-removed,'end':s['end']-removed} for s in inline_styles if s['start']>=removed]
+                inline_styles=[{**s,'start':max(s['start']-removed,0),'end':s['end']-removed}
+                               for s in inline_styles if s['end']>removed]
             size = median(c['size'] for c in chars)
             if marker:
                 kind='list'

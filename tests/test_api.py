@@ -30,6 +30,34 @@ def test_create_and_density_query(tmp_path, monkeypatch):
     assert all(f["type"] in ("plain", "anno") for f in created["fragments"])
 
 
+def test_curated_terms_take_precedence_over_repeated_dictionary_words(tmp_path, monkeypatch):
+    c = client(tmp_path, monkeypatch)
+    text = (
+        "He is not only the arche, but also the telos of creation. "
+        "Consider the matter sub specie aeternitatis. We consider it sub specie aeternitatis again. "
+        "The word egeneto follows. Christian Dogmatics. The change effected in the incarnation. "
+        "The coins were sold for specie. A string may contain arche2 or https://example.test/telos. "
+        "A break may follow sub. Specie aeternitatis is not a match."
+    )
+    created = c.post("/api/documents", json={"title": "Curated terms", "text": text}).json()
+    expected = [
+        ("arche", "始初 / 本源", "word"),
+        ("telos", "终局 / 目的", "word"),
+        ("sub specie aeternitatis", "在永恒的面向之下", "phrase"),
+        ("sub specie aeternitatis", "在永恒的面向之下", "phrase"),
+        ("egeneto", "成了", "word"),
+    ]
+    for document in (created, c.get(f"/api/documents/{created['id']}", params={"density": 0}).json()):
+        fragments = document["fragments"]
+        assert "".join(f["text"] for f in fragments) == text
+        curated = [f for b in document["blocks"] for f in b["fragments"] if f.get("source") == "curated-term"]
+        assert [(f["text"], f["note"], f["kind"]) for f in curated] == expected
+        assert [(f["text"], f["note"], f["kind"]) for f in fragments if f.get("lemma") in {
+            "arche", "telos", "sub specie aeternitatis", "egeneto"
+        }] == expected
+    assert any(f["text"] == "specie" and "硬币" in f["note"] for f in created["fragments"])
+
+
 def test_feedback_known_disappears_on_refetch(tmp_path, monkeypatch):
     c = client(tmp_path, monkeypatch)
     text = "The ubiquitous serendipity of photosynthesis is rare."
