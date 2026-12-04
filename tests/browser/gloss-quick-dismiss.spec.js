@@ -1,5 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { enableAll, read, readerDefaults, tools } from "./reader-helpers.js";
+import {
+  enableAll,
+  goPage,
+  pageCount,
+  read,
+  readerDefaults,
+  tools,
+} from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
 
@@ -181,6 +188,99 @@ test("hover badge dismisses in normal and reflow DOM, keeps phrases independent,
   await expect.poll(() => visibleGlossCount(page, "ice")).toBe(0);
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
   await expect.poll(() => visibleGlossCount(page, "break the ice")).toBe(1);
+});
+
+test("a dismissed gloss keeps its word still until an edge turn releases the gap", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/profile", { data: { density: 0, vocab_size: 8000 } });
+  const text = [
+    "The ubiquitous tool stayed on the table in the quiet room.",
+    "- Keep the windows open\n- Check the lamps",
+    ...Array(30).fill(
+      "We sat in the quiet room and read the book by the old table. When the sun went down, we walked home together.",
+    ),
+  ].join("\n\n");
+  const imported = await request.post("/api/import", {
+    multipart: {
+      file: {
+        name: "Reserved gloss.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from(text),
+      },
+    },
+  });
+  await expect(imported).toBeOK();
+  const {
+    chapters: [{ doc_id }],
+  } = await imported.json();
+  const doc = await (await request.get(`/api/documents/${doc_id}`)).json();
+  page.__resetTasks.push(() => resetWords(request, doc, ["ubiquitous"]));
+  await read(page, doc_id);
+  expect(await pageCount(page)).toBeGreaterThan(1);
+  await expect(page.locator("#article .list-block").first()).toBeVisible();
+
+  const word = page.locator('#article [data-word="ubiquitous"]');
+  const geometry = () =>
+    word.evaluate((node) => {
+      const { sourceBlock, sourceEnd } = node.dataset;
+      const next = document.querySelector(
+        `#article [data-source-block="${sourceBlock}"][data-source-start="${+sourceEnd + 1}"][data-word]`,
+      );
+      const here = node.getBoundingClientRect(), there = next.getBoundingClientRect();
+      return {
+        x: here.x,
+        y: here.y,
+        gap: here.top === there.top ? there.left - here.right : Infinity,
+      };
+    });
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
+  const normal = await geometry();
+  expect(normal.gap).toBeLessThan(10);
+  const block = doc.blocks[0];
+  const start = block.text.indexOf("ubiquitous");
+  const seeded = await request.post("/api/collections/usage-feedback", {
+    data: {
+      doc_id,
+      anchor: {
+        version: doc.version,
+        block_id: block.id,
+        start,
+        end: start + "ubiquitous".length,
+        quote: "ubiquitous",
+      },
+      action: "need",
+      scope_id: "default",
+      note: "无所不在的",
+    },
+  });
+  await expect(seeded).toBeOK();
+  await page.reload();
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(1);
+  const annotated = await geometry();
+  await word.hover();
+  await page.locator("[data-gloss-dismiss]").click();
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
+  await expect(page.locator("#article .annotation-gloss-space")).toHaveCount(1);
+  const dismissed = await geometry();
+  expect({ x: dismissed.x, y: dismissed.y }).toEqual({
+    x: annotated.x,
+    y: annotated.y,
+  });
+  expect(dismissed.gap).toBeGreaterThan(normal.gap + 1);
+
+  await goPage(page, 1);
+  await expect(word).toHaveCount(0);
+  await goPage(page, 0);
+  const returned = await geometry();
+  expect(returned.gap).toBeLessThanOrEqual(normal.gap + 1);
+  await expect(page.locator("#article .annotation-gloss-space")).toHaveCount(0);
+  await word.click();
+  const need = page.locator('[data-usage-action="need"]');
+  await expect(need).toBeEnabled();
+  await need.click();
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(1);
 });
 
 test("Option+click dismisses annotated gloss, opens word card for unannotated word, and respects reduced motion", async ({
