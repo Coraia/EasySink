@@ -220,6 +220,40 @@ async function withBibleDocument(page, request, text, check) {
   }
 }
 
+test("one click switches Bible cards; the same citation and blank space dismiss without paging", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "Paul writes (Rom. v. 12). John records (John 3:16).\n\n" +
+      "Ordinary text fills the pages for reading. ".repeat(350),
+    async () => {
+      expect(await pageCount(page)).toBeGreaterThan(1);
+      const index = await pageIndex(page);
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      const heading = card.getByRole("heading");
+      await clickCitation(page, "John 3:16");
+      await expect(heading).toHaveText("约翰福音 3:16");
+      await clickCitation(page, "Rom. v. 12");
+      await expect(heading).toHaveText("罗马书 5:12");
+      await clickCitation(page, "Rom. v. 12");
+      await expect(card).toHaveCount(0);
+
+      await clickCitation(page, "John 3:16");
+      await expect(heading).toHaveText("约翰福音 3:16");
+      const leaf = await page.locator("#article .page-leaf").boundingBox();
+      await page.mouse.click(
+        leaf.x + leaf.width * 0.75,
+        leaf.y + leaf.height * 0.8,
+      );
+      await expect(card).toHaveCount(0);
+      expect(await pageIndex(page)).toBe(index);
+    },
+  );
+});
+
 test("scripture cards label cross-chapter verses and keep successful segments", async ({
   page,
   request,

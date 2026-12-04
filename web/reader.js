@@ -596,7 +596,7 @@ export class Reader {
     this.renderDictionary(pop, item);
     this.bindDictionaryPop(el, pop, item, anchor, scope);
   }
-  mountAnchoredPop(el, pop, anchor, { sourceRect, scrollBody = pop, restoreFocus = false } = {}) {
+  mountAnchoredPop(el, pop, anchor, { sourceRect, scrollBody = pop, restoreFocus = false, keepOpenOnPointerDown } = {}) {
     this.closePop();
     const selectionMenu = $("#reading-selection");
     if (selectionMenu) selectionMenu.hidden = true;
@@ -691,7 +691,12 @@ export class Reader {
     });
     scope.on(document, "pointerdown", (ev) => {
       if (document.querySelector("dialog[open]")) return;
-      if (!pop.contains(ev.target) && !el.contains(ev.target)) this.closePop();
+      if (
+        !pop.contains(ev.target) &&
+        !el.contains(ev.target) &&
+        !keepOpenOnPointerDown?.(ev)
+      )
+        this.closePop();
     });
     return scope;
   }

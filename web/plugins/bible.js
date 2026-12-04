@@ -1,6 +1,7 @@
 import { $, api, local, Scope } from "../core.js";
 import { actionIcon } from "../reading-action-icons.js";
 import { sourceRuns } from "../selection-range.js";
+import { sameSelection } from "../source-selection.js";
 import { bibleReferences } from "./bible-reference.js";
 
 const versionKey = "bible-version";
@@ -127,6 +128,14 @@ function mountReader(r) {
   function open(trigger, citation) {
     const rect = rects(citation)[0];
     if (!rect) return;
+    const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
+    if (
+      r.popElement?.dataset.annotationSource === "bible" &&
+      sameSelection(r.popAnchor, anchor)
+    ) {
+      r.closePop();
+      return;
+    }
     const pop = document.createElement("section");
     pop.className = "annotation-pop";
     pop.dataset.annotationSource = "bible";
@@ -140,11 +149,11 @@ function mountReader(r) {
       <p class="bible-notice"></p>`;
     $("h3", pop).textContent = citation.text;
     const body = $(".bible-verses", pop);
-    const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
     const cardScope = r.mountAnchoredPop(trigger, pop, anchor, {
       sourceRect: () => rects(citation)[0],
       scrollBody: body,
       restoreFocus: true,
+      keepOpenOnPointerDown: citationAt,
     });
     mountPassage(pop, cardScope, body, citation.passages);
     $(".close", pop).focus({ preventScroll: true });
@@ -224,37 +233,43 @@ function mountReader(r) {
     subtree: true,
     characterData: true,
   });
-  scope.on(
-    article,
-    "click",
-    (ev) => {
-      if (
-        r.suppressWordClick ||
-        r.selecting ||
-        ev.detail !== 1 ||
-        window.getSelection()?.toString() ||
-        ev.target.closest("a,button,[data-annotation]")
-      )
-        return;
-      const citation = [...visible].find((c) =>
-        rects(c).some(
-          (rect) =>
-            ev.clientX >= rect.left &&
-            ev.clientX <= rect.right &&
-            ev.clientY >= rect.top &&
-            ev.clientY <= rect.bottom,
-        ),
-      );
-      if (!citation) return;
-      ev.stopImmediatePropagation();
-      open(marks.get(citation), citation);
-    },
-    { capture: true },
-  );
+  function citationAt(ev) {
+    if (
+      !article.contains(ev.target) ||
+      ev.target.closest("a,button,[data-annotation]")
+    )
+      return;
+    return [...visible].find((c) =>
+      rects(c).some(
+        (rect) =>
+          ev.clientX >= rect.left &&
+          ev.clientX <= rect.right &&
+          ev.clientY >= rect.top &&
+          ev.clientY <= rect.bottom,
+      ),
+    );
+  }
+  function handleCitationClick(ev) {
+    if (
+      r.suppressWordClick ||
+      r.selecting ||
+      ev.detail !== 1 ||
+      window.getSelection()?.toString()
+    )
+      return false;
+    const citation = citationAt(ev);
+    if (!citation) return false;
+    ev.stopImmediatePropagation();
+    open(marks.get(citation), citation);
+    return true;
+  }
+  r.handleOutsidePopClick = handleCitationClick;
+  scope.on(article, "click", handleCitationClick, { capture: true });
   scope.on(r.events, "draw", schedule);
   scope.on(window, "resize", positionMarks);
   scope.on(window, "scroll", positionMarks, { capture: true, passive: true });
   scope.cleanup(() => {
+    delete r.handleOutsidePopClick;
     observer.disconnect();
     cancelAnimationFrame(frame);
     layer.remove();
