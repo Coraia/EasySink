@@ -63,6 +63,25 @@ def inline_objects(original, value, source):
     return result
 
 
+def inline_styles(original, value, normalization):
+    trim = len(original['text']) - len(original['text'].lstrip())
+    edits = [edit['old_cp'] for edit in normalization['edits']] if normalization else ()
+
+    def project(position):
+        position = max(0, position - trim)
+        return min(len(value), position - sum(max(0, min(position, end) - start) for start, end in edits))
+
+    styles = []
+    for span in original['inline_styles']:
+        if (not isinstance(span, dict) or span.get('kind') not in ('sup', 'sub', 'italic')
+                or type(span.get('start')) is not int or type(span.get('end')) is not int):
+            continue
+        start, end = project(span['start']), project(span['end'])
+        if start < end:
+            styles.append({'start': start, 'end': end, 'kind': span['kind']})
+    return styles
+
+
 def build_representation(pages, book_id, source_sha256, scope=None, page_count=None, overrides=None):
     blocks, text, position = [], [], 0
     overrides = overrides or {}
@@ -152,19 +171,7 @@ def build_representation(pages, book_id, source_sha256, scope=None, page_count=N
             if not asset and isinstance(original.get("inline_styles"), list):
                 # The adapter uses Unicode codepoint offsets. Keep these separate
                 # from source anchors; the reader converts them to DOM UTF-16.
-                raw = original.get("text", "")
-                trim = len(raw) - len(raw.lstrip())
-                styles = []
-                for span in original["inline_styles"]:
-                    if (not isinstance(span, dict) or not isinstance(span.get("kind"), str)
-                            or span["kind"] not in {"sup", "sub"}
-                            or type(span.get("start")) is not int
-                            or type(span.get("end")) is not int):
-                        continue
-                    begin, end = max(0, span["start"] - trim), min(len(value), span["end"] - trim)
-                    if begin < end:
-                        styles.append({"start": begin, "end": end, "kind": span["kind"]})
-                if styles:
+                if styles := inline_styles(original, value, normalization):
                     block["inline_styles"] = styles
             if asset:
                 if original.get("source_type") in {"image", "chart", "table"}:

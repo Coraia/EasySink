@@ -6,7 +6,7 @@ from wise_reader.models import Kind
 from wise_reader.semantics import target
 
 
-def filter_candidates(l0, l1, profile, word_count, density=None, verdicts=None):
+def filter_candidates(l0, l1, profile, word_count, density=None, verdicts=None, *, curated=()):
     """Select automatic annotations; contextual overrides are applied by the reader."""
     density = profile.density if density is None else density
     budget = max(1, round(word_count * density / 100)) if density > 0 else 0
@@ -37,8 +37,8 @@ def filter_candidates(l0, l1, profile, word_count, density=None, verdicts=None):
         a.forced, a.domain in profile.focus_domains,
         a.kind != Kind.WORD, a.last_token - a.first_token, a.rarity,
     ), reverse=True)
-    chosen = []
-    occupied = set()
+    chosen = list(curated)
+    occupied = {token for a in curated for token in range(a.first_token, a.last_token + 1)}
     seen = set()
     automatic_count = 0
     for a in eligible:

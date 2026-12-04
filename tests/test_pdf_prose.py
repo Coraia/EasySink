@@ -16,6 +16,7 @@ from wise_reader.page_translation import BlockRef, align_batch, source_units
 from wise_reader.pdf.prose import PDFProse, Paragraph, SourceBlock
 from wise_reader.pdf.representation import build_representation
 from wise_reader.pdf.text_normalization import normalize_block, reading_position, verified_mapping, whitespace_anchor
+from wise_reader.pdf_lab.adapters.digital_layout import glyph_lines
 from wise_reader.pdf_lab.worker import LocalWorkers, stop_process_group, worker_python
 from wise_reader.reading_assist import projected_anchor, source_ranges
 
@@ -61,6 +62,44 @@ def test_native_spacing_needs_both_lexical_and_geometry_evidence():
     source = digital_block("The team kept the tools p", "repared.")
     source["source"].pop("glyphs")
     assert normalize_block(source) == (source["text"], None)
+
+
+def test_digital_italic_ranges_and_scripts_keep_source_offsets():
+    chars = []
+    x = 72
+    for part, font in (
+        ("😀 In ", "Palatino-Roman"),
+        ("Christian Dogmatics.", "ABCDXY+Palatino-Italic"),
+        (" The ", "Palatino-Roman"),
+        ("change eﬀected", "Times-Oblique"),
+        (" is here. X", "Palatino-Roman"),
+    ):
+        for char in part:
+            if not char.isspace():
+                chars.append(dict(text=char, fontname=font, x0=x, x1=x + 4, top=100, bottom=110, size=10))
+            x += 4
+    for char, top in (("1", 97), ("2", 107)):
+        chars.append(dict(text=char, fontname="Palatino-Roman", x0=x, x1=x + 3, top=top, bottom=top + 6, size=6))
+
+    line, = glyph_lines([{"chars": chars}], 10)
+    page = source_page(1, "Header", "Footer", ((line["text"],), 100))
+    page["blocks"][1]["inline_styles"] = line["inline_styles"]
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    block = next(b for b in blocks if b["text"] == line["text"])
+    assert [(s["kind"], block["text"][s["start"]:s["end"]]) for s in block["inline_styles"]] == [
+        ("italic", "Christian Dogmatics."), ("italic", "change effected"), ("sup", "1"), ("sub", "2")
+    ]
+
+
+def test_normalized_italic_range_moves_with_source_text():
+    page = source_page(1, "Header", "Footer", (("They p repared samples.",), 100))
+    page["coordinate_space"] = "rotated_crop_top_left"
+    block = page["blocks"][1]
+    block["source"]["glyphs"] = digital_block("They p repared samples.", gap=2)["source"]["glyphs"]
+    block["inline_styles"] = [{"start": 16, "end": 23, "kind": "italic"}]
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    normalized = next(b for b in blocks if b["text"] == "They prepared samples.")
+    assert normalized["inline_styles"] == [{"start": 15, "end": 22, "kind": "italic"}]
 
 
 @pytest.mark.parametrize("before,after,old_quote,new_quote,old_offset,new_offset", [

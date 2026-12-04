@@ -11,6 +11,7 @@ from statistics import median
 from .digital import clamp, normalized_text, union
 
 MATH_FONT = re.compile(r'cmmi|cmsy|cmex|msam|msbm|math', re.I)
+ITALIC_FONT = re.compile(r'italic|oblique', re.I)
 BAD_GLYPH = re.compile(r'\(cid:\d+\)|\ufffd')
 
 
@@ -235,6 +236,11 @@ def glyph_lines(lines, base_size):
             at=preceding[-1][0] if preceding else -1
             attached.setdefault(at,[]).append(run)
         text='';styles=[];previous_right=None;previous_size=local_size
+        def add_italic(start):
+            if styles and styles[-1]['kind']=='italic' and styles[-1]['end']==start:
+                styles[-1]['end']=len(text)
+            elif start<len(text):
+                styles.append({'start':start,'end':len(text),'kind':'italic'})
         def add_run(run):
             nonlocal text,previous_right
             start=len(text)
@@ -243,10 +249,15 @@ def glyph_lines(lines, base_size):
             previous_right=max(previous_right or 0,max(c['x1'] for c in run['chars']))
         for run in attached.get(-1,[]):add_run(run)
         for i,c in enumerate(main):
+            italic = bool(ITALIC_FONT.search(c['fontname']))
+            continuation = italic and styles and styles[-1]['kind']=='italic' and styles[-1]['end']==len(text)
+            start=len(text)
             spacing=max(.8,(base_size if mathematical else min(local_size,previous_size,c['size']))*.18)
             if previous_right is not None and c['x0']-previous_right>spacing and text and not text.endswith(' ') and not c['text'].isspace():
                 text+=' '
+                if not continuation:start=len(text)
             text+=normalized_text(c['text'])
+            if italic:add_italic(start)
             previous_right=max(previous_right or 0,c['x1'])
             previous_size=c['size']
             for run in attached.get(i,[]):add_run(run)
