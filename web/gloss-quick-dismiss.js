@@ -84,9 +84,11 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
     !document.querySelector("dialog[open]") &&
     !window.getSelection()?.toString();
 
+  const canDismiss = (item) => item?.block?.id && item.source !== "curated-term";
+
   const placeBadge = (index) => {
     const item = reader.annotations?.[index];
-    if (!item?.block?.id) return false;
+    if (!canDismiss(item)) return false;
     const anchor = reader.anchorFor(item.block.id, item.start, item.end);
     if (!anchor || isFeedbackInFlight(reader.doc.id, anchor)) return false;
     const rect = lastGlossRect(article, index);
@@ -112,7 +114,7 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
   const dismiss = async (index) => {
     if (scope.signal.aborted || !controller.loaded) return false;
     const item = reader.annotations?.[index];
-    if (!item?.block?.id) return false;
+    if (!canDismiss(item)) return false;
     if (!lastGlossRect(article, index)) return false;
     const anchor = reader.anchorFor(item.block.id, item.start, item.end);
     if (!anchor || isFeedbackInFlight(reader.doc.id, anchor)) return false;
@@ -246,7 +248,7 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
   const quickDismissAnnotation = (el, ev) => {
     if (scope.signal.aborted || !controller.loaded) return false;
     const index = +el?.dataset?.annotation;
-    if (!Number.isInteger(index) || !lastGlossRect(article, index)) return false;
+    if (!canDismiss(reader.annotations?.[index]) || !lastGlossRect(article, index)) return false;
     ev.preventDefault();
     cancelDismiss();
     const pending = (pendingDismiss = childScope(scope));

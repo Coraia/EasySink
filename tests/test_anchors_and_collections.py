@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from wise_reader import curated_terms
 from wise_reader.app import create_app
 from wise_reader.assist_context_generation import plan
 from wise_reader.content import Anchor, get_content
@@ -227,3 +228,41 @@ def test_collections_word_feedback_and_document_delete_preserves_records():
         src = c.get(f"/api/collections/{saved['item']['id']}/source").json()
         assert src["available"] is False
         assert src["quote"] == "Alpha"
+
+
+def test_latin_terms_override_preferences_without_using_english_gloss_budget(monkeypatch):
+    with TestClient(create_app()) as c:
+        assert c.patch("/api/profile", json={"density": 15, "vocab_size": 1000,
+                                             "repeat": False, "l1_enabled": False}).is_success
+        text = ("😀 Communicatio idiomatum and communicationis (idiomatum) meet ubiquitous serendipity. "
+                "The communicatio idiomatum stands alone.\n\n"
+                "This is communicatio. Idiomatum starts another sentence.\n\n"
+                "The word communicatio\n\nidiomatum starts another block. "
+                "Here is communicatio 2 idiomatum. Here is energeia, also energeia.")
+        doc = c.post("/api/documents", json={"title": "Latin glosses", "text": text}).json()
+        doc_url = f"/api/documents/{doc['id']}"
+        first = doc["blocks"][0]["text"]
+        retained = _anchor(doc, 0, first.index("Communicatio"), first.index("meet") - 1)
+        assert c.post("/api/collections/usage-feedback", json={
+            "doc_id": doc["id"], "anchor": retained, "action": "need",
+            "scope_id": "pending", "note": "retained overlap",
+        }).is_success
+        assert c.post("/api/feedback", json={"target": "phrase:communicatio idiomatum",
+                                             "verdict": "known"}).is_success
+
+        def fragments(density):
+            response = c.get(doc_url, params={"compact": True, "density": density})
+            assert response.is_success
+            return [f for block in response.json()["blocks"] for f in block["fragments"]
+                    if f["type"] == "anno"]
+
+        assert [(f["text"], f["note"], f["source"], f["forced"]) for f in fragments(0)] == [
+            ("Communicatio idiomatum", "属性相通", "curated-term", True),
+            ("communicationis (idiomatum", "属性相通", "curated-term", True),
+            ("communicatio idiomatum", "属性相通", "curated-term", True),
+            ("energeia", "作用、运作", "curated-term", True),
+            ("energeia", "作用、运作", "curated-term", True),
+        ]
+        assert any(f["text"] == "ubiquitous" and f["source"] == "dictionary" for f in fragments(15))
+        monkeypatch.setattr(curated_terms, "GLOSSES", {})
+        assert not any(f["source"] == "curated-term" for f in fragments(15))

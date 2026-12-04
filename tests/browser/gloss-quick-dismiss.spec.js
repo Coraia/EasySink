@@ -97,6 +97,50 @@ test.afterEach(async ({ page, request }) => {
   }
 });
 
+test("curated glosses survive stored feedback and have no dismiss action", async ({
+  page,
+  request,
+}) => {
+  const term = "communicatio idiomatum";
+  const doc = await (
+    await request.post("/api/documents", {
+      data: { title: "Curated glosses", text: `The ${term} appears here and the ${term} appears again. The telos remains.` },
+    })
+  ).json();
+  const block = doc.blocks[0];
+  const start = block.text.indexOf("idiomatum");
+  const saved = await request.post("/api/collections/feedback", {
+    data: {
+      doc_id: doc.id,
+      anchor: { version: doc.version, block_id: block.id, start, end: start + 9, quote: "idiomatum" },
+      retained: true,
+      note: "old member-word note",
+    },
+  });
+  expect(saved.ok()).toBe(true);
+  await request.patch("/api/profile", { data: { density: 0, repeat: false } });
+  const dismissWrites = [];
+  page.on("request", req => {
+    if (req.method() === "POST" && req.url().endsWith("/api/collections/usage-feedback")) dismissWrites.push(req);
+  });
+
+  await read(page, doc.id);
+  const latin = page.locator('#article [data-target="phrase:communicatio idiomatum"]');
+  await expect.poll(() => visibleGlossCount(page, term)).toBe(2);
+  await expect(page.getByText("old member-word note")).toHaveCount(0);
+  await latin.first().hover();
+  await expect(page.locator("[data-gloss-dismiss]")).toBeHidden();
+  await latin.first().locator(".gloss").click({ modifiers: ["Alt"] });
+  const card = page.locator('.annotation-pop[data-annotation-source="curated-term"]');
+  await expect(card.locator(".meaning")).toHaveText("属性相通");
+  await expect(card.locator("[data-verdict], [data-usage-action], [data-retained]")).toHaveCount(0);
+  await expect(card.locator("[data-collection-word]")).toBeVisible();
+  await card.getByRole("button", { name: "关闭注释", exact: true }).click();
+  await page.locator('#article [data-target="telos"] .gloss').click({ modifiers: ["Alt"] });
+  await expect(card.locator(".meaning")).toHaveText("终局 / 目的");
+  expect(dismissWrites).toHaveLength(0);
+});
+
 test("hover badge dismisses in normal and reflow DOM, keeps phrases independent, and clicks on word or gloss open card", async ({
   page,
   request,

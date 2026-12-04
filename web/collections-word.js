@@ -13,6 +13,7 @@ export function mountCollectionWord(
   { reader, pop, item, anchor, scope: parentScope },
 ) {
   const controller = reader.collectionsController;
+  const builtIn = item.source === "curated-term";
   const enclosedByAnnotation = Boolean(
     anchor &&
     reader.pages?.activeAnnotations?.some(
@@ -23,7 +24,7 @@ export function mountCollectionWord(
         (entry.start < anchor.start || entry.end > anchor.end),
     ),
   );
-  if (enclosedByAnnotation) reader.pages?.wordReflow?.dispose?.();
+  if (builtIn || enclosedByAnnotation) reader.pages?.wordReflow?.dispose?.();
   else {
     reader.pages?.wordReflow?.focus(anchor);
     const preparedNote = dictionaryAnnotationNote(item);
@@ -44,10 +45,10 @@ export function mountCollectionWord(
   ($(".word-card-title", pop) || $("h3", pop)).after(currentMeaning);
   const section = document.createElement("section");
   section.className = "collections-word";
-  section.innerHTML = `<div class="collections-scope-line"><span data-usage-label>正在读取范围…</span><button type="button" data-usage-edit aria-label="调整生效范围" title="调整生效范围">${actionIcon("edit")}</button><button type="button" data-learning-open aria-label="查看标注反馈趋势" title="查看标注反馈趋势">${actionIcon("grammar")}<span>趋势</span></button></div>
+  section.innerHTML = `${builtIn ? "" : `<div class="collections-scope-line"><span data-usage-label>正在读取范围…</span><button type="button" data-usage-edit aria-label="调整生效范围" title="调整生效范围">${actionIcon("edit")}</button><button type="button" data-learning-open aria-label="查看标注反馈趋势" title="查看标注反馈趋势">${actionIcon("grammar")}<span>趋势</span></button></div>
     <div class="collections-independent" role="group" aria-label="注释反馈"><button type="button" data-usage-action="need"></button><button type="button" data-usage-action="known"></button><button type="button" data-retained></button></div>
     <p class="collections-help">需注释与认识跨书生效（短语独立）· 仅此处只保留本处</p><p class="collections-help" id="word-annotation-availability" data-annotation-availability hidden></p><div class="collections-usage-status"><span data-usage-status></span><button type="button" data-usage-action="auto" hidden></button></div>
-    <div data-usage-editor hidden><label>生效范围<select data-usage-scope aria-label="生效范围"></select></label><p class="collections-help">默认按整个词（含常见变形）或所选短语跨书生效；词典短语独立，不会被单词“认识”屏蔽。需要区分多义时可收窄到搭配或仅当前位置。</p><button type="button" data-usage-confirm>确认范围</button></div>
+    <div data-usage-editor hidden><label>生效范围<select data-usage-scope aria-label="生效范围"></select></label><p class="collections-help">默认按整个词（含常见变形）或所选短语跨书生效；词典短语独立，不会被单词“认识”屏蔽。需要区分多义时可收窄到搭配或仅当前位置。</p><button type="button" data-usage-confirm>确认范围</button></div>`}
     <p class="collections-status" role="status"></p><div class="collections-actions"><button type="button" data-word-edit hidden>我的释义 / 已存解释</button><button type="button" data-state-retry hidden>重新加载记录</button></div>`;
   const saveButton = document.createElement("button");
   saveButton.type = "button";
@@ -102,6 +103,20 @@ export function mountCollectionWord(
     saved = controller.state.items.find(
       (value) => value.kind === "word" && sameSelection(value.anchor, anchor),
     );
+    setReadingAction(saveButton, "star", saved ? "已收藏" : "收藏", saved ? "取消收藏词语" : "收藏词语");
+    saveButton.setAttribute("aria-pressed", String(Boolean(saved)));
+    saveButton.disabled = busy || !controller.loaded;
+    $("[data-word-edit]", section).hidden = !saved;
+    $("[data-state-retry]", section).hidden = !controller.error && !usageError;
+    $(".collections-actions", section).hidden = !saved && !controller.error && !usageError;
+    if (!busy)
+      status.textContent = controller.error
+        ? `记录未能加载：${controller.error.message}`
+        : usageError ? `生效范围暂不可用：${usageError.message}` : "";
+    if (builtIn) {
+      currentMeaning.hidden = true;
+      return;
+    }
     feedback = controller.state.feedback.find((value) =>
       sameSelection(value.anchor, anchor),
     );
@@ -161,9 +176,6 @@ export function mountCollectionWord(
         : feedback?.understood === true
         ? "此前记录：已掌握本处"
         : "未反馈";
-    setReadingAction(saveButton, "star", saved ? "已收藏" : "收藏", saved ? "取消收藏词语" : "收藏词语");
-    saveButton.setAttribute("aria-pressed", String(Boolean(saved)));
-    saveButton.disabled = busy || !controller.loaded;
     const notes = annotationNotes();
     const availability = $("[data-annotation-availability]", section);
     availability.hidden = Boolean(notes.dictionary) && !emptyScopedNeed();
@@ -195,13 +207,6 @@ export function mountCollectionWord(
     confirmScope.disabled = !usageChoices || busy || emptyScopedNeed();
     if (emptyScopedNeed()) confirmScope.setAttribute("aria-describedby", availability.id);
     else confirmScope.removeAttribute("aria-describedby");
-    $("[data-word-edit]", section).hidden = !saved;
-    $("[data-state-retry]", section).hidden = !controller.error && !usageError;
-    $(".collections-actions", section).hidden = !saved && !controller.error && !usageError;
-    if (!busy)
-      status.textContent = controller.error
-        ? `记录未能加载：${controller.error.message}`
-        : usageError ? `生效范围暂不可用：${usageError.message}` : "";
   };
   const onAction = async (event) => {
     const button = event.target.closest(
@@ -362,8 +367,8 @@ export function mountCollectionWord(
       if (!scope.signal.aborted) { usageError = error; render(); }
     }
   }
-  loadUsage();
-  pop.adoptContext = async (record) => {
+  if (!builtIn) loadUsage();
+  if (!builtIn) pop.adoptContext = async (record) => {
     if (!controller.loaded) throw new Error("阅读记录尚未就绪，请先重新加载记录。");
     if (!record || !sameSelection(record.anchor, anchor)) throw new Error("解释与当前原文位置不一致。");
     const existing = controller.state.items.find(value => value.kind === "word" && sameSelection(value.anchor, anchor));
