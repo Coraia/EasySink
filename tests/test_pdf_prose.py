@@ -192,24 +192,47 @@ def test_publication_links_detached_bare_number_citation(citation, top):
     ]
 
 
-@pytest.mark.parametrize("lines,bbox,kind", [
-    (["The account continues on p. 42 of the report."], [72, 705, 380, 714], "paragraph"),
-    (["11 people answered the question."], [72, 705, 380, 714], "paragraph"),
-    (["11 Cf. the previous chapter."], [72, 705, 380, 716], "paragraph"),
-    (["11 Cf. the previous chapter."], [72, 675, 380, 684], "paragraph"),
-    (["1 First bibliography entry, p. 4.", "2 Second bibliography entry, p. 12."],
-     [72, 704, 380, 729], "paragraph"),
-    (["1 First bibliography entry, p. 4."], [72, 705, 380, 714], "list"),
+def test_page_filling_separator_does_not_hide_margin_objects():
+    # The vector fallback unions more than 256 drawing objects into one
+    # page-sized separator. Treating it as a neighbour made every page of a
+    # dense book report "no margin objects", losing page labels and notes.
+    page = source_page(1, "Header", "1 Cf. the previous chapter.",
+                       (("Body text at its usual size.",), 600))
+    page["non_content_objects"].append({
+        "type": "separator", "text": "",
+        "source": {"page_number": 1, "bbox": [0, 0, 612, 792]},
+    })
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    label = next(b for b in blocks if b.get("page_furniture"))
+    assert [item["role"] for item in label["page_furniture"]] == ["printed-page-label"]
+    assert blocks[-1]["type"] == "footnote"
+
+
+@pytest.mark.parametrize("lines,bbox,kind,expected", [
+    (["The account continues on p. 42 of the report."], [72, 705, 380, 714], "paragraph", "paragraph"),
+    (["11 people answered the question."], [72, 705, 380, 714], "paragraph", "paragraph"),
+    # A footnote set at body size, exactly like the real page this was reported
+    # on: only the marker plus the citation abbreviation separates it from prose.
+    (["11 Cf. the previous chapter."], [72, 705, 380, 716], "paragraph", "footnote"),
+    (["11 Cf. the previous chapter."], [72, 675, 380, 684], "paragraph", "paragraph"),
+    # Two notes merged into one block are still notes; a reference list with
+    # three or more numbered entries stays body text.
+    (["1 First note, p. 4.", "2 Second note, p. 12."],
+     [72, 704, 380, 729], "paragraph", "footnote"),
+    (["1 First bibliography entry, p. 4.", "2 Second bibliography entry, p. 12.",
+      "3 Third bibliography entry, p. 30."],
+     [72, 704, 380, 748], "paragraph", "paragraph"),
+    (["1 First bibliography entry, p. 4."], [72, 705, 380, 714], "list", "list-item"),
 ])
-def test_publication_keeps_body_lines_and_bibliographies_out_of_footnotes(lines, bbox, kind):
+def test_publication_keeps_body_lines_and_bibliographies_out_of_footnotes(lines, bbox, kind, expected):
     page = source_page(1, "Header", " ".join(lines), (("Body text at its usual size.",), 600))
     entry = page["blocks"][-1]
     entry.update(type=kind, raw_text="\n".join(lines))
     entry["source"]["bbox"] = bbox
     _, blocks, _ = build_representation([page], 1, "fixture")
     assert blocks[-1]["text"] == " ".join(lines)
-    assert blocks[-1]["type"] == ("list-item" if kind == "list" else "paragraph")
-    assert "pdf_role" not in blocks[-1]
+    assert blocks[-1]["type"] == expected
+    assert ("pdf_role" in blocks[-1]) == (expected == "footnote")
 
 
 def test_translation_uses_the_complete_body_group_without_the_separate_note(monkeypatch):

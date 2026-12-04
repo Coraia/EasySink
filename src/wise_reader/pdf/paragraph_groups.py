@@ -8,6 +8,18 @@ from .text_normalization import source_lines
 POLICY = 'adjacent-source-pages-continuation-v1'
 NOTE_MARKER = re.compile(r'^(?:(\d+)[.)]|\[(\d+)\]|(\d+))\s+(?=\S)')
 _NOTE_CITATION = re.compile(r'^(?:cf\.|ibid\b)|\b(?:pp?|vol|chap)\.\s*\d')
+# A footnote block carries one marker, or two when the converter merges two
+# notes; a reference list keeps announcing itself with numbered entries. Counting
+# them keeps bibliographies out of the footnote lane while still catching merged
+# notes. Extracted text has no reliable line breaks, so an entry boundary is
+# "start of text" or a sentence end followed by a number and a capital.
+_NUMBERED_ENTRY = re.compile(r'(?:^|\.\s+)\d{1,3}\s+(?=[A-Z])')
+FOOTNOTE_MAX_ENTRIES = 3
+FOOTNOTE_MAX_LINES = 3.2
+
+
+def _numbered_entries(block):
+    return len(_NUMBERED_ENTRY.findall(block.get('text', '')))
 
 
 def _box(block):
@@ -27,12 +39,20 @@ def _margin_objects(page):
     height = page.get('height', 0)
     if not height or not page.get('width'):
         return ()
+    width = page['width']
     objects = [*page['blocks'], *page.get('non_content_objects', [])]
     boxes = [(obj, box) for obj in objects if (box := _box(obj))]
     sizes = [size for obj, box in boxes
              if height * .075 < box[1] < height * .89 and _plain(obj)
              and (size := _line_height(source_lines(obj)))]
     body_size = median(sizes) if sizes else 0
+    # A full-bleed decoration is not a neighbour that a margin object could be
+    # detached from. The vector fallback unions more than 256 drawing objects
+    # into one page-sized separator, so counting those made every page of a
+    # dense book report "no margin objects" and lost its page labels and notes.
+    page_area = width * height
+    neighbours = [(obj, box) for obj, box in boxes
+                  if (box[2] - box[0]) * (box[3] - box[1]) <= .8 * page_area]
     result = []
     for obj, box in boxes:
         text = ' '.join(obj.get('text', '').casefold().split())
@@ -40,12 +60,18 @@ def _margin_objects(page):
         if not text or obj.get('asset') or obj.get('asset_url') or size > height * .04:
             continue
         side = 'header' if box[3] < height * .075 else 'footer' if box[1] > height * .89 else None
-        if box[1] > height * .86 and size < .92 * body_size and obj['type'] == 'paragraph':
+        if box[1] > height * .86 and size <= FOOTNOTE_MAX_LINES * (body_size or size) \
+                and obj['type'] == 'paragraph':
             marker = NOTE_MARKER.match(text)
-            if marker and marker[3] and _NOTE_CITATION.search(text[marker.end():]):
+            if (marker and marker[3] and _NOTE_CITATION.search(text[marker.end():])
+                    and _numbered_entries(obj) < FOOTNOTE_MAX_ENTRIES):
                 side = 'footnote'
-        if side and all(max(box[1] - other[3], other[1] - box[3]) >= size * .65
-                        for item, other in boxes if item is not obj):
+        # Clearance is judged against a text line, not against the whole block:
+        # a three-line note sits right under the body text and would otherwise
+        # demand 20pt of empty space that no typeset page has.
+        clearance = min(size, body_size or size) * .65
+        if side and all(max(box[1] - other[3], other[1] - box[3]) >= clearance
+                        for item, other in neighbours if item is not obj):
             result.append((obj, side, text, box, body_size))
     return result
 
@@ -81,8 +107,10 @@ def _furniture(pages):
             elif hint in {'running_title', 'running_furniture'} and obj.get('type') == 'page_' + side:
                 result[id(obj)] = (side, 'detached-margin+engine-label')
             elif side == 'footer' and (obj['type'] == 'footnote' or
-                    body_size and box[3] - box[1] < .92 * body_size and
-                    (marker := NOTE_MARKER.match(text)) and not marker[3]):
+                    obj['type'] == 'paragraph' and
+                    body_size and box[3] - box[1] <= FOOTNOTE_MAX_LINES * body_size and
+                    (marker := NOTE_MARKER.match(text)) and not marker[3] and
+                    _numbered_entries(obj) < FOOTNOTE_MAX_ENTRIES):
                 result[id(obj)] = ('footnote', 'detached-margin+footnote-label-or-marker')
     return result
 
