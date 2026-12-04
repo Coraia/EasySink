@@ -6,10 +6,9 @@ import math
 import re
 
 from .text_normalization import normalize_block
-from .paragraph_groups import apply_paragraph_groups, paragraph_projection
+from .paragraph_groups import NOTE_MARKER, apply_paragraph_groups, paragraph_projection
 
 OBJECT = "\ufffc"
-NOTE_MARKER = re.compile(r"^(?:([0-9]+)[.)]|\[([0-9]+)\])\s")
 
 
 def link_footnotes(blocks):
@@ -17,7 +16,7 @@ def link_footnotes(blocks):
     for block in blocks:
         if block['type'] == 'footnote':
             if match := NOTE_MARKER.match(block['text']):
-                notes.setdefault(match[1] or match[2], []).append(block)
+                notes.setdefault(match[1] or match[2] or match[3], []).append(block)
         for style in block.get('inline_styles', []):
             marker = block['text'][style['start']:style['end']]
             if style['kind'] == 'sup' and re.fullmatch(r"[0-9]+", marker):

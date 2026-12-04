@@ -6,6 +6,8 @@ from statistics import median
 from .text_normalization import source_lines
 
 POLICY = 'adjacent-source-pages-continuation-v1'
+NOTE_MARKER = re.compile(r'^(?:(\d+)[.)]|\[(\d+)\]|(\d+))\s+(?=\S)')
+_NOTE_CITATION = re.compile(r'^(?:cf\.|ibid\b)|\b(?:pp?|vol|chap)\.\s*\d')
 
 
 def _box(block):
@@ -38,6 +40,10 @@ def _margin_objects(page):
         if not text or obj.get('asset') or obj.get('asset_url') or size > height * .04:
             continue
         side = 'header' if box[3] < height * .075 else 'footer' if box[1] > height * .89 else None
+        if box[1] > height * .86 and size < .92 * body_size and obj['type'] == 'paragraph':
+            marker = NOTE_MARKER.match(text)
+            if marker and marker[3] and _NOTE_CITATION.search(text[marker.end():]):
+                side = 'footnote'
         if side and all(max(box[1] - other[3], other[1] - box[3]) >= size * .65
                         for item, other in boxes if item is not obj):
             result.append((obj, side, text, box, body_size))
@@ -54,6 +60,9 @@ def _furniture(pages):
                  if other != n and other in by_number and _same_layout(page, by_number[other])
                  for item in candidates[other]]
         for obj, side, text, box, body_size in objects:
+            if side == 'footnote':
+                result[id(obj)] = ('footnote', 'detached-margin+bare-citation-marker')
+                continue
             matching = [(other, item[2]) for other, other_page, item in peers if item[1] == side
                         and abs(box[0] / page['width'] - item[3][0] / other_page['width']) <= .045
                         and abs(box[1] / page['height'] - item[3][1] / other_page['height']) <= .025]
@@ -73,7 +82,7 @@ def _furniture(pages):
                 result[id(obj)] = (side, 'detached-margin+engine-label')
             elif side == 'footer' and (obj['type'] == 'footnote' or
                     body_size and box[3] - box[1] < .92 * body_size and
-                    re.match(r'^(?:\d+[.)]|\[\d+\])\s+\S', text)):
+                    (marker := NOTE_MARKER.match(text)) and not marker[3]):
                 result[id(obj)] = ('footnote', 'detached-margin+footnote-label-or-marker')
     return result
 
