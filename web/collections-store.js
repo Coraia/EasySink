@@ -27,7 +27,7 @@ export function createCollectionsStore() {
     events.dispatchEvent(new CustomEvent("change", { detail }));
   const read = (path = "", owner = scope) =>
     api(`/collections${path}`, { signal: owner.signal });
-  const write = (path, body, method = "POST") => {
+  const write = (path, body, method = "POST", meta = null) => {
     const keepalive =
       !["/import", "/cleanup"].includes(path) &&
       (!body ||
@@ -37,7 +37,7 @@ export function createCollectionsStore() {
     request.then(
       (result) => {
         pending.delete(request);
-        changed({ path, result });
+        changed({ path, result, meta });
       },
       () => {
         pending.delete(request);
@@ -65,7 +65,7 @@ export function createCollectionsStore() {
     event.preventDefault();
     event.returnValue = "";
   });
-  const undo = (result, message) =>
+  const undo = (result, message, { afterUndo } = {}) =>
     toast(
       message,
       result.undo_token
@@ -73,6 +73,7 @@ export function createCollectionsStore() {
             label: "撤销",
             run: async () => {
               await write("/undo", { token: result.undo_token });
+              await afterUndo?.();
               toast("已恢复操作前的状态");
             },
           }

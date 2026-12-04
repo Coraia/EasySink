@@ -24,7 +24,7 @@ export function setupReadingInteractions(r) {
       !r.focus.isOpen() &&
       (notice || /^(先|请|已到)|失败|无法|未能|暂时|未配置|还没有/.test(text))
     )
-      toast(text);
+      toast(text, { error: /失败|无法|未能|暂时|未配置/.test(text) });
   };
   r.anchorFor = (id, start, end) => {
     const b = r.doc.blocks.find((b) => b.id === id);

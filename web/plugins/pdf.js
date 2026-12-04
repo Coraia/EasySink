@@ -699,7 +699,7 @@ class OriginalViewer {
     if (this.dialog?.open) this.dialog.close();
     this.dialog?.remove();
     if (returnToReader && !this.owner.signal.aborted)
-      Promise.resolve(this.onReturn?.()).catch((error) => toast(error.message));
+      Promise.resolve(this.onReturn?.()).catch((error) => toast(error.message, { error: true }));
   }
 }
 
@@ -1076,14 +1076,14 @@ class PDFReading {
       source?.book_id != null &&
       String(source.book_id) !== String(this.book)
     ) {
-      toast("这份引用不属于当前书籍，来源未打开。");
+      toast("这份引用不属于当前书籍，来源未打开。", { error: true });
       return;
     }
     if (
       source?.source_sha256 &&
       source.source_sha256 !== this.r.doc.pdf.source_sha256
     ) {
-      toast("原件身份不匹配，来源未打开。");
+      toast("原件身份不匹配，来源未打开。", { error: true });
       return;
     }
     this.viewer?.dispose();
@@ -1176,7 +1176,7 @@ class PDFReading {
               button.textContent = data.active ? "已加书签" : "书签";
               toast(data.active ? "已为原图添加书签" : "已移除原图书签");
             } catch (error) {
-              if (error.name !== "AbortError") toast(error.message);
+              if (error.name !== "AbortError") toast(error.message, { error: true });
             } finally {
               if (!scope.signal.aborted) button.disabled = false;
             }
@@ -1498,7 +1498,7 @@ async function preparation(ctx, scope, id, { autoRead = true } = {}) {
             if (!scope.signal.aborted) await refresh();
           } catch (error) {
             if (!scope.signal.aborted && error.name !== "AbortError")
-              toast(error.message);
+              toast(error.message, { error: true });
           } finally {
             if (!scope.signal.aborted) restore.disabled = false;
           }

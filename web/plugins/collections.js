@@ -9,6 +9,7 @@ import {
 import { mountCollectionsList, mountResurface } from "../collections-list.js";
 import { mountCollectionWord } from "../collections-word.js";
 import { adoptedExplanations } from "../collections-context.js";
+import { installGlossQuickDismiss } from "../gloss-quick-dismiss.js";
 
 const STATE_READINESS_MS = 1500;
 
@@ -87,8 +88,8 @@ export function install(ctx) {
       initial = true;
     let annotationSignature = "[]",
       markSignature = "[]";
-    const publish = (payload, error = null, redraw = true) => {
-      if (scope.signal.aborted) return;
+    const publish = (payload, error = null, redraw = true, beforeDraw = null) => {
+      if (scope.signal.aborted) return Promise.resolve();
       if (!Array.isArray(payload?.items) || !Array.isArray(payload?.feedback))
         throw new Error("收藏记录返回格式不完整，请重试");
       state = { items: payload.items || [], feedback: payload.feedback || [], usage_matches: payload.usage_matches || [] };
@@ -131,18 +132,28 @@ export function install(ctx) {
         }
       }
       events.dispatchEvent(new Event("state"));
+      let drawPromise = Promise.resolve();
       if (mounted) {
         reader.emit("collections-change", {
           state,
           ...(error ? { error } : {}),
         });
-        if (annotationsChanged && redraw)
+        if (annotationsChanged && redraw) {
+          beforeDraw?.();
+          const previous = reader.annotationDrawPromise;
           reader.emit("annotations-change", {
             initial,
             feedback: state.feedback,
           });
+          if (
+            reader.annotationDrawPromise &&
+            reader.annotationDrawPromise !== previous
+          )
+            drawPromise = reader.annotationDrawPromise;
+        }
       }
       initial = false;
+      return drawPromise;
     };
     const unavailable = (error) => {
       if (scope.signal.aborted) return;
@@ -168,6 +179,7 @@ export function install(ctx) {
       loading: false,
       error: null,
       scope,
+      lastSync: Promise.resolve(),
       get state() {
         return state;
       },
@@ -177,7 +189,7 @@ export function install(ctx) {
       applyAnnotations(baseblocks = reader.doc.blocks) {
         return overlay.apply(baseblocks);
       },
-      async reload({ redraw = true } = {}) {
+      async reload({ redraw = true, beforeDraw = null } = {}) {
         if (scope.signal.aborted) return;
         const current = ++generation,
           docId = reader.doc.id,
@@ -189,6 +201,7 @@ export function install(ctx) {
         request.cleanup(() => read.scope.dispose());
         controller.loading = true;
         events.dispatchEvent(new Event("state"));
+        let drawPromise = Promise.resolve();
         try {
           const result = await read.result;
           if (
@@ -210,7 +223,7 @@ export function install(ctx) {
           // indexed fallback and let the user retry once UI mounting finishes.
           if (beforeLayout && !mounted && reader.pages)
             throw new Error("阅读准备尚未结束，请稍后重试收藏记录");
-          publish(result.payload, null, redraw);
+          drawPromise = publish(result.payload, null, redraw, beforeDraw);
         } catch (error) {
           if (
             scope.signal.aborted ||
@@ -233,6 +246,7 @@ export function install(ctx) {
             if (!scope.signal.aborted) events.dispatchEvent(new Event("state"));
           }
         }
+        await drawPromise;
       },
       mount() {
         if (mounted || scope.signal.aborted) return false;
@@ -244,10 +258,25 @@ export function install(ctx) {
           void controller.reload();
         });
         let refreshTimer;
+        const cancelPendingRefresh = () => {
+          clearTimeout(refreshTimer);
+          refreshTimer = 0;
+          reader.annotationRefreshPending = false;
+        };
+        controller.cancelPendingRefresh = cancelPendingRefresh;
         const reconcileAnnotations = () => {
           if (!reader.annotationRefreshPending || reader.popElement || scope.signal.aborted) return;
-          if (reader.pages?.animating || reader.pages?.displayPending || !reader.pages?.complete) {
-            refreshTimer=setTimeout(reconcileAnnotations,200);
+          const phase = document.querySelector("#article")?.dataset.reflowPhase;
+          if (
+            reader.pages?.animating ||
+            reader.pages?.displayPending ||
+            !reader.pages?.complete ||
+            reader.pages?.wordReflow?.updating ||
+            reader.pages?.wordReflow?.flushing ||
+            phase === "preparing" ||
+            phase === "playing"
+          ) {
+            refreshTimer = setTimeout(reconcileAnnotations, 200);
             return;
           }
           reader.annotationRefreshPending = false;
@@ -261,8 +290,12 @@ export function install(ctx) {
         });
         scope.cleanup(() => clearTimeout(refreshTimer));
         scope.on(store.events, "change", (event) => {
-          const {path, result} = event.detail;
+          const {path, result, meta} = event.detail;
           if (["/resurface", "/export"].includes(path)) return;
+          if (meta?.handledBy === controller) return;
+          if (["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
+            cancelPendingRefresh();
+          }
           if (path === "" || path === "/adopt" || path === "/feedback" ||
               /^\/\d+/.test(path) || ["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
             // A book list can remove a record in an already warmed neighbor.
@@ -285,8 +318,11 @@ export function install(ctx) {
             }).catch(error => {
               if (!scope.signal.aborted) reader.status(`辅助调整暂未更新：${error.message}`);
             });
+            controller.lastSync = refresh;
             if (needsGloss) reader.annotationDrawPromise = refresh;
-          } else void controller.reload();
+          } else {
+            controller.lastSync = controller.reload();
+          }
         });
         scope.cleanup(() => {
           painter.clear();
@@ -366,10 +402,12 @@ export function install(ctx) {
     }
     if (scope.signal.aborted) return;
     installReadingLearning(reader, scope);
+    installGlossQuickDismiss(reader, store, controller, scope);
     if (controller.error)
       toast(
         `收藏划线与反馈暂不可用：${controller.error.message}。正文可继续阅读。`,
         {
+          error: true,
           label: "重试",
           run: async () => {
             await controller.reload();
@@ -378,6 +416,7 @@ export function install(ctx) {
                 controller.error
                   ? `${controller.error.message}；可从收藏面板重试`
                   : "正文收藏记录已加载",
+                controller.error ? { error: true } : undefined,
               );
           },
         },
@@ -450,7 +489,7 @@ export function install(ctx) {
               : "已保存划线",
         );
       } catch (error) {
-        if (!scope.signal.aborted) toast(error.message);
+        if (!scope.signal.aborted) toast(error.message, { error: true });
       } finally {
         writing = false;
         updateAction();

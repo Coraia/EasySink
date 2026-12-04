@@ -30,7 +30,7 @@ export function install(ctx) {
       if (reader.doc.id === origin.doc_id)
         await reader
           .restore(origin, { mark: false })
-          .catch((error) => toast(error.message));
+          .catch((error) => toast(error.message, { error: true }));
       else ctx.jump(origin.doc_id, origin);
     });
     reader.scope.on(back, "keydown", (event) => {
@@ -109,7 +109,7 @@ export function install(ctx) {
       if (current.requestId) {
         const url = `/documents/${doc}/assist-requests/${current.requestId}`;
         api(url, { method: "DELETE", keepalive: true }).catch((err) =>
-          toast(err.message),
+          toast(err.message, { error: true }),
         );
       }
     }
@@ -554,7 +554,7 @@ export function install(ctx) {
               break;
             }
             offerReturn(reader);
-            reader.restore(target).catch((error) => toast(error.message));
+            reader.restore(target).catch((error) => toast(error.message, { error: true }));
           } else ctx.jump(target.doc_id, target);
           break;
         }

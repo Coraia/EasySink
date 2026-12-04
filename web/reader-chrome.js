@@ -1,5 +1,5 @@
 import { openReadingAI } from "./ai-setup-guard.js";
-import { $, api, e, local, toast } from "./core.js";
+import { $, api, e, local, toast, toastEnabled, setToastEnabled } from "./core.js";
 
 const icons = {
   outline: '<path d="M4 5h16M4 12h16M4 19h16"/>',
@@ -408,7 +408,12 @@ export function installReaderChrome(r) {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
     } catch {
-      toast(window.wiseReaderDesktop?.nativeTrackpad ? "当前窗口不支持全屏。" : "当前窗口不支持全屏，可使用浏览器全屏。");
+      toast(
+        window.wiseReaderDesktop?.nativeTrackpad
+          ? "当前窗口不支持全屏。"
+          : "当前窗口不支持全屏，可使用浏览器全屏。",
+        { error: true },
+      );
     }
   });
   r.scope.on(document, "fullscreenchange", () => {
@@ -591,10 +596,15 @@ export function installCoreReaderTools(r) {
       `<div class="more-groups">
         <section aria-labelledby="more-reading-title"><h3 id="more-reading-title">阅读操作</h3><div id="more-reading" class="more-reading-tools"></div><div id="more-chapters"></div></section>
         <section aria-labelledby="more-view-title"><h3 id="more-view-title">阅读视图</h3><div id="more-view"></div></section>
-        <section aria-labelledby="more-settings-title"><h3 id="more-settings-title">设置</h3><nav class="more-links" aria-label="设置"><button type="button" class="reader-secondary-tool" data-reading-ai>文本 AI 设置</button><a class="button reader-secondary-tool" href="#/ai">语音设置 ↗</a><a class="button reader-secondary-tool" href="#/profile">阅读偏好 ↗</a><a class="button reader-secondary-tool" href="#/labs">功能管理 ↗</a></nav></section>
+        <section aria-labelledby="more-settings-title"><h3 id="more-settings-title">设置</h3><label class="more-toggle" for="more-toast-enabled"><span>显示底部操作提示</span><input class="switch" type="checkbox" id="more-toast-enabled" data-toast-toggle aria-label="显示底部操作提示" ${toastEnabled() ? "checked" : ""}></label><nav class="more-links" aria-label="设置"><button type="button" class="reader-secondary-tool" data-reading-ai>文本 AI 设置</button><a class="button reader-secondary-tool" href="#/ai">语音设置 ↗</a><a class="button reader-secondary-tool" href="#/profile">阅读偏好 ↗</a><a class="button reader-secondary-tool" href="#/labs">功能管理 ↗</a></nav></section>
       </div>`,
       (el, scope) => {
         scope.on($("[data-reading-ai]", el), "click", () => openReadingAI(r));
+        const toastToggle = $("#more-toast-enabled", el);
+        scope.on(toastToggle, "change", (ev) => setToastEnabled(ev.target.checked));
+        scope.on(window, "wr:toast-pref-change", () => {
+          toastToggle.checked = toastEnabled();
+        });
         const extra = $("#reader-extra-tools"),
           book = $("#reader-book-actions"),
           tools = [...extra.children],

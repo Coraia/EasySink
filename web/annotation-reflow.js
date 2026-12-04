@@ -738,7 +738,7 @@ export class AnnotationReflow {
   async transition(state,signature,{prepareOnly=false,signal=this.currentRun().signal}={}) {
     if(!prepareOnly)document.querySelector('#article').dataset.reflowPhase='preparing';
     if(this.reduced) {if(prepareOnly)return;this.finish();this.draw(state);this.adopt(state,signature);return;}
-    if(this.pair && [this.pair.from,this.pair.to].includes(signature)) {
+    if(this.pair && this.ghosts?.isConnected && [this.pair.from,this.pair.to].includes(signature)) {
       const progress=this.groups[0]?.currentTime ?? (this.signature===this.pair.to?220:0);
       const forward=signature===this.pair.to;
       clearTimeout(this.timer);
@@ -766,6 +766,7 @@ export class AnnotationReflow {
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
       if(signal.aborted || !this.eligible())return;
+      if(this.ghosts!==staged.ghosts) {this.adopt(state,signature);return;}
       const start=document.timeline.currentTime;
       this.groups.forEach(animation=>{animation.currentTime=0;animation.play();animation.startTime=start;});
       document.querySelector('#article').dataset.reflowPhase='playing';
@@ -847,6 +848,7 @@ export class AnnotationReflow {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     if(signal.aborted || !this.eligible())return;
+    if(this.ghosts!==ghosts) {this.adopt(state,signature);return;}
     const start=document.timeline.currentTime;
     this.groups.forEach(animation=>{animation.currentTime=0;animation.play();animation.startTime=start;});
     document.querySelector('#article').dataset.reflowPhase='playing';

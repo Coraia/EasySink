@@ -1358,6 +1358,75 @@ body.immersive .reading-sheet {
   padding: 0;
   white-space: nowrap;
 }
+#toast .toast-mute {
+  opacity: 0.72;
+  font-size: 13px;
+  text-decoration: none;
+  padding-left: 4px;
+}
+#toast .toast-mute:hover,
+#toast .toast-mute:focus-visible {
+  opacity: 1;
+  text-decoration: underline;
+}
+.gloss-dismiss-badge {
+  position: fixed;
+  z-index: 40;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.gloss-dismiss-badge[hidden] {
+  display: none !important;
+}
+.gloss-dismiss-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-family: -apple-system, "PingFang SC", sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--gloss);
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--gloss) 42%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.gloss-dismiss-badge:hover .gloss-dismiss-dot,
+.gloss-dismiss-badge:focus-visible .gloss-dismiss-dot {
+  background: var(--gloss);
+  color: var(--paper);
+  border-color: var(--gloss);
+  transform: scale(1.06);
+}
+.more-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gloss-dismiss-dot {
+    transition: none;
+  }
+  .gloss-dismiss-badge:hover .gloss-dismiss-dot,
+  .gloss-dismiss-badge:focus-visible .gloss-dismiss-dot {
+    transform: none;
+  }
+}
 #toast [data-ai-setup-link] {
   color: inherit;
   text-decoration: underline;

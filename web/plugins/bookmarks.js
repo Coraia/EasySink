@@ -97,7 +97,10 @@ export function install(ctx) {
       });
       publish();
       if (!r.scope.signal.aborted)
-        toast(failed.length ? "书签未能移除，已恢复。" + failed[0].message : "书签已移除");
+        toast(
+          failed.length ? "书签未能移除，已恢复。" + failed[0].message : "书签已移除",
+          failed.length ? { error: true } : undefined,
+        );
     };
     const toggle = async (anchor = r.selection || r.position()) => {
       if (adding || removing.size) return;
@@ -167,13 +170,13 @@ export function install(ctx) {
           const anchor = b.anchor || { ratio: b.scroll_ratio };
           r.focus.close();
           if (b.doc_id === r.doc.id)
-            Promise.resolve(r.restore(anchor)).catch(err => toast(err.message));
+            Promise.resolve(r.restore(anchor)).catch(err => toast(err.message, { error: true }));
           else ctx.jump(b.doc_id, anchor);
         } else if (del) {
           const b = known.get(+del.dataset.deleteBm);
           if (b) void remove([b]);
         } else if (ev.target.closest("[data-bookmark-current]")) {
-          toggle().catch(err => toast(err.message));
+          toggle().catch(err => toast(err.message, { error: true }));
         }
       });
       render();
@@ -217,7 +220,7 @@ export function install(ctx) {
           if (!scope.signal.aborted) {
             item.hidden = false;
             del.disabled = false;
-            toast("书签未能移除，已恢复。" + err.message);
+            toast("书签未能移除，已恢复。" + err.message, { error: true });
           }
         }
       }

@@ -115,7 +115,7 @@ export function install(ctx) {
             },
           });
         } catch (err) {
-          toast(err.message);
+          toast(err.message, { error: true });
           del.disabled = false;
         }
       }
@@ -698,7 +698,7 @@ export class ReaderNotes {
   addImage(block) {
     const anchor = imageAnchor(this.r, block);
     if (!anchor) {
-      toast("这张图的来源暂不可用，原图引用未创建。");
+      toast("这张图的来源暂不可用，原图引用未创建。", { error: true });
       return;
     }
     this.fresh(anchor);
@@ -835,7 +835,7 @@ export class ReaderNotes {
         },
       });
     } catch (err) {
-      toast(err.message);
+      toast(err.message, { error: true });
       button.disabled = false;
     } finally {
       this.deleting.delete(String(note.id));
