@@ -332,10 +332,10 @@ test("Bible citations use a thin solid underline without selection fill", async 
       await page.reload();
       const fallback = page.locator(".bible-reference-fallback");
       await expect(fallback).toHaveText("John 3:16");
-      const scripture = await fallback.evaluate((el) => {
+      const scripture = await page.evaluate(() => {
         const probe = document.createElement("span");
         probe.style.color = "var(--scripture)";
-        el.append(probe);
+        document.body.append(probe);
         const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
