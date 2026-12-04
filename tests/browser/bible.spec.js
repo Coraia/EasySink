@@ -317,7 +317,7 @@ test("Bible citations use a thin solid underline without selection fill", async 
         };
       });
       expect(styles).toEqual({
-        color: "var(--accent)",
+        color: "var(--scripture)",
         line: "underline",
         type: "solid",
         thickness: "1px",
@@ -332,21 +332,80 @@ test("Bible citations use a thin solid underline without selection fill", async 
       await page.reload();
       const fallback = page.locator(".bible-reference-fallback");
       await expect(fallback).toHaveText("John 3:16");
-      const accent = await fallback.evaluate((el) => {
+      const scripture = await page.evaluate(() => {
         const probe = document.createElement("span");
-        probe.style.color = "var(--accent)";
-        el.append(probe);
+        probe.style.color = "var(--scripture)";
+        document.body.append(probe);
         const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
       });
-      await expect(fallback).toHaveCSS("color", accent);
+      await expect(fallback).toHaveCSS("color", scripture);
       await expect(fallback).toHaveCSS("text-decoration-line", "underline");
       await expect(fallback).toHaveCSS("text-decoration-style", "solid");
       await expect(fallback).toHaveCSS("text-decoration-thickness", "1px");
       await expect(fallback).toHaveCSS("text-underline-offset", "3px");
       await expect(fallback).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await fallback.click();
+      await expect(
+        page.getByRole("dialog", { name: "圣经经文" }).getByRole("heading"),
+      ).toHaveText("约翰福音 3:16");
+    },
+  );
+});
+
+test("citation hover differs from text selection in every theme and clears on leave", async ({
+  page,
+  request,
+}) => {
+  const citation = "John 3:16";
+  await withBibleDocument(
+    page,
+    request,
+    "For example, " + citation + " is often cited.",
+    async () => {
+      await expect.poll(() => references(page)).toBe(1);
+      const { x, y } = await page.evaluate(() => {
+        const [range] = CSS.highlights.get("bible-reference");
+        const box = range.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      });
+      const hovered = () =>
+        page.evaluate(() =>
+          [...CSS.highlights.get("bible-reference-hover")].map(String),
+        );
+      for (const theme of ["paper", "night", "sepia"]) {
+        const styles = await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+          const article = document.querySelector("#article");
+          const paint = (name) => {
+            const { color, backgroundColor } = getComputedStyle(
+              article,
+              `::highlight(${name})`,
+            );
+            return { color, backgroundColor };
+          };
+          return {
+            rest: paint("bible-reference"),
+            hover: paint("bible-reference-hover"),
+            selection: paint("reader-selection"),
+          };
+        }, theme);
+        expect(styles.rest.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        expect(styles.hover.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+        expect(styles.hover.backgroundColor).not.toBe(
+          styles.selection.backgroundColor,
+        );
+        expect(styles.hover.color).toBe(styles.rest.color);
+        expect(styles.rest.color).not.toBe(styles.selection.color);
+        await page.mouse.move(x, y);
+        await expect.poll(hovered).toEqual([citation]);
+        await page.mouse.move(x, y + 40);
+        await expect.poll(hovered).toEqual([]);
+      }
+      await page.mouse.move(x, y);
+      await expect.poll(hovered).toEqual([citation]);
+      await page.mouse.click(x, y);
       await expect(
         page.getByRole("dialog", { name: "圣经经文" }).getByRole("heading"),
       ).toHaveText("约翰福音 3:16");
