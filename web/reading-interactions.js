@@ -15,16 +15,16 @@ export function setupReadingInteractions(r) {
   const regenerateActions = new Set();
   r.emit = (name, detail) => r.events.dispatchEvent(new CustomEvent(name, {detail}));
   r.on = (name, fn) => r.scope.on(r.events, name, fn);
-  r.status = (text, { notice = false } = {}) => {
+  r.status = (text, { notice = false, error = false } = {}) => {
     if (r.scope.signal.aborted) return;
     $("#reader-save").textContent = text;
     // Guidance/errors must remain visible after consolidating the old footer
     // into a normally hidden banner. Successful background saves stay quiet.
     if (
       !r.focus.isOpen() &&
-      (notice || /^(先|请|已到)|失败|无法|未能|暂时|未配置|还没有/.test(text))
+      (notice || error)
     )
-      toast(text, { error: /失败|无法|未能|暂时|未配置/.test(text) });
+      toast(text, { error });
   };
   r.anchorFor = (id, start, end) => {
     const b = r.doc.blocks.find((b) => b.id === id);
@@ -285,7 +285,7 @@ export function setupReadingInteractions(r) {
       api(`/documents/${docId}/assist-requests/${controller.requestId}`, {
         method: "DELETE",
         keepalive: true,
-      }).catch(() => r.status("取消记录未能送达，请检查连接后刷新阅读痕迹。"));
+      }).catch(() => r.status("取消记录未能送达，请检查连接后刷新阅读痕迹。", { error: true }));
     };
     return controller;
   };
@@ -324,7 +324,7 @@ export function setupReadingInteractions(r) {
           (err.code === "assist_regenerate_required" || err.status === 502))
         regenerateActions.add(kind);
       if (err.name !== "AbortError" && !offerAISetup(r, anchor, err, kind))
-        r.status(err.message, { notice: true });
+        r.status(err.message, { error: true });
       return null;
     } finally {
       if (r.pending.get(kind) === controller) r.pending.delete(kind);
@@ -405,7 +405,7 @@ export function setupReadingInteractions(r) {
         r.selectionActions
           .get(action.dataset.selectionAction || action.dataset.selectionRegenerate)
           ?.fn({ ...r.selection }, { regenerate: Boolean(action.dataset.selectionRegenerate) }),
-      ).catch((err) => r.status(err.message));
+      ).catch((err) => r.status(err.message, { error: true }));
     if (ev.target.closest("[data-selection-clear]")) {
       r.clearSelection();
     }

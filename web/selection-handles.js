@@ -60,7 +60,7 @@ export function installSelectionHandles(r) {
       r.choose(anchor);
       r.selectionPlacement = { block_id: point.block_id, offset: point.offset, trigger: 'range' };
     } catch (error) {
-      if (drag.error !== error.message) r.status(error.message);
+      if (drag.error !== error.message) r.status(error.message, { error: true });
       drag.error = error.message;
     }
   };
@@ -126,7 +126,7 @@ export function installSelectionHandles(r) {
         r.selectionPlacement = {block_id: part.block_id, offset, trigger: 'range'};
         r.positionSelection();
       }
-    } catch (error) { r.status(error.message); }
+    } catch (error) { r.status(error.message, { error: true }); }
   });
   r.scope.cleanup(() => { cancelAnimationFrame(frame); drag = null; r.adjustingSelection = false; layer.remove(); });
 }

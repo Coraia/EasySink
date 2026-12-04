@@ -42,44 +42,32 @@ export async function submitUsageFeedback({
       { handledBy: controller },
     );
     if (reader.scope.signal.aborted) return result;
-    controller.cancelPendingRefresh?.();
-
-    const needsGloss = result.state.annotation_preference === "need";
-    if (!reader.pages?.wordReflow?.eligible()) {
-      reader.pages?.invalidatePaint?.();
-    }
-    reader.pages?.clearRanges?.();
-    if (!reader.pages?.wordReflow?.eligible()) {
-      reader.pages?.warmRanges?.();
-    }
-
-    if (needsGloss) {
-      await controller.reload({ redraw: false });
-      if (!reader.scope.signal.aborted) {
-        await reader.refresh(undefined, { preserveLayout: true });
+    let updated;
+    try {
+      const needsGloss = result.state.annotation_preference === "need";
+      if (!reader.pages?.wordReflow?.eligible()) {
+        reader.pages?.invalidatePaint?.();
       }
-    } else {
-      await controller.reload({ redraw: true, beforeDraw });
-      if (!reader.scope.signal.aborted) {
-        afterDraw?.(result);
-        if (reader.pages?.wordReflow?.eligible()) {
-          reader.annotationRefreshPending = true;
-          if (!reader.popElement) reader.emit("reading-uncovered");
-        } else if (action === "auto" || action === "scope") {
-          await reader.refresh(undefined, { preserveLayout: true });
-        } else {
-          void reader
-            .refresh(undefined, { preserveLayout: true })
-            .catch((error) => {
-              if (!reader.scope.signal.aborted)
-                reader.status(`辅助调整暂未更新：${error.message}`);
-            });
-        }
+      reader.pages?.clearRanges?.();
+      if (!reader.pages?.wordReflow?.eligible()) {
+        reader.pages?.warmRanges?.();
       }
+      const redraw = !needsGloss && action !== "auto";
+      const loaded = await controller.reload({ redraw, beforeDraw });
+      if (reader.scope.signal.aborted) return result;
+      if (loaded && redraw) afterDraw?.(result);
+      if (action === "auto") reader.pages?.wordReflow?.dispose();
+      const refreshed = await reader.refresh(undefined, {
+        preserveLayout: true,
+      });
+      updated = loaded && refreshed;
+    } catch (error) {
+      if (!reader.scope.signal.aborted) console.error(error);
     }
 
-    if (!reader.scope.signal.aborted && message) {
-      store.undo(result, message, {
+    if (!reader.scope.signal.aborted && (!updated || message)) {
+      store.undo(result, updated ? message : "已保存，当前页未更新", {
+        error: !updated,
         afterUndo: () => controller.lastSync,
       });
     }

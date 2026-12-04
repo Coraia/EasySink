@@ -87,7 +87,7 @@ const ctx = {
       if (!scope.signal.aborted) trackpad?.handoff?.(reader);
     }).catch(error => {
       if (error.name !== "AbortError" && !scope.signal.aborted)
-        reader.status("阅读工具暂未完成加载，正文已保留。请稍后重新打开。", {notice: true});
+        reader.status("阅读工具暂未完成加载，正文已保留。请稍后重新打开。", {error: true});
     });
     const root = $(".reader");
     if (root) root.dataset.rangeTurns = JSON.stringify(ctx.rangeTurns || []);

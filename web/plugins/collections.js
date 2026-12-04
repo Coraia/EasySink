@@ -190,7 +190,7 @@ export function install(ctx) {
         return overlay.apply(baseblocks);
       },
       async reload({ redraw = true, beforeDraw = null } = {}) {
-        if (scope.signal.aborted) return;
+        if (scope.signal.aborted) return false;
         const current = ++generation,
           docId = reader.doc.id,
           version = reader.doc.version;
@@ -209,7 +209,7 @@ export function install(ctx) {
             request.signal.aborted ||
             current !== generation
           )
-            return;
+            return false;
           if (!read.isCurrent())
             throw new DOMException(
               "Collection preparation cancelled",
@@ -230,7 +230,7 @@ export function install(ctx) {
             request.signal.aborted ||
             current !== generation
           )
-            return;
+            return false;
           if (!redraw) overlay.set(state.feedback, adoptedExplanations(state));
           unavailable(
             error.name === "AbortError"
@@ -238,6 +238,7 @@ export function install(ctx) {
               : error,
           );
           // Body reading is never blocked by an optional record failure.
+          return false;
         } finally {
           request.dispose();
           if (current === generation) {
@@ -246,7 +247,7 @@ export function install(ctx) {
             if (!scope.signal.aborted) events.dispatchEvent(new Event("state"));
           }
         }
-        await drawPromise;
+        return (await drawPromise) !== false && current === generation && !scope.signal.aborted;
       },
       mount() {
         if (mounted || scope.signal.aborted) return false;
@@ -257,45 +258,10 @@ export function install(ctx) {
           version = reader.doc.version;
           void controller.reload();
         });
-        let refreshTimer;
-        const cancelPendingRefresh = () => {
-          clearTimeout(refreshTimer);
-          refreshTimer = 0;
-          reader.annotationRefreshPending = false;
-        };
-        controller.cancelPendingRefresh = cancelPendingRefresh;
-        const reconcileAnnotations = () => {
-          if (!reader.annotationRefreshPending || reader.popElement || scope.signal.aborted) return;
-          const phase = document.querySelector("#article")?.dataset.reflowPhase;
-          if (
-            reader.pages?.animating ||
-            reader.pages?.displayPending ||
-            !reader.pages?.complete ||
-            reader.pages?.wordReflow?.updating ||
-            reader.pages?.wordReflow?.flushing ||
-            phase === "preparing" ||
-            phase === "playing"
-          ) {
-            refreshTimer = setTimeout(reconcileAnnotations, 200);
-            return;
-          }
-          reader.annotationRefreshPending = false;
-          void reader.refresh(undefined, {preserveLayout:true}).catch(error => {
-            if (!scope.signal.aborted) reader.status(`辅助调整暂未更新：${error.message}`);
-          });
-        };
-        reader.on('reading-uncovered', () => {
-          clearTimeout(refreshTimer);
-          refreshTimer = setTimeout(reconcileAnnotations, 300);
-        });
-        scope.cleanup(() => clearTimeout(refreshTimer));
         scope.on(store.events, "change", (event) => {
           const {path, result, meta} = event.detail;
           if (["/resurface", "/export"].includes(path)) return;
           if (meta?.handledBy === controller) return;
-          if (["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
-            cancelPendingRefresh();
-          }
           if (path === "" || path === "/adopt" || path === "/feedback" ||
               /^\/\d+/.test(path) || ["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
             // A book list can remove a record in an already warmed neighbor.
@@ -309,14 +275,10 @@ export function install(ctx) {
           if (["/usage-feedback", "/undo", "/import", "/cleanup"].includes(path)) {
             const usage = path === "/usage-feedback";
             const needsGloss = usage && result.state.annotation_preference === "need";
-            const refresh = controller.reload({ redraw: !needsGloss }).then(() => {
-              if (usage && !needsGloss && reader.pages?.wordReflow?.eligible()) {
-                reader.annotationRefreshPending = true;
-                return;
-              }
-              return reader.refresh(undefined, {preserveLayout: true});
+            const refresh = controller.reload({ redraw: !needsGloss }).then(loaded => {
+              if (loaded) return reader.refresh(undefined, {preserveLayout: true});
             }).catch(error => {
-              if (!scope.signal.aborted) reader.status(`辅助调整暂未更新：${error.message}`);
+              if (!scope.signal.aborted) reader.status(`辅助调整暂未更新：${error.message}`, { error: true });
             });
             controller.lastSync = refresh;
             if (needsGloss) reader.annotationDrawPromise = refresh;

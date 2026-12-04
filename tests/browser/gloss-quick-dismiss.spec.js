@@ -9,7 +9,7 @@ async function resetWords(request, doc, words) {
     const pos = block.text.toLowerCase().indexOf(word.toLowerCase());
     if (pos < 0) continue;
     const quote = block.text.slice(pos, pos + word.length);
-    await request.post("/api/collections/usage-feedback", {
+    const response = await request.post("/api/collections/usage-feedback", {
       data: {
         doc_id: doc.id,
         anchor: {
@@ -23,6 +23,7 @@ async function resetWords(request, doc, words) {
         scope_id: "default",
       },
     });
+    expect(response.ok()).toBe(true);
   }
 }
 
@@ -110,6 +111,7 @@ test("hover badge dismisses in normal and reflow DOM, keeps phrases independent,
     })
   ).json();
   page.__resetTasks.push(() => resetWords(request, doc1, ["ice", "ubiquitous"]));
+  await resetWords(request, doc1, ["ice", "ubiquitous"]);
 
   await read(page, doc1.id);
 
@@ -199,6 +201,22 @@ test("Option+click dismisses annotated gloss, opens word card for unannotated wo
   await read(page, doc.id);
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(2);
 
+  // The first click of a double-click must not queue a cross-book declaration.
+  const annotated = page
+    .locator('#article [data-target="ubiquitous"] .source-unit')
+    .first();
+  const feedbackRequests = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/api/collections/usage-feedback") && req.method() === "POST")
+      feedbackRequests.push(req.postDataJSON());
+  });
+  await page.clock.install();
+  await annotated.dblclick({ modifiers: ["Alt"] });
+  await page.clock.runFor(600);
+  expect(feedbackRequests).toEqual([]);
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(2);
+  await page.evaluate(() => getSelection().removeAllRanges());
+
   // Option+click on plain unannotated word ("room" or "the") opens word card as usual without dismissing.
   const plainWord = page.locator('#article [data-word="the"]').first();
   await plainWord.click({ modifiers: ["Alt"] });
@@ -218,9 +236,49 @@ test("Option+click dismisses annotated gloss, opens word card for unannotated wo
   expect(dustSeen).toBe(true);
 
   await page.locator('#article [data-target="ubiquitous"]').first().click({ modifiers: ["Alt"] });
+  await page.clock.runFor(600);
   await expect(page.locator(".annotation-pop")).toHaveCount(0);
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
   expect(await page.evaluate(() => window.__dustSeen)).toBe(false);
+});
+
+test("saved quick dismiss reports a failed page refresh and still offers undo", async ({
+  page,
+  request,
+}) => {
+  const doc = await (
+    await request.post("/api/documents", {
+      data: {
+        title: "Quick Dismiss Refresh Failure",
+        text: "The ubiquitous tool was ubiquitous in the small quiet room.",
+      },
+    })
+  ).json();
+  page.__resetTasks.push(() => resetWords(request, doc, ["ubiquitous"]));
+  await read(page, doc.id);
+  const annotated = page.locator('#article [data-target="ubiquitous"]').first();
+  await annotated.hover();
+
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const refreshUrl = `**/api/documents/${doc.id}?compact=true`;
+  const refreshing = page.waitForRequest(refreshUrl);
+  await page.route(refreshUrl, async (route) => {
+    await refreshGate;
+    await route.fulfill({ status: 503, json: { detail: "Test refresh failure" } });
+  }, { times: 1 });
+  try {
+    await page.locator("[data-gloss-dismiss]").click();
+    await refreshing;
+    await expect(page.locator("#toast")).toBeHidden();
+  } finally {
+    releaseRefresh();
+  }
+  const toast = page.locator("#toast");
+  await expect(toast).toContainText("已保存，当前页未更新");
+  await expect(toast).toHaveAttribute("data-toast-kind", "error");
+  await toast.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(2);
 });
 
 test("dismissing retained annotation with adopted AI explanation clears gloss, preserves adopted explanation, and undo restores retained state", async ({

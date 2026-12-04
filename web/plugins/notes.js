@@ -167,7 +167,7 @@ export class ReaderNotes {
       if (r.doc.version === version) return;
       version = r.doc.version;
       this.reload().catch(error => {
-        if (error.name !== "AbortError") r.status(error.message);
+        if (error.name !== "AbortError") r.status(error.message, { error: true });
       });
     });
     r.scope.on($("#article"), "click", (ev) => {

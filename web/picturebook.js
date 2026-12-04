@@ -483,7 +483,7 @@ export function installPicturebook(ctx) {
         return;
       }
       if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-        toast("当前环境未提供本机朗读，可以先逐句阅读。");
+        toast("当前环境未提供本机朗读，可以先逐句阅读。", { error: true });
         return;
       }
       speech = new SpeechSynthesisUtterance(spreads[page].lines[line].text);
@@ -502,7 +502,9 @@ export function installPicturebook(ctx) {
         if (speech !== utterance) return;
         stopSpeech();
         if (!scope.signal.aborted)
-          toast("本机朗读暂不可用，请检查英文语音是否已安装。");
+          toast("本机朗读暂不可用，请检查英文语音是否已安装。", {
+            error: true,
+          });
       };
       $("#pb-speak", root).innerHTML = "Ⅱ <span>停止朗读</span>";
       $("#pb-speak", root).setAttribute("aria-pressed", "true");

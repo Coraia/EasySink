@@ -151,7 +151,6 @@ export class ReaderInteraction {
       !pages.displayPending &&
       !pages.animating &&
       !pages.retainedLayoutPending &&
-      !r.annotationRefreshPending &&
       !word?.pendingLayout &&
       !word?.flushing &&
       !word?.updating &&

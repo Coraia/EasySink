@@ -9,9 +9,11 @@ import {
   isFeedbackInFlight,
   submitUsageFeedback,
 } from "./collections-feedback.js";
+import { childScope } from "./collections-store.js";
 
 const HOVER_LEAVE_MS = 130;
 const BADGE_SIZE = 26;
+const WEB_DOUBLE_CLICK_MS = 500;
 
 function activeKeysFromBlocks(blocks) {
   const keys = new Set();
@@ -45,6 +47,12 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
 
   let activeIndex = null;
   let hideTimer = 0;
+  let pendingDismiss;
+
+  const cancelDismiss = () => {
+    pendingDismiss?.dispose();
+    pendingDismiss = null;
+  };
 
   const cancelHide = () => {
     if (hideTimer) {
@@ -219,27 +227,46 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
     "position",
     "pop-open",
   ]) {
-    scope.on(reader.events, name, hide);
+    scope.on(reader.events, name, () => {
+      hide();
+      cancelDismiss();
+    });
   }
   scope.on(window, "scroll", hide, { passive: true });
   scope.on(document, "scroll", hide, { passive: true, capture: true });
   scope.on(window, "resize", hide, { passive: true });
   scope.on(window.visualViewport, "resize", hide, { passive: true });
   scope.on(document, "keydown", (ev) => {
-    if (ev.key === "Escape") hide();
+    if (ev.key === "Escape") {
+      hide();
+      cancelDismiss();
+    }
   });
 
   const quickDismissAnnotation = (el, ev) => {
     if (scope.signal.aborted || !controller.loaded) return false;
     const index = +el?.dataset?.annotation;
     if (!Number.isInteger(index) || !lastGlossRect(article, index)) return false;
-    ev?.preventDefault?.();
-    void dismiss(index);
+    ev.preventDefault();
+    cancelDismiss();
+    const pending = (pendingDismiss = childScope(scope));
+    pending.on(document, "pointerdown", cancelDismiss, { capture: true });
+    pending.on(document, "dblclick", cancelDismiss, { capture: true });
+    pending.on(document, "selectionchange", () => {
+      if (!getSelection()?.isCollapsed) cancelDismiss();
+    });
+    const delay = window.wiseReaderDesktop?.doubleClickIntervalMs ?? WEB_DOUBLE_CLICK_MS;
+    const timer = setTimeout(() => {
+      cancelDismiss();
+      void dismiss(index);
+    }, delay + 1);
+    pending.cleanup(() => clearTimeout(timer));
     return true;
   };
   reader.quickDismissAnnotation = quickDismissAnnotation;
 
   scope.cleanup(() => {
+    cancelDismiss();
     hide();
     badge.remove();
     if (reader.quickDismissAnnotation === quickDismissAnnotation) {

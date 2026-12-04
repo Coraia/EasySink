@@ -65,10 +65,10 @@ export function createCollectionsStore() {
     event.preventDefault();
     event.returnValue = "";
   });
-  const undo = (result, message, { afterUndo } = {}) =>
-    toast(
-      message,
-      result.undo_token
+  const undo = (result, message, { afterUndo, error = false } = {}) =>
+    toast(message, {
+      error,
+      action: result.undo_token
         ? {
             label: "撤销",
             run: async () => {
@@ -77,8 +77,8 @@ export function createCollectionsStore() {
               toast("已恢复操作前的状态");
             },
           }
-        : undefined,
-    );
+        : null,
+    });
   return {
     scope,
     events,

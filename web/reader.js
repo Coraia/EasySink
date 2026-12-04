@@ -47,7 +47,7 @@ export class Reader {
       // global mastery change or whole-book reload is needed.
       this.annotationDrawPromise = this.draw({preserveLayout: true});
       this.annotationDrawPromise.catch(error => {
-        if (error.name !== "AbortError") this.status(error.message);
+        if (error.name !== "AbortError") this.status(error.message, {error: true});
       });
     });
     this.pages = new ReadingPages(this);
@@ -148,7 +148,7 @@ export class Reader {
       });
     } catch (err) {
       if (err.name !== "AbortError")
-        this.status("阅读痕迹暂时无法加载，正文仍可阅读");
+        this.status("阅读痕迹暂时无法加载，正文仍可阅读", {error: true});
     }
     if (s.signal.aborted) return;
     await this.ctx.run("read", this);
@@ -552,7 +552,7 @@ export class Reader {
     }
     let anchor;
     try { anchor = anchorFromDOMRange(this, range); }
-    catch (error) { this.clearSelection({native: false}); this.status(error.message); return; }
+    catch (error) { this.clearSelection({native: false}); this.status(error.message, {error: true}); return; }
     if (!anchor?.quote.trim()) return;
     if (sameSelection(this.selection, anchor)) { this.positionSelection(); return; }
     this.choose(anchor);
@@ -740,7 +740,7 @@ export class Reader {
     });
     this.ctx.run("word", { reader: this, pop, item, anchor, scope });
     this.enhancePop(pop, item, anchor, scope).catch((err) => {
-      if (err.name !== "AbortError") this.status(err.message);
+      if (err.name !== "AbortError") this.status(err.message, {error: true});
     });
     $(".close", pop).focus({ preventScroll: true });
   }

@@ -64,7 +64,7 @@ export function installReadingTrackpad(ctx) {
           .catch((err) => {
             if (!g.reader.scope.signal.aborted) {
               console.error(err);
-              g.reader.status("翻页暂时失败，请重试");
+              g.reader.status("翻页暂时失败，请重试", { error: true });
             }
           });
     }
@@ -249,7 +249,7 @@ export function installReadingTrackpad(ctx) {
     const waiting = pages.animating || pending.length > 0;
     if (waiting && pending.length >= 32) {
       cancel("queue-overflow");
-      reader.status("翻页暂时繁忙，请重试");
+      reader.status("翻页暂时繁忙，请重试", { error: true });
       return;
     }
     const session = waiting ? null : pages.beginTurn(direction, ev.clientY, false, { allowOpenCard: true });

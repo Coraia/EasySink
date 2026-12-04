@@ -220,7 +220,7 @@ export function install(ctx) {
         mode = "error";
         clean();
         controls();
-        if (err.name !== "AbortError") r.status(err.message, { notice: true });
+        if (err.name !== "AbortError") r.status(err.message, { error: true });
       }
     };
     const toggle = (a, from) => {

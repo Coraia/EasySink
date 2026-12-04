@@ -116,7 +116,7 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
     if (!allowed(pages)) return;
     bind(pages.r);
     const direction = Math.sign(x), waiting = pages.animating || pending.length > 0;
-    if (pending.length >= 8) { cancel('queue-overflow'); pages.r.status('翻页暂时繁忙，请重试'); return; }
+    if (pending.length >= 8) { cancel('queue-overflow'); pages.r.status('翻页暂时繁忙，请重试', { error: true }); return; }
     const session = waiting ? null : pages.beginTurn(direction, clientY, false, { allowOpenCard: true });
     const leaf = document.querySelector('#article .page-leaf').getBoundingClientRect();
     const article = document.getElementById('article'), leaves = [...article.querySelectorAll(':scope > .page-leaf')];
@@ -146,7 +146,7 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
       } else {
         idle(g.pages);
         if (g.complete) Promise.resolve(g.pages.adjacent(g.direction, 'tap', { allowOpenCard: true })).catch(e => {
-          if (!g.pages.r.scope.signal.aborted) g.pages.r.status(e.message);
+          if (!g.pages.r.scope.signal.aborted) g.pages.r.status(e.message, { error: true });
         });
       }
     }
@@ -225,7 +225,7 @@ export function installNativeReadingTrackpad(ctx, config = {}) {
     const pages = ctx.reader?.pages;
     if (continuing || active || !allowed(pages) || pages.animating) return;
     pages.adjacent(Math.sign(e.dx), 'wheel', { allowOpenCard: true }).catch(error => {
-      if (!pages.r.scope.signal.aborted) pages.r.status(error.message);
+      if (!pages.r.scope.signal.aborted) pages.r.status(error.message, { error: true });
     });
   }
   function receiveDesktop(event) {

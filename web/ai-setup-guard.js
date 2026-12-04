@@ -77,12 +77,12 @@ export async function openReadingAI(reader, request = {}) {
             +node.dataset.sourceStart < anchor.end && +node.dataset.sourceEnd > anchor.start);
           if (source) reader.lookup(anchor.quote, source, anchor);
           else reader.choose(anchor);
-        }).catch(error => reader.status(error.message, {notice: true}));
+        }).catch(error => reader.status(error.message, {error: true}));
         return;
       }
       if (!anchor || !reader.selectionActions.has(kind)) return;
       reader.choose(anchor);
-      Promise.resolve(reader.selectionActions.get(kind).fn(anchor)).catch(error => reader.status(error.message, {notice: true}));
+      Promise.resolve(reader.selectionActions.get(kind).fn(anchor)).catch(error => reader.status(error.message, {error: true}));
     });
     scope.on(window, "resize", position, {passive: true});
     view.open = request => {
@@ -129,6 +129,6 @@ export function offerAISetup(reader, anchor, error, kind) {
       reader.scope.signal.aborted) return false;
   const toast = document.querySelector("#toast");
   if (toast) toast.hidden = true;
-  openReadingAI(reader, {anchor: structuredClone(anchor), kind}).catch(err => reader.status(err.message, {notice: true}));
+  openReadingAI(reader, {anchor: structuredClone(anchor), kind}).catch(err => reader.status(err.message, {error: true}));
   return true;
 }
