@@ -65,11 +65,16 @@ function mountPassage(pop, cardScope, body, refs) {
       }
       const multiChapter =
         new Set(passages.map(({ ref }) => ref.chapter)).size > 1;
-      const labels = passages.map(({ passage: { book_label }, ref }, i) => {
-        const { chapter, first, last } = ref;
-        return `${i === 0 ? book_label + " " : ""}${chapter}:${first}${last === first ? "" : "–" + last}`;
-      });
-      $("h3", pop).textContent = labels.join("；");
+      $("h3", pop).textContent = passages
+        .map(
+          ({ passage: { book_label }, ref: { chapter, first, last } }, i) => {
+            const verses = first === last ? first : `${first}–${last}`;
+            if (i === 0) return `${book_label} ${chapter}:${verses}`;
+            if (chapter === passages[i - 1].ref.chapter) return `, ${verses}`;
+            return `；${chapter}:${verses}`;
+          },
+        )
+        .join("");
       body.replaceChildren(
         ...passages.flatMap(({ passage, ref }) => {
           const lines = passage.verses.map(({ start, end, text }) => {
