@@ -509,6 +509,10 @@ export class ReadingPages {
     this.r.emit('before-page');
     if(stale())return false;
     if(!this.leavePresentation(stale))return false;
+    // Keep the dismissed word pinned on this spread (#51); rebuild its face
+    // without the old gloss space only after a committed departure (#142).
+    if($("#article .page-leaf .annotation-gloss-space"))
+      this.viewTrail[this.viewTrailIndex].snapshots=null;
     // A canonical index can identify a different visible source window. Each
     // presentation now owns a stable texture generation, so retain bounded LRU
     // textures for an actual history return instead of forcing every turn cold.

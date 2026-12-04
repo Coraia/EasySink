@@ -165,6 +165,7 @@ async function nativeRetainedSuffix(pages, request, valid) {
     const measure=pages.measure.cloneNode(false),packet=Object.create(Object.getPrototypeOf(pages));
     pages.measure.parentElement.append(measure);
     Object.assign(packet,{r:pages.r,blocks:pages.blocks,fragments:pages.fragments,urlRanges:pages.urlRanges,
+      plainSourceRanges:pages.plainSourceRanges,
       inlineStyles:pages.inlineStyles,inlineObjects:pages.inlineObjects,urlImages:pages.urlImages,pdfFurniture:pages.pdfFurniture,
       measure,width:pages.width,height:available,count:1,pages:[],index:0,complete:false,
       viewStart:cursor,incomingCarry:carry,excludedCarry:[]});
@@ -310,6 +311,8 @@ function commitRetainedSuffix(pages, request, state) {
       for(const child of [...request.prose[column].childNodes]) detach(child);
     }
     for(const column of state.columns) if(column.container) {
+      const leaf=request.leaves[column.column];
+      save(leaf);leaf.style.position='relative';
       request.prose[column.column].append(column.container);added.push(column.container);
     }
     const binding=target.closest('[data-annotation],[data-annotation-slot]') || target;
