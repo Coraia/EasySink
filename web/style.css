@@ -22,6 +22,8 @@
   --linked-ink: #593b11;
   --linked-edge: #a36c18;
   --gloss: #536b54;
+  --dismiss: #687168;
+  --dismiss-hover: #424b43;
   --danger: #a33e35;
   --shadow: 0 16px 55px #293b2912;
   --reading-font: Georgia, "Times New Roman", serif;
@@ -50,6 +52,8 @@
   --linked-ink: #fff0ce;
   --linked-edge: #e4b45b;
   --gloss: #bed1b0;
+  --dismiss: #acb7ac;
+  --dismiss-hover: #d5ddcf;
   --danger: #ffb6aa;
   --shadow: 0 16px 55px #0003;
   color-scheme: dark;
@@ -64,6 +68,8 @@
   --accent: #795737;
   --accent-soft: #e7d8be;
   --gloss: #715435;
+  --dismiss: #79634c;
+  --dismiss-hover: #574837;
 }
 * {
   box-sizing: border-box;
@@ -1396,17 +1402,17 @@ body.immersive .reading-sheet {
   font-family: -apple-system, "PingFang SC", sans-serif;
   font-size: 11px;
   line-height: 1;
-  color: var(--gloss);
+  color: var(--dismiss);
   background: var(--paper);
-  border: 1px solid color-mix(in srgb, var(--gloss) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dismiss) 42%, transparent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 .gloss-dismiss-badge:hover .gloss-dismiss-dot,
 .gloss-dismiss-badge:focus-visible .gloss-dismiss-dot {
-  background: var(--gloss);
+  background: var(--dismiss-hover);
   color: var(--paper);
-  border-color: var(--gloss);
+  border-color: var(--dismiss-hover);
   transform: scale(1.06);
 }
 .more-toggle {
