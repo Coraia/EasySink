@@ -219,7 +219,7 @@ export function setupReadingInteractions(r) {
       const scroll = resetScroll ? 0 : ($(".selection-actions", el)?.scrollLeft ?? 0);
       const image = r.selection.kind === "image";
       const actions = [...r.selectionActions].filter(([id]) => !image || ["notes", "bookmarks", "pdf-source"].includes(id));
-      const primaryIds = ["lookup", "collections-highlight", "notes", "translation", "speech", "grammar"];
+      const primaryIds = ["lookup", "copy", "collections-highlight", "notes", "translation", "speech", "grammar"];
       const ordered = [
         ...primaryIds.flatMap(id => actions.filter(([key]) => key === id)),
         ...actions.filter(([id]) => !primaryIds.includes(id)),
@@ -242,6 +242,14 @@ export function setupReadingInteractions(r) {
     r.emit("selection-render");
     r.positionSelection();
   };
+  const syncNativeSelection = () => {
+    const ranges = r.selectedTextRanges.map(run => run.range).filter(range =>
+      getComputedStyle(range.startContainer.parentElement).visibility !== "hidden");
+    if (!ranges.length) return false;
+    const first = ranges[0], last = ranges.at(-1);
+    getSelection().setBaseAndExtent(first.startContainer, first.startOffset, last.endContainer, last.endOffset);
+    return true;
+  };
   r.choose = (anchor, origin) => {
     r.emit("before-selection");
     for (const controller of r.pending.values()) controller.cancel();
@@ -258,12 +266,7 @@ export function setupReadingInteractions(r) {
     };
     r.closePop();
     r.renderSelection({ resetScroll: true });
-    const ranges = r.selectedTextRanges.map(run => run.range).filter(range =>
-      getComputedStyle(range.startContainer.parentElement).visibility !== "hidden");
-    if (ranges.length) {
-      const first = ranges[0], last = ranges.at(-1);
-      getSelection().setBaseAndExtent(first.startContainer, first.startOffset, last.endContainer, last.endOffset);
-    }
+    syncNativeSelection();
     r.ctx.run("selection", r).catch(console.error);
   };
   r.clearSelection = ({ native = true } = {}) => {
@@ -529,6 +532,10 @@ export function setupReadingInteractions(r) {
     }
     r.suppressWordClick = false;
     r.lookup(anchor.quote, trigger, anchor);
+  });
+  r.selectionAction("copy", "复制", () => {
+    if (syncNativeSelection() && document.execCommand("copy")) toast("已复制");
+    else r.status("未能复制选区，请使用系统复制快捷键。", { error: true });
   });
   installSelectionHandles(r);
   r.enhancePop = async (pop, item, anchor, scope) => {

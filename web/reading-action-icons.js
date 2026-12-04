@@ -3,6 +3,7 @@ import { e } from "./core.js";
 // Shared by plugin-updated controls, so a playback/save refresh keeps its icon.
 const paths = {
   lookup: '<path d="M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4zM12 6v15"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   pin: '<path d="m8 3 8 0-1 7 3 4H6l3-4zM12 14v7"/>',
