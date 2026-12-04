@@ -254,6 +254,29 @@ test("one click switches Bible cards; the same citation and blank space dismiss 
   );
 });
 
+test("scripture cards group split verse ranges within each chapter", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "Eph. 1:10,20-23; Col. 1:14-20. Rom. 5:12,18-19; 6:4.",
+    async () => {
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      const heading = card.getByRole("heading");
+      const numbers = card.locator(".bible-verses strong");
+      await clickCitation(page, "Eph. 1:10,20-23");
+      await expect(heading).toHaveText("以弗所书 1:10, 20–23");
+      await expect(numbers).toHaveText(["10", "20", "21", "22", "23"]);
+      await card.getByRole("button", { name: "关闭经文" }).click();
+      await clickCitation(page, "Rom. 5:12,18-19; 6:4");
+      await expect(heading).toHaveText("罗马书 5:12, 18–19；6:4");
+      await expect(numbers).toHaveText(["5:12", "5:18", "5:19", "6:4"]);
+    },
+  );
+});
+
 test("scripture cards label cross-chapter verses and keep successful segments", async ({
   page,
   request,
