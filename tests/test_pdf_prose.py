@@ -128,6 +128,51 @@ def test_publication_classifies_odd_even_furniture_and_preserves_separate_footno
     assert number["source"]["page_number"] == 1 and number["source"]["revision"] == revision
 
 
+@pytest.mark.parametrize("citation,top", [
+    ("11 Cf. Kuyper, Dict. Dogm., De Christo II, pp. 59 ff", 706.2),
+    ("1 Dict. Dogm., De Deo I, p. 77 (translation mine — L. B.).", 708),
+    ("6 Ibid, p. 84.", 687.5),
+    ("11 The Doctrine of God, p. 173.", 705.7),
+])
+def test_publication_links_detached_bare_number_citation(citation, top):
+    marker = citation.split()[0]
+    body = "😀 Earlier accounts discuss this." + marker
+    page = source_page(364, "Systematic Theology", citation, ((body,), 660))
+    body_source, note_source = page["blocks"][1:]
+    body_source["inline_styles"] = [{"start": len(body) - len(marker), "end": len(body), "kind": "sup"}]
+    note_source["source"]["bbox"][1::2] = [top, top + 9]
+
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    body_block, note = blocks[-2:]
+    assert note["type"] == note["pdf_role"] == "footnote"
+    assert note["text"] == citation
+    assert body_block["footnote_links"] == [{"id": note["id"], "marker": marker}]
+    assert note["footnote_reference"] == {"id": body_block["id"], "start": len(body) - len(marker) + 1}
+    assert [(item["role"], item["text"]) for item in blocks[0]["page_furniture"]] == [
+        ("printed-page-label", "364")
+    ]
+
+
+@pytest.mark.parametrize("lines,bbox,kind", [
+    (["The account continues on p. 42 of the report."], [72, 705, 380, 714], "paragraph"),
+    (["11 people answered the question."], [72, 705, 380, 714], "paragraph"),
+    (["11 Cf. the previous chapter."], [72, 705, 380, 716], "paragraph"),
+    (["11 Cf. the previous chapter."], [72, 675, 380, 684], "paragraph"),
+    (["1 First bibliography entry, p. 4.", "2 Second bibliography entry, p. 12."],
+     [72, 704, 380, 729], "paragraph"),
+    (["1 First bibliography entry, p. 4."], [72, 705, 380, 714], "list"),
+])
+def test_publication_keeps_body_lines_and_bibliographies_out_of_footnotes(lines, bbox, kind):
+    page = source_page(1, "Header", " ".join(lines), (("Body text at its usual size.",), 600))
+    entry = page["blocks"][-1]
+    entry.update(type=kind, raw_text="\n".join(lines))
+    entry["source"]["bbox"] = bbox
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    assert blocks[-1]["text"] == " ".join(lines)
+    assert blocks[-1]["type"] == ("list-item" if kind == "list" else "paragraph")
+    assert "pdf_role" not in blocks[-1]
+
+
 def test_translation_uses_the_complete_body_group_without_the_separate_note(monkeypatch):
     before = {"id": "p1", "type": "paragraph", "text": "The reader brought 😀 the samples"}
     note = {"id": "note", "type": "footnote", "pdf_role": "footnote", "text": "1. A note"}
