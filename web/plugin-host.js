@@ -29,7 +29,7 @@ export class PluginHost {
           this.active.set(p.id, await module.install(this.ctx));
         } catch (error) {
           console.error(`Plugin ${p.id}`, error);
-          toast(`${p.name} 加载失败，其余功能仍可使用`);
+          toast(`${p.name} 加载失败，其余功能仍可使用`, { error: true });
         }
       }
     $$("[data-feature-nav]").forEach(

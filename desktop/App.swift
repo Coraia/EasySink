@@ -386,6 +386,7 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         (() => {
           if (location.origin !== \(jsonOrigin)[0]) return;
           \(readingStorage.bootstrap())
+          window.wiseReaderDesktop.doubleClickIntervalMs = \(NSEvent.doubleClickInterval * 1_000);
           const emit = (kind) => window.webkit.messageHandlers.readerLifecycle.postMessage({kind, route: location.hash || '#/'});
           const syncTheme = () => window.webkit.messageHandlers.readerLifecycle.postMessage({kind: 'theme', theme: document.documentElement?.dataset.theme || 'paper'});
           new MutationObserver(syncTheme).observe(document, {subtree:true, attributes:true, attributeFilter:['data-theme']});

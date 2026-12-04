@@ -96,7 +96,7 @@ export function installReadingTraces(r) {
               r.emit("draw");
             } catch (err) {
               if (err.name !== "AbortError") {
-                r.status(err.message);
+                r.status(err.message, { error: true });
                 remove.disabled = false;
               }
             }

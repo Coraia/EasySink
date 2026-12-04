@@ -198,7 +198,7 @@ export function mountCollectionsList(
             : "已删除整条划线；独立笔记仍保留",
         );
       } catch (error) {
-        if (!scope.signal.aborted) toast(error.message);
+        if (!scope.signal.aborted) toast(error.message, { error: true });
       } finally {
         button.disabled = false;
       }
@@ -295,7 +295,7 @@ export function mountResurface(ctx, store, root, owner) {
         ...(value.item ? { id: value.item.id } : {}),
       });
     } catch (error) {
-      if (!scope.signal.aborted) toast(error.message);
+      if (!scope.signal.aborted) toast(error.message, { error: true });
     } finally {
       pending = false;
       if (!scope.signal.aborted) render();

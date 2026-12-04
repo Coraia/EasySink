@@ -94,7 +94,7 @@ test("notes: selection creates one autosaved note, edits, marker, list, deletion
   await page.locator(`[data-note-more="${notes[0].id}"]`).click();
   await page.locator(`[data-note-delete="${notes[0].id}"]`).click();
   await expect(page.locator(".note-marker")).toHaveCount(0);
-  await page.locator("#toast button").click();
+  await page.locator("#toast").getByRole("button", { name: "撤销", exact: true }).click();
   await expect(page.locator(".note-marker")).toHaveCount(1);
   await focus(page);
   await page.locator(".note-marker").click();

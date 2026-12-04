@@ -106,6 +106,11 @@ def choices(store, snap, lexicon=None):
 def selected_scope(store, snap, scope_id, lexicon=None):
     if scope_id == "pending":
         return None
+    if scope_id == "default":
+        found = next((c for c in choices(store, snap, lexicon) if not c.get("requires_confirmation")), None)
+        if not found:
+            raise HTTPException(409, "当前词注没有可用的跨书生效范围，请打开词卡调整")
+        return found["usage"]
     found = next((c for c in choices(store, snap, lexicon) if c["id"] == scope_id), None)
     if not found:
         raise HTTPException(409, "生效范围与当前原文不一致，请重新打开词卡")

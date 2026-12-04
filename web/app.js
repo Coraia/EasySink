@@ -6,6 +6,8 @@ import {
   Scope,
   local,
   toast,
+  toastEnabled,
+  setToastEnabled,
   errorBox,
   date,
   openDialog,
@@ -43,7 +45,7 @@ const ctx = {
       } catch (err) {
         if (err.name === "AbortError") return;
         console.warn("Optional feature failed", err);
-        toast("一项辅助功能暂时不可用，正文仍可阅读");
+        toast("一项辅助功能暂时不可用，正文仍可阅读", { error: true });
       }
     }
   },
@@ -85,7 +87,7 @@ const ctx = {
       if (!scope.signal.aborted) trackpad?.handoff?.(reader);
     }).catch(error => {
       if (error.name !== "AbortError" && !scope.signal.aborted)
-        reader.status("阅读工具暂未完成加载，正文已保留。请稍后重新打开。", {notice: true});
+        reader.status("阅读工具暂未完成加载，正文已保留。请稍后重新打开。", {error: true});
     });
     const root = $(".reader");
     if (root) root.dataset.rangeTurns = JSON.stringify(ctx.rangeTurns || []);
@@ -340,7 +342,7 @@ function importText() {
     ).catch(() => {});
   };
   renderText();
-  ctx.run("importDialog", d).catch((err) => toast(err.message));
+  ctx.run("importDialog", d).catch((err) => toast(err.message, { error: true }));
 }
 async function renderProfile(scope) {
   const p = ctx.profile;
@@ -374,7 +376,7 @@ async function renderProfile(scope) {
     )
     .join(
       "",
-    )}${![0, 2, 4, 8].includes(p.density) ? `<option selected value="${p.density}">${p.density} 处</option>` : ""}</select></div><div class="setting-row"><div><strong>重复解释</strong><p>同一个词在一篇文章中再次出现时，仍显示解释。</p></div><input class="switch" type="checkbox" id="repeat" aria-label="重复解释" ${p.repeat ? "checked" : ""}></div><div class="setting-row"><div><strong>表达与文化注释</strong><p>${p.l1_available ? "已连接 AI，在阅读时主动请求上下文解释与语法分析。" : "常用表达可离线解释；上下文解释与语法分析需配置 AI 后主动请求。"}</p></div><input class="switch" type="checkbox" id="l1-enabled" aria-label="表达与文化注释" ${p.l1_enabled ? "checked" : ""}></div></section><section class="card"><div class="row between"><h2>需要加强的领域</h2><button class="text-button" id="clear-focus-domains" ${focusDomains.size ? "" : "disabled"}>清空选择</button></div><p class="muted">选择你希望加强理解的领域，在当前辅助密度内优先显示相关解释。未选择时使用默认辅助；取消或清空即可恢复。</p><div class="chips" id="domains">${Object.entries(
+    )}${![0, 2, 4, 8].includes(p.density) ? `<option selected value="${p.density}">${p.density} 处</option>` : ""}</select></div><div class="setting-row"><div><strong>重复解释</strong><p>同一个词在一篇文章中再次出现时，仍显示解释。</p></div><input class="switch" type="checkbox" id="repeat" aria-label="重复解释" ${p.repeat ? "checked" : ""}></div><div class="setting-row"><div><strong>表达与文化注释</strong><p>${p.l1_available ? "已连接 AI，在阅读时主动请求上下文解释与语法分析。" : "常用表达可离线解释；上下文解释与语法分析需配置 AI 后主动请求。"}</p></div><input class="switch" type="checkbox" id="l1-enabled" aria-label="表达与文化注释" ${p.l1_enabled ? "checked" : ""}></div><div class="setting-row"><div><strong>显示底部操作提示</strong><p>操作后在底部短暂显示撤销与确认提示；错误提示始终显示。</p></div><input class="switch" type="checkbox" id="toast-enabled" data-toast-toggle aria-label="显示底部操作提示" ${toastEnabled() ? "checked" : ""}></div></section><section class="card"><div class="row between"><h2>需要加强的领域</h2><button class="text-button" id="clear-focus-domains" ${focusDomains.size ? "" : "disabled"}>清空选择</button></div><p class="muted">选择你希望加强理解的领域，在当前辅助密度内优先显示相关解释。未选择时使用默认辅助；取消或清空即可恢复。</p><div class="chips" id="domains">${Object.entries(
     p.domain_catalog,
   )
     .map(
@@ -408,7 +410,7 @@ async function renderProfile(scope) {
             '<button class="text-button" id="retry-save">保存失败 · 重试</button>';
           $("#retry-save").onclick = () => save({});
         }
-        toast(err.message);
+        toast(err.message, { error: true });
       });
   };
   scope.on($("#vocab-level"), "change", (ev) =>
@@ -421,6 +423,14 @@ async function renderProfile(scope) {
   scope.on($("#l1-enabled"), "change", (ev) =>
     save({ l1_enabled: ev.target.checked }),
   );
+  const toastToggle = $("#toast-enabled");
+  scope.on(toastToggle, "change", (ev) => {
+    setToastEnabled(ev.target.checked);
+    $("#profile-save").textContent = "已自动保存 ✓";
+  });
+  scope.on(window, "wr:toast-pref-change", () => {
+    toastToggle.checked = toastEnabled();
+  });
   const saveDomains = () => {
     $$("[data-domain]", $("#domains")).forEach((btn) =>
       btn.setAttribute("aria-pressed", focusDomains.has(btn.dataset.domain)),
@@ -471,7 +481,7 @@ async function vocabTest(scope) {
             );
           } catch (err) {
             if (err.name !== "AbortError") {
-              toast(err.message);
+              toast(err.message, { error: true });
               buttons.forEach((el) => (el.disabled = false));
             }
           }
@@ -508,7 +518,7 @@ async function renderLabs(scope) {
         $("#plugin-save").textContent = "已保存并生效 ✓";
     } catch (err) {
       box.checked = !box.checked;
-      toast(err.message);
+      toast(err.message, { error: true });
       if (!scope.signal.aborted)
         $("#plugin-save").textContent = "保存失败，请重试";
     } finally {
@@ -538,7 +548,7 @@ async function renderJobs(scope) {
           )
           .join("") || '<div class="empty">还没有后台任务。</div>';
     } catch (err) {
-      if (err.name !== "AbortError") toast(err.message);
+      if (err.name !== "AbortError") toast(err.message, { error: true });
     }
   };
   await update();
@@ -553,7 +563,7 @@ async function renderJobs(scope) {
         });
         await update();
       } catch (err) {
-        toast(err.message);
+        toast(err.message, { error: true });
         b.disabled = false;
       }
     }

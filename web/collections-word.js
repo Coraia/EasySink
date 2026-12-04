@@ -5,6 +5,7 @@ import { childScope } from "./collections-store.js";
 import { editCollection } from "./collections-dialogs.js";
 import { adoptedAt } from "./collections-context.js";
 import { dictionaryAnnotationNote } from "./dictionary-card.js";
+import { submitUsageFeedback } from "./collections-feedback.js";
 
 export function mountCollectionWord(
   ctx,
@@ -238,13 +239,7 @@ export function mountCollectionWord(
             (action === 'scope' && emptyScopedNeed())) return;
         if (!enclosedByAnnotation && (action === 'known' || action === 'need'))
           reader.pages?.wordReflow?.prepareNote(action === 'known' ? null : note);
-        const result = await store.write('/usage-feedback', { doc_id: reader.doc.id, anchor, action,
-          scope_id: chosenScope || 'pending', note: note || '', detail: '', target: item.target || anchor.quote });
-        editorOpen = false;
-        if (result.state.annotation_preference !== "need") await controller.reload();
-        await reader.annotationDrawPromise;
-        store.undo(
-          result,
+        const message =
           action === "scope"
             ? "已更新生效范围"
             : action === "auto"
@@ -255,8 +250,20 @@ export function mountCollectionWord(
               : "已标记需注释（仅当前位置）"
             : action === "known"
             ? "已认识；后续不再自动标注（短语及明确保留的注释仍显示）"
-            : "已设为需注释；后续继续显示词注",
-        );
+            : "已设为需注释；后续继续显示词注";
+        editorOpen = false;
+        await submitUsageFeedback({
+          reader,
+          store,
+          controller,
+          anchor,
+          action,
+          scopeId: chosenScope || "pending",
+          note: note || "",
+          detail: "",
+          target: item.target || anchor.quote,
+          message,
+        });
         return;
       }
       else if (button.hasAttribute("data-collection-word")) {
@@ -331,7 +338,7 @@ export function mountCollectionWord(
       }
       if (reader.annotationDrawPromise) await reader.annotationDrawPromise;
     } catch (error) {
-      if (!scope.signal.aborted) toast(error.message);
+      if (!scope.signal.aborted) toast(error.message, { error: true });
     } finally {
       busy = false;
       render();

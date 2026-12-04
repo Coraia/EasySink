@@ -47,7 +47,7 @@ export class Reader {
       // global mastery change or whole-book reload is needed.
       this.annotationDrawPromise = this.draw({preserveLayout: true});
       this.annotationDrawPromise.catch(error => {
-        if (error.name !== "AbortError") this.status(error.message);
+        if (error.name !== "AbortError") this.status(error.message, {error: true});
       });
     });
     this.pages = new ReadingPages(this);
@@ -67,8 +67,10 @@ export class Reader {
     s.on($("#article"), "click", (ev) => {
       if (this.suppressWordClick || this.selecting || ev.detail > 1 || window.getSelection()?.toString()) return;
       const el = ev.target.closest("[data-annotation]");
-      if (el) this.pop(el);
-      else {
+      if (el) {
+        if (ev.altKey && this.quickDismissAnnotation?.(el, ev)) return;
+        this.pop(el);
+      } else {
         const unit = ev.target.closest("[data-word]");
         if (unit) {
           const anchor = this.anchorFor(
@@ -121,7 +123,7 @@ export class Reader {
         ev.target.textContent = this.doc.archived ? "移回书架" : "归档";
         toast(this.doc.archived ? "已归档，笔记和书签仍保留" : "已移回书架");
       } catch (err) {
-        toast(err.message);
+        toast(err.message, { error: true });
       }
     });
     if (d.chapters.length) {
@@ -146,7 +148,7 @@ export class Reader {
       });
     } catch (err) {
       if (err.name !== "AbortError")
-        this.status("阅读痕迹暂时无法加载，正文仍可阅读");
+        this.status("阅读痕迹暂时无法加载，正文仍可阅读", {error: true});
     }
     if (s.signal.aborted) return;
     await this.ctx.run("read", this);
@@ -205,7 +207,7 @@ export class Reader {
     }
     $(primary ? "#reader-actions" : "#reader-extra-tools").append(button);
     this.scope.on(button, "click", () =>
-      Promise.resolve(fn()).catch((err) => toast(err.message)),
+      Promise.resolve(fn()).catch((err) => toast(err.message, { error: true })),
     );
     return button;
   }
@@ -422,7 +424,7 @@ export class Reader {
       if (!this.scope.signal.aborted)
         $("#reader-save").textContent = "辅助偏好已自动保存";
     } catch (err) {
-      if (err.name !== "AbortError") toast(err.message);
+      if (err.name !== "AbortError") toast(err.message, { error: true });
     } finally {
       buttons.forEach((b) => (b.disabled = false));
     }
@@ -550,7 +552,7 @@ export class Reader {
     }
     let anchor;
     try { anchor = anchorFromDOMRange(this, range); }
-    catch (error) { this.clearSelection({native: false}); this.status(error.message); return; }
+    catch (error) { this.clearSelection({native: false}); this.status(error.message, {error: true}); return; }
     if (!anchor?.quote.trim()) return;
     if (sameSelection(this.selection, anchor)) { this.positionSelection(); return; }
     this.choose(anchor);
@@ -601,6 +603,7 @@ export class Reader {
     const scope = (this.popScope = new Scope());
     this.popElement = pop;
     this.popAnchor = anchor;
+    this.emit?.("pop-open");
     document.body.append(pop);
     let frame = 0;
     const place = () => {
@@ -731,13 +734,13 @@ export class Reader {
           },
         );
       } catch (err) {
-        toast(err.message);
+        toast(err.message, { error: true });
         $$("footer button", pop).forEach((b) => (b.disabled = false));
       }
     });
     this.ctx.run("word", { reader: this, pop, item, anchor, scope });
     this.enhancePop(pop, item, anchor, scope).catch((err) => {
-      if (err.name !== "AbortError") this.status(err.message);
+      if (err.name !== "AbortError") this.status(err.message, {error: true});
     });
     $(".close", pop).focus({ preventScroll: true });
   }
@@ -762,7 +765,7 @@ export class Reader {
         anchor,
       });
     } catch (err) {
-      if (err.name !== "AbortError") toast(err.message);
+      if (err.name !== "AbortError") toast(err.message, { error: true });
     } finally {
       lookup.finish();
     }

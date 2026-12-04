@@ -38,7 +38,7 @@ export async function install(ctx) {
       <div class="row"><button data-enable ${state.enabled||state.pause?'disabled':''}>明确开启本机采集</button><button data-disable ${!state.enabled?'disabled':''}>关闭采集</button><button data-export>导出阅读证据</button><button data-clear>清除阅读证据</button></div></section>
       <section class="card"><h2>只读回放</h2><p>读取当时保存的文本与注释，不重算词义或调用模型。不是像素录像；截断、未确认尾部与未知结果会保留。原文不与今天的新版本重新绑定。</p><button data-replay>查看已保存事件</button><div data-events></div><button data-more hidden>继续读取</button></section></div>`;
     capture.notice();
-    const act=async(action)=>{try{await capture.control(action);ctx.refresh();}catch(err){toast(err.message);capture.notice();}};
+    const act=async(action)=>{try{await capture.control(action);ctx.refresh();}catch(err){toast(err.message,{error:true});capture.notice();}};
     $('[data-enable]',ctx.root).onclick=()=>act('enable');
     $('[data-disable]',ctx.root).onclick=()=>act('disable');
     $('[data-clear]',ctx.root).onclick=()=>openDialog('清除新增阅读证据',`<p>只清除本项新增事件与上下文。不删除书籍、原件、收藏、笔记、采用历史或旧统计。采集将关闭，迟到批次作废。已经导出的文件不会被撤回。</p><div class="row"><button data-cancel>取消</button><button data-confirm>确认清除阅读证据</button></div>`,d=>{
@@ -68,8 +68,8 @@ export async function install(ctx) {
       }
       more.hidden=events.length<30;
     };
-    $('[data-replay]',ctx.root).onclick=()=>{after=0;target.replaceChildren();load().catch(err=>toast(err.message));};
-    more.onclick=()=>load().catch(err=>toast(err.message));
+    $('[data-replay]',ctx.root).onclick=()=>{after=0;target.replaceChildren();load().catch(err=>toast(err.message,{error:true}));};
+    more.onclick=()=>load().catch(err=>toast(err.message,{error:true}));
   });
   return ()=>{read();word();route();capture.dispose();};
 }

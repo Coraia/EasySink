@@ -61,7 +61,7 @@ export function collectionDialog(store, owner, title, html, host = null) {
       await beforeClose();
       if (!scope.signal.aborted) scope.dispose();
     } catch (error) {
-      toast(error.message);
+      toast(error.message, { error: true });
     } finally {
       closing = false;
     }
@@ -435,7 +435,7 @@ export function editCollection(
   scope.cleanup(() => {
     clearTimeout(timer);
     void (draftKept ? Promise.resolve() : flush())
-      .catch((error) => toast(`我的释义尚未保存：${error.message}`))
+      .catch((error) => toast(`我的释义尚未保存：${error.message}`, { error: true }))
       .finally(() => store.editors.delete(editor));
   });
   scope.on($("[data-retry]", dialog), "click", async (event) => {
@@ -570,7 +570,7 @@ export function editCollection(
       }
       store.undo(result, "已用于此处释义；此前解释仍可回看");
     } catch (error) {
-      if (!scope.signal.aborted) toast(error.message);
+      if (!scope.signal.aborted) toast(error.message, { error: true });
     } finally {
       button.disabled = false;
     }

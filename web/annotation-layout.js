@@ -60,8 +60,13 @@ export function captureAnnotationLayout(pages) {
     const copies = [...clone.querySelectorAll("[data-annotation], [data-annotation-slot]")];
     originals.forEach((node, i) => {
       const item = pages.r.annotations[+node.dataset.annotation];
+      if (!item && !node.dataset.annotationSlot) return;
       const slot = copies[i];
       slot.dataset.annotationSlot = node.dataset.annotationSlot || key(item);
+      if (node.matches(".gloss") && item) {
+        slot.dataset.glossNote = item.note;
+        return;
+      }
       // Inline word groups must retain their existing line boxes after removal.
       slot.style.display = getComputedStyle(node).display;
       const gloss = node.querySelector(".gloss");
@@ -83,6 +88,20 @@ export function updateAnnotationLayout(layout, annotations) {
     const root = page.leaf;
     for (const slot of root.querySelectorAll("[data-annotation-slot]")) {
       const value = indexed.get(slot.dataset.annotationSlot);
+      if (slot.matches(".gloss,.reflow-note-piece")) {
+        for (const name of ["data-annotation", "data-target", "role", "tabindex", "aria-label"])
+          slot.removeAttribute(name);
+        if (!value || (slot.dataset.glossNote && slot.dataset.glossNote !== value.item.note)) {
+          slot.classList.remove("gloss");
+          slot.classList.add("annotation-gloss-space");
+          slot.setAttribute("aria-hidden", "true");
+          continue;
+        }
+        slot.classList.remove("annotation-gloss-space");
+        slot.classList.add("gloss");
+        slot.dataset.annotation = value.index;
+        continue;
+      }
       slot.classList.add("annotation-slot");
       slot.classList.toggle("annotation", Boolean(value));
       slot.style.borderColor = value ? "" : "transparent";

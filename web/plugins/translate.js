@@ -159,14 +159,14 @@ export function install(ctx) {
         }
       } catch (error) {
         if (request.current() && error.name !== "AbortError")
-          r.status("原文排版暂未就绪，请稍后重试。", {notice: true});
+          r.status("原文排版暂未就绪，请稍后重试。", {error: true});
       } finally { finish(request); }
     };
     r.showTranslation = (value) => {
       cancelOpen();
       if ((value?.doc_id != null && String(value.doc_id) !== String(r.doc.id)) ||
           !Array.isArray(value?.payload?.segments) || !canonicalSelection(value?.anchor)) {
-        r.status("这份译文暂时无法可靠对应当前原文，请重新选择。", {notice: true});
+        r.status("这份译文暂时无法可靠对应当前原文，请重新选择。", {error: true});
         return;
       }
       // Capture actual selected ink before the pane changes the paper geometry.
@@ -205,7 +205,7 @@ export function install(ctx) {
     r.selectionAction("translation", "翻译所选文字", translate);
     r.tool("translate", "选区翻译", () => {
       if (r.selection) translate({ ...r.selection });
-      else r.status("请在原文选择文字，或点击段落下的“选择这一段”。");
+      else r.status("请在原文选择文字，或点击段落下的“选择这一段”。", {notice: true});
     });
     const highlight = (i) => {
       if (!result || pane.hidden) return;
@@ -332,7 +332,7 @@ export function install(ctx) {
             if (anchor && await stable(request))
               await r.restore(anchor, {mark: false, signal: request.controller.signal});
           } finally { finish(request); }
-        })().catch(() => r.status("原文暂时无法定位，请重新选择。", {notice: true}));
+        })().catch(() => r.status("原文暂时无法定位，请重新选择。", {error: true}));
       }
       if (ev.target.closest("[data-translation-note]")) {
         const anchor = canonicalSelection(result?.anchor);

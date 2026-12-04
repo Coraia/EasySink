@@ -85,7 +85,7 @@ export function mountFoxExperiment({ root, scope, onFirstPage, onSelectLine }) {
     scene = null;
     sync();
     onFirstPage();
-    toast("这里暂时无法打开 3D，已为你保留水彩绘本。");
+    toast("这里暂时无法打开 3D，已为你保留水彩绘本。", { error: true });
   };
   async function choose(value) {
     wanted = value;

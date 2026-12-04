@@ -255,7 +255,7 @@ export function install(ctx) {
       } catch (err) {
         if (!modeActive(run) || req.signal.aborted) return;
         if ([400, 401, 403, 503].includes(err.status)) {
-          r.status(err.message, { notice: true });
+          r.status(err.message, { error: true });
           stopMode();
           return;
         }
@@ -316,7 +316,7 @@ export function install(ctx) {
         });
       } catch (err) {
         if (window.controller.signal.aborted || !modeActive(run)) return;
-        r.status(err.message, { notice: true });
+        r.status(err.message, { error: true });
         stopMode();
         return;
       }
@@ -331,7 +331,7 @@ export function install(ctx) {
         if (!cachedCount) {
           stopMode();
           openReadingAI(r, { anchor: items[0].anchor, kind: "grammar" })
-            .catch(err => r.status(err.message, { notice: true }));
+            .catch(err => r.status(err.message, { error: true }));
           return;
         }
         setModeStatus(`本窗口已缓存 ${cachedCount}/${items.length}`, "未配置文本 AI，仅悬停查看已缓存句子");

@@ -586,7 +586,7 @@ export class ReadingPages {
         session?.release(true, reason);
       } else this.r.status(this.r.doc.chapter
         ? direction > 0 ? "已到全书末尾" : "已到全书开头"
-        : direction > 0 ? "已到本篇末尾" : "已到本篇开头");
+        : direction > 0 ? "已到本篇末尾" : "已到本篇开头", {notice: true});
       return;
     }
     return this.turn(Math.max(0, target), true, reason, { allowOpenCard });
@@ -1836,7 +1836,7 @@ export class ReadingPages {
       preview.timeout = setTimeout(() => {
         if (!valid()) return;
         done(false, "range-timeout");
-        this.r.status("相邻页面暂未准备好，当前页面已保留。再次翻页可重试。", {notice: true});
+        this.r.status("相邻页面暂未准备好，当前页面已保留。再次翻页可重试。", {error: true});
       }, 15000);
       this.prepareRange(direction).then(source => {
         if (!valid()) return;
@@ -1847,7 +1847,7 @@ export class ReadingPages {
         if (!valid()) return;
         preview.failure = error.name === "AbortError" ? "请求已中止或超时" : error.message;
         done(false, "range-error");
-        this.r.status(`相邻页面未能加载，当前页面已保留；再次翻页可重试。${error.name === "AbortError" ? "" : " " + error.message}`, {notice: true});
+        this.r.status(`相邻页面未能加载，当前页面已保留；再次翻页可重试。${error.name === "AbortError" ? "" : " " + error.message}`, {error: true});
       });
     } else if(presented!==null) {
       (async()=>{
@@ -1859,7 +1859,7 @@ export class ReadingPages {
       })().catch(error=>{
         if(!valid())return;
         preview.failure=error.message;done(false,'source-window-error');
-        this.r.status(`相邻页面未能排版，当前阅读位置已保留。${error.message}`,{notice:true});
+        this.r.status(`相邻页面未能排版，当前阅读位置已保留。${error.message}`,{error:true});
       });
     } else prepare(this, target);
     return session;

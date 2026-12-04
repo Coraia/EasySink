@@ -98,7 +98,7 @@ export const local = {
       window.wiseReaderDesktop?.persistLocal?.(key, JSON.stringify(value));
       return true;
     } catch {
-      toast("本地存储空间不足，草稿未能保存。请复制内容。");
+      toast("本地存储空间不足，草稿未能保存。请复制内容。", { error: true });
       return false;
     }
   },
@@ -107,31 +107,142 @@ export const local = {
     window.wiseReaderDesktop?.persistLocal?.(key, null);
   },
 };
-let toastTimer;
-export function toast(message, action) {
-  const el = $("#toast");
+const TOAST_ENABLED_KEY = "toast-enabled";
+export const toastEnabled = () => local.get(TOAST_ENABLED_KEY, true) !== false;
+export function setToastEnabled(enabled) {
+  const next = Boolean(enabled);
+  local.set(TOAST_ENABLED_KEY, next);
+  window.dispatchEvent(
+    new CustomEvent("wr:toast-pref-change", { detail: { enabled: next } }),
+  );
+}
+
+let toastTimer = 0;
+let toastRemaining = 0;
+let toastStartedAt = 0;
+let toastPaused = false;
+let toastBound = false;
+
+function scheduleToastHide(el, ms) {
   clearTimeout(toastTimer);
-  el.replaceChildren(document.createTextNode(message));
+  toastTimer = 0;
+  toastRemaining = Math.max(0, ms);
+  if (toastPaused || el.hidden) return;
+  toastStartedAt = performance.now();
+  toastTimer = setTimeout(() => {
+    toastTimer = 0;
+    toastRemaining = 0;
+    el.hidden = true;
+  }, toastRemaining);
+}
+
+function bindToastHover(el) {
+  if (toastBound || !el) return;
+  toastBound = true;
+  el.addEventListener("mouseenter", () => {
+    if (el.hidden) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = 0;
+      toastRemaining = Math.max(
+        0,
+        toastRemaining - (performance.now() - toastStartedAt),
+      );
+    }
+    toastPaused = true;
+  });
+  el.addEventListener("mouseleave", () => {
+    if (!toastPaused) return;
+    toastPaused = false;
+    if (el.hidden) return;
+    if (toastRemaining <= 0) {
+      el.hidden = true;
+      return;
+    }
+    scheduleToastHide(el, toastRemaining);
+  });
+}
+
+export function toast(message, actionOrOptions) {
+  const el = $("#toast");
+  if (!el) return;
+  bindToastHover(el);
+  const opts =
+    actionOrOptions && typeof actionOrOptions === "object"
+      ? actionOrOptions
+      : {};
+  const action =
+    opts.action ||
+    (typeof opts.label === "string" && typeof opts.run === "function"
+      ? opts
+      : null);
+  const isError = Boolean(opts.error);
+  const isForce = Boolean(opts.force);
+  if (!isError && !isForce && !toastEnabled()) return;
+
+  clearTimeout(toastTimer);
+  toastTimer = 0;
+  const duration =
+    typeof opts.duration === "number" ? opts.duration : action ? 3500 : 2000;
+  el.dataset.toastKind = isError ? "error" : "info";
+  const text = document.createElement("span");
+  text.className = "toast-message";
+  text.textContent = message;
+  el.replaceChildren(text);
   if (action) {
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.textContent = action.label;
     btn.onclick = async () => {
       btn.disabled = true;
       try {
         await action.run();
-        el.hidden = true;
+        if (btn.isConnected) {
+          clearTimeout(toastTimer);
+          toastTimer = 0;
+          toastPaused = false;
+          el.hidden = true;
+        }
       } catch (err) {
-        el.firstChild.textContent = "操作失败，可重试：" + err.message;
-        el.hidden = false;
-        clearTimeout(toastTimer);
+        if (btn.isConnected) {
+          el.dataset.toastKind = "error";
+          text.textContent = "操作失败，可重试：" + err.message;
+          el.querySelector("[data-toast-mute]")?.remove();
+          el.hidden = false;
+          clearTimeout(toastTimer);
+          toastTimer = 0;
+          toastPaused = false;
+        }
       } finally {
         btn.disabled = false;
       }
     };
     el.append(btn);
   }
+  const showMute = !isError && !isForce && opts.muteButton !== false;
+  if (showMute) {
+    const mute = document.createElement("button");
+    mute.type = "button";
+    mute.className = "toast-mute";
+    mute.dataset.toastMute = "";
+    mute.textContent = "不再提示";
+    mute.onclick = () => {
+      setToastEnabled(false);
+      toast("已关闭底部日常提示，可在「更多」或「设置」中重新开启", {
+        force: true,
+        duration: 2400,
+        muteButton: false,
+      });
+    };
+    el.append(mute);
+  }
   el.hidden = false;
-  toastTimer = setTimeout(() => (el.hidden = true), action ? 10000 : 4500);
+  toastPaused = isForce ? false : el.matches(":hover");
+  if (toastPaused) {
+    toastRemaining = duration;
+  } else {
+    scheduleToastHide(el, duration);
+  }
 }
 export function errorBox(err) {
   return `<div class="notice error" role="alert">${e(err.message || err)}</div>`;
@@ -154,7 +265,7 @@ export async function busy(button, fn, label = "保存中…") {
   try {
     return await fn();
   } catch (err) {
-    if (err.name !== "AbortError") toast(err.message);
+    if (err.name !== "AbortError") toast(err.message, { error: true });
     throw err;
   } finally {
     button.disabled = false;

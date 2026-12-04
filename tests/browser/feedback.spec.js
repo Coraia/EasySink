@@ -126,7 +126,7 @@ test("retaining words is additive and undo restores prior feedback", async ({
   await page.reload();
   await openWordCard(page, "phone");
   await page.locator(".annotation-pop [data-retained]").click();
-  await page.locator("#toast button").click();
+  await page.locator("#toast").getByRole("button", { name: "撤销", exact: true }).click();
   await page.reload();
   await expect(page.locator('[data-target="phone"]')).toHaveCount(0);
   for (const target of ["phone", "morning"])

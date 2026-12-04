@@ -266,7 +266,7 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
     syncPane();
     if (pane.hidden !== wasHidden)
       void r.pages.reflow(anchor, {reason: "translation-pane"})
-        .catch(error => r.status(error.message, {notice: true}));
+        .catch(error => r.status(error.message, {error: true}));
     $("#article").focus({preventScroll: true});
     if (enabled()) schedule(); else {
       clearTimeout(timer);
