@@ -550,7 +550,7 @@ for (const { name, width, height, layout, columns } of [
 
     const toolbar = menu.getByRole("toolbar");
     const buttons = toolbar.getByRole("button");
-    await expect(buttons).toHaveCount(8);
+    await expect(buttons).toHaveCount(9);
     const metrics = await toolbar.evaluate((el) => {
       const end = el.getBoundingClientRect().right;
       const boxes = Array.from(el.querySelectorAll("button"), (button) =>
@@ -565,7 +565,7 @@ for (const { name, width, height, layout, columns } of [
       };
     });
     expect(metrics.rowCount).toBe(1);
-    expect(metrics.visibleCount).toBe(columns || 8);
+    expect(metrics.visibleCount).toBe(columns || 9);
     const box = await menu.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(12);
     expect(box.x + box.width).toBeLessThanOrEqual(width - 12);

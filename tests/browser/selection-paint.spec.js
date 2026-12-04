@@ -60,7 +60,13 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     await expect(page.locator('[data-selection-edge="start"]')).toBeVisible();
     await expect(page.locator('[data-selection-edge="end"]')).toBeVisible();
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const menu = page.locator('#reading-selection');
+    const copy = menu.getByRole('button', { name: '复制', exact: true });
+    await expect(menu.locator('.selection-actions button').filter({ hasText: /^(查词|复制|划线)$/ })).toHaveText(['查词', '复制', '划线']);
     await page.keyboard.press('ControlOrMeta+c');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(quote);
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await copy.click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(quote);
     await page.locator('[data-selection-edge="end"]').press('ArrowLeft');
     await expect(page.locator('#reading-selection .selection-quote')).toHaveText(`已选原文 · ${quote.slice(0, -1)}`);
@@ -75,6 +81,9 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     const adjusted = quote.slice(0, quote.lastIndexOf(' for') + 4);
     await expect(page.locator('#reading-selection .selection-quote')).toHaveText(`已选原文 · ${adjusted}`);
     await page.keyboard.press('ControlOrMeta+c');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(adjusted);
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await copy.click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(adjusted);
     await page.locator('[data-selection-edge="end"]').click();
     expect(await page.evaluate(() => getSelection().toString())).toBe(adjusted);
