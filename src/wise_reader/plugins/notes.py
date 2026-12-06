@@ -97,7 +97,12 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
                 return update_note(existing["note_id"], body)
             cur = ctx.store.execute(
                 "INSERT INTO wr_note(doc_id, quote, body, created_at) VALUES (?,?,?,?)",
-                (body.doc_id, body.quote.strip(), body.body.strip(), _now()),
+                (
+                    body.doc_id,
+                    body.quote if body.anchor else body.quote.strip(),
+                    body.body.strip(),
+                    _now(),
+                ),
             )
             if body.client_id:
                 ctx.store.execute(
@@ -123,7 +128,11 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
                 raise HTTPException(404, "笔记不存在")
             ctx.store.execute(
                 "UPDATE wr_note SET body=?,quote=? WHERE id=?",
-                (body.body.strip(), body.quote, note_id),
+                (
+                    body.body.strip(),
+                    body.quote if body.anchor else body.quote.strip(),
+                    note_id,
+                ),
             )
             save_anchor(ctx.store, "note", note_id, body.doc_id, body.anchor)
             return with_anchor(

@@ -164,6 +164,34 @@ def test_delete_source_preserves_notes_and_clears_navigation(tmp_path, monkeypat
     assert c.get("/api/progress").json() == []
 
 
+def test_anchored_note_preserves_quote_whitespace(tmp_path, monkeypatch):
+    c = client(tmp_path, monkeypatch)
+    text = "The union of the Logos with human nature remains intact."
+    doc = c.post("/api/documents", json={"text": text, "title": "Exact quote"}).json()
+    block = doc["blocks"][0]
+    quote = "union of the Logos "
+    start = block["text"].index(quote)
+    anchor = {
+        "version": doc["version"],
+        "block_id": block["id"],
+        "start": start,
+        "end": start + len(quote),
+        "quote": quote,
+    }
+    saved = c.post(
+        "/api/notes",
+        json={"doc_id": doc["id"], "quote": quote, "anchor": anchor, "body": "  keep  "},
+    ).json()
+    assert saved["quote"] == quote
+    assert saved["body"] == "keep"
+    assert block["text"][saved["anchor"]["start"]:saved["anchor"]["end"]] == saved["quote"]
+    unanchored = c.post(
+        "/api/notes",
+        json={"doc_id": doc["id"], "quote": "  stray  ", "body": "journal"},
+    ).json()
+    assert unanchored["quote"] == "stray"
+
+
 def test_progress_bookmarks_export_stats(tmp_path, monkeypatch):
     c = client(tmp_path, monkeypatch)
     doc = c.post("/api/documents", json={"text": "Hello ubiquitous serendipity.", "title": "x"}).json()

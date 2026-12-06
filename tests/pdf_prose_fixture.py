@@ -43,6 +43,13 @@ def pdf_fixture(case):
                 rows.extend((56, 719 - paragraph * 164 - line * 14, 11, text)
                             for line, text in enumerate(wrap(passage, width=92)))
             pages.append(rows)
+    elif case == "long-paragraph":
+        sentences = [
+            f"Sentence {i:02d} records how the union of the Logos with human nature remained intact across the passage of the treatise."
+            for i in range(1, 24)
+        ]
+        lines = wrap(" ".join(sentences), width=86)
+        pages.append([(56, 730 - idx * 14, 11, text) for idx, text in enumerate(lines)])
     elif case == "annotation-feedback":
         rows = []
         for i in range(12):

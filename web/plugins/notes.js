@@ -267,7 +267,8 @@ export class ReaderNotes {
     if (!this.validOccurrenceAnchor(anchor)) return { notes: [], drafts: [] };
     const selected = anchorSegments(anchor);
     const matches = note => String(note.doc_id) === String(this.r.doc.id) &&
-      this.validOccurrenceAnchor(note.anchor) && note.quote === note.anchor.quote &&
+      this.validOccurrenceAnchor(note.anchor) &&
+      (note.quote === note.anchor.quote || note.quote === note.anchor.quote.trim()) &&
       anchorSegments(note.anchor).some(part => selected.some(target =>
         part.block_id === target.block_id && part.start < target.end && part.end > target.start));
     return { notes: this.notes.filter(matches), drafts: this.drafts().filter(matches) };
@@ -315,6 +316,20 @@ export class ReaderNotes {
           this.fresh(anchor, "occurrence");
       });
     });
+  }
+  resolveQuoteRange(block, start, end, quote) {
+    if (!block || !quote) return null;
+    const slice = block.text.slice(start, end);
+    if (slice === quote) return { start, end };
+    const lead = slice.length - slice.trimStart().length;
+    const trimmedStart = start + lead;
+    const trimmedEnd = trimmedStart + quote.length;
+    if (
+      slice.trim() === quote &&
+      block.text.slice(trimmedStart, trimmedEnd) === quote
+    )
+      return { start: trimmedStart, end: trimmedEnd };
+    return null;
   }
   resolved(n) {
     if (n.doc_id !== this.r.doc.id) return null;
@@ -407,13 +422,18 @@ export class ReaderNotes {
       if (block.id !== matches[0].id) return null;
       const start = n.anchor?.start || 0,
         end = n.anchor?.end || start + n.quote.length;
-      if (block.text.slice(start, end) !== n.quote) return null;
-      return { ...n.anchor, block_id: block.id, start, end, quote: n.quote };
+      const range = this.resolveQuoteRange(block, start, end, n.quote);
+      if (!range) return null;
+      return { ...n.anchor, block_id: block.id, ...range, quote: n.quote };
     }
     let block = this.r.doc.blocks.find((b) => b.id === n.anchor?.block_id);
     let start = n.anchor?.start || 0,
       end = n.anchor?.end || start + n.quote.length;
-    if (!block || block.text.slice(start, end) !== n.quote) {
+    const exact = this.resolveQuoteRange(block, start, end, n.quote);
+    if (exact) {
+      start = exact.start;
+      end = exact.end;
+    } else {
       block = this.r.doc.blocks.find((b) => b.text.includes(n.quote));
       if (!block) return null;
       start = block.text.indexOf(n.quote);
@@ -469,7 +489,12 @@ export class ReaderNotes {
       let node,
         offset = +el.dataset.start;
       while ((node = walker.nextNode())) {
-        if (node.parentElement.closest(".gloss,.bookmark-marker")) continue;
+        if (
+          node.parentElement.closest(
+            ".gloss,.annotation-gloss-space,.bookmark-marker,.note-marker",
+          )
+        )
+          continue;
         const end = offset + node.textContent.length;
         for (const a of anchors)
           if (offset < a.end && end > a.start) {
@@ -604,8 +629,8 @@ export class ReaderNotes {
       .find(
         (el) =>
           el.dataset.block === anchor?.block_id &&
-          +el.dataset.start <= anchor.start &&
-          +el.dataset.end > anchor.start,
+          anchor.start < +el.dataset.end &&
+          anchor.end > +el.dataset.start,
       )
       ?.getBoundingClientRect();
   }
