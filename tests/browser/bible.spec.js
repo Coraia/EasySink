@@ -429,9 +429,16 @@ test("citation hover differs from text selection in every theme and clears on le
       await page.mouse.move(x, y);
       await expect.poll(hovered).toEqual([citation]);
       await page.mouse.click(x, y);
-      await expect(
-        page.getByRole("dialog", { name: "圣经经文" }).getByRole("heading"),
-      ).toHaveText("约翰福音 3:16");
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      await expect(card.getByRole("heading")).toHaveText("约翰福音 3:16");
+      await expect.poll(hovered).toEqual([]);
+      await page.mouse.move(x, y + 40);
+      await page.mouse.move(x, y);
+      await expect.poll(hovered).toEqual([citation]);
+      await page.mouse.move(x, y + 40);
+      await page.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+      await expect.poll(hovered).toEqual([]);
     },
   );
 });

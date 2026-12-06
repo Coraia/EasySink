@@ -146,6 +146,7 @@ function mountReader(r) {
   function open(trigger, citation) {
     const rect = rects(citation)[0];
     if (!rect) return;
+    setHoveredCitation();
     const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
     if (
       r.popElement?.dataset.annotationSource === "bible" &&
@@ -178,7 +179,7 @@ function mountReader(r) {
   }
 
   function setHoveredCitation(citation) {
-    if (hovered === citation) return;
+    if (!hoverHighlight || hovered === citation) return;
     hovered = citation;
     hoverHighlight.clear();
     for (const range of citation?.ranges ?? []) hoverHighlight.add(range);
