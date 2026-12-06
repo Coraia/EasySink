@@ -121,6 +121,28 @@ def source_files():
     yield from (ROOT / relative for relative in SCRIPTS)
 
 
+# Stdlib directories/files never imported by EasySink desktop runtime.
+_PYTHON_LIB_PRUNE = (
+    "site-packages", "__pycache__", "*.pyc",
+    "ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py",
+    "pydoc_data", "pydoc.py", "lib2to3", "unittest", "test", "venv",
+    "doctest.py", "config-3.12-darwin",
+    "tcl9.0", "tk9.0", "tcl9", "itcl4.3.8", "thread3.0.6",
+    "libtcl*", "_tkinter*", "tdbc*", "sqlite3/test",
+)
+
+
+def _stardict_has_lemmas(db_path: Path) -> bool:
+    import sqlite3
+    con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        return bool(con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lemmas'"
+        ).fetchone())
+    finally:
+        con.close()
+
+
 def resources(app):
     app.mkdir(parents=True, exist_ok=True)
     for name in ("src", "web", "scripts"):
@@ -129,7 +151,11 @@ def resources(app):
             shutil.rmtree(target)
     for source in source_files():
         copy(source, app / source.relative_to(ROOT))
-    for name in ("stardict.db", "lemma.en.txt"):
+    db_src = ROOT / "data" / "stardict.db"
+    data_files = ("stardict.db",) if _stardict_has_lemmas(db_src) else ("stardict.db", "lemma.en.txt")
+    if "lemma.en.txt" not in data_files and (app / "data" / "lemma.en.txt").exists():
+        (app / "data" / "lemma.en.txt").unlink()
+    for name in data_files:
         source, target = ROOT / "data" / name, app / "data" / name
         if target.exists():
             if target.stat().st_size == source.stat().st_size and sha(target) == sha(source):
@@ -312,14 +338,12 @@ def main():
     else:
         runtime, _ = runtime_source(uv, args.runtime)
         shutil.copytree(runtime / "lib", python_root / "lib",
-            ignore=shutil.ignore_patterns("site-packages", "__pycache__", "*.pyc"), symlinks=True)
+            ignore=shutil.ignore_patterns(*_PYTHON_LIB_PRUNE), symlinks=True)
         (python_root / "bin").mkdir(parents=True)
         shutil.copy2(runtime / "bin/python3.12", python_root / "bin/python3.12")
         (python_root / "bin/python3").symlink_to("python3.12")
         (python_root / "bin/python").symlink_to("python3.12")
         shutil.copyfile(runtime / "BUILD", python_root / "BUILD")
-        if (runtime / "share").exists():
-            shutil.copytree(runtime / "share", python_root / "share", symlinks=True)
         dependencies(uv, python_root / "bin/python3", output, dependency_lock)
 
     copy(ICON, resource_root / "EasySink.icns")

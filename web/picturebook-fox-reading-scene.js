@@ -3,7 +3,7 @@ import { createPaintedActors } from "./picturebook-painted-actors.js";
 
 const art = new URL("./assets/picturebook-lookdev-v2/", import.meta.url);
 const seatedArt = new URL(
-  "./assets/picturebook-fox-reading/friends-seated.png",
+  "./assets/picturebook-fox-reading/friends-seated.webp",
   import.meta.url,
 );
 const damp = THREE.MathUtils.damp;
@@ -332,15 +332,15 @@ export async function createFoxReadingScene({ host, signal, onError }) {
     camera = new THREE.PerspectiveCamera(37, 1, 0.1, 50);
     const loader = new THREE.TextureLoader();
     const results = await Promise.allSettled(
-      ["prince.png", "fox.png", "meadow.png"]
+      ["prince.webp", "fox.webp", "meadow.webp"]
         .map((f) => new URL(f, art).href)
         .concat(
           seatedArt.href,
           new URL(
-            "./assets/picturebook-fox-reading/rose-garden.png",
+            "./assets/picturebook-fox-reading/rose-garden.webp",
             import.meta.url,
           ).href,
-          new URL("./assets/picturebook-fox-reading/rose.png", import.meta.url)
+          new URL("./assets/picturebook-fox-reading/rose.webp", import.meta.url)
             .href,
         )
         .map((url) => loader.loadAsync(url)),

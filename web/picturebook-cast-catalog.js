@@ -1,13 +1,13 @@
 // UV rectangles are authored against the original, unmodified generated atlases.
 // Coordinates use the top-left of the image. Every actor owns its own mesh.
 const atlas = (file, cell, extra = {}) => ({
-  file: `picturebook-cast/${file}.png`,
+  file: `picturebook-cast/${file}.webp`,
   rect: [(cell % 2) / 2, Math.floor(cell / 2) / 2, 0.5, 0.5],
   ...extra,
 });
 const full = (file, extra = {}) => ({ file, rect: [0, 0, 1, 1], ...extra });
 export const castAssets = {
-  prince: full("picturebook-lookdev-v2/prince.png", {
+  prince: full("picturebook-lookdev-v2/prince.webp", {
     human: true,
     scarf: true,
   }),
@@ -122,56 +122,56 @@ export const castAssets = {
   drawingFox: atlas("review-drawings", 1),
   drawingMuzzle: atlas("review-drawings", 2),
   drawingVolcanoes: atlas("review-drawings", 3),
-  astronomerEuropean: full("picturebook-cast/review-more.png", {
+  astronomerEuropean: full("picturebook-cast/review-more.webp", {
     rect: [0, 0, 0.36, 0.5],
     human: true,
   }),
-  vainResting: full("picturebook-cast/review-more.png", {
+  vainResting: full("picturebook-cast/review-more.webp", {
     rect: [0.36, 0, 0.24, 0.5],
     human: true,
   }),
-  pilotSleeping: full("picturebook-cast/review-more.png", {
+  pilotSleeping: full("picturebook-cast/review-more.webp", {
     rect: [0.6, 0.3, 0.4, 0.2],
   }),
-  princeTable: full("picturebook-cast/review-more.png", {
+  princeTable: full("picturebook-cast/review-more.webp", {
     rect: [0, 0.52, 0.39, 0.46],
   }),
-  vainSaluting: full("picturebook-cast/review-more.png", {
+  vainSaluting: full("picturebook-cast/review-more.webp", {
     rect: [0.39, 0.5, 0.28, 0.48],
     human: true,
   }),
-  drawerClosed: full("picturebook-cast/review-more.png", {
+  drawerClosed: full("picturebook-cast/review-more.webp", {
     rect: [0.68, 0.68, 0.32, 0.23],
   }),
   earthGlobe: atlas("review-world-v2", 0),
   volcanoDormant: atlas("review-world-v2", 1),
   almanac: atlas("review-world-v2", 2),
   trainWindow: atlas("review-world-v2", 3),
-  glassGlobe: full("picturebook-rose-actors/rose-shelters.png", {
+  glassGlobe: full("picturebook-rose-actors/rose-shelters.webp", {
     rect: [0, 0, 0.48, 1],
   }),
-  roseWatering: full("picturebook-rose-actors/prince-watering.png", {
+  roseWatering: full("picturebook-rose-actors/prince-watering.webp", {
     human: true,
     scarf: true,
   }),
-  princeGround: full("picturebook-rose-actors/prince-seated.png", {
+  princeGround: full("picturebook-rose-actors/prince-seated.webp", {
     scarf: true,
   }),
   pilotStanding: atlas("review-walking", 0, { human: true }),
   pilotWalking: atlas("review-walking", 1, { human: true }),
   princeWalking: atlas("review-walking", 2, { human: true, scarf: true }),
   walkingPair: atlas("review-walking", 3),
-  rose: full("picturebook-fox-reading/rose.png", { plant: true }),
+  rose: full("picturebook-fox-reading/rose.webp", { plant: true }),
   desert: atlas("backgrounds", 0),
   mountain: atlas("backgrounds", 1),
   station: atlas("backgrounds", 2),
   study: atlas("backgrounds", 3),
-  night: full("picturebook-cast/night-stage.png"),
-  planet: full("picturebook-rose-actors/planet-stage.png"),
-  meadow: full("picturebook-lookdev-v2/meadow.png"),
-  garden: full("picturebook-fox-reading/rose-garden.png"),
-  fountain: full("picturebook-cast/fountain.png"),
-  pilotWell: full("picturebook-cast/pilot-well.png", { human: true }),
+  night: full("picturebook-cast/night-stage.webp"),
+  planet: full("picturebook-rose-actors/planet-stage.webp"),
+  meadow: full("picturebook-lookdev-v2/meadow.webp"),
+  garden: full("picturebook-fox-reading/rose-garden.webp"),
+  fountain: full("picturebook-cast/fountain.webp"),
+  pilotWell: full("picturebook-cast/pilot-well.webp", { human: true }),
 };
 
 // x, ground y, height, facing multiplier, depth. Poses share a semantic id.

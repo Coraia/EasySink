@@ -169,18 +169,18 @@ export async function createRoseScene({ host, signal, onError }) {
       { signal: controller.signal },
     );
     const urls = {
-      background: new URL("planet-stage.png", art),
-      seated: new URL("prince-seated.png", art),
-      watering: new URL("prince-watering.png", art),
-      bud: new URL("rose-bud.png", art),
-      simple: new URL("simple-flower.png", art),
-      shelters: new URL("rose-shelters.png", art),
+      background: new URL("planet-stage.webp", art),
+      seated: new URL("prince-seated.webp", art),
+      watering: new URL("prince-watering.webp", art),
+      bud: new URL("rose-bud.webp", art),
+      simple: new URL("simple-flower.webp", art),
+      shelters: new URL("rose-shelters.webp", art),
       standing: new URL(
-        "./assets/picturebook-lookdev-v2/prince.png",
+        "./assets/picturebook-lookdev-v2/prince.webp",
         import.meta.url,
       ),
       rose: new URL(
-        "./assets/picturebook-fox-reading/rose.png",
+        "./assets/picturebook-fox-reading/rose.webp",
         import.meta.url,
       ),
     };
