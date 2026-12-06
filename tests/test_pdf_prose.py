@@ -235,6 +235,49 @@ def test_publication_keeps_body_lines_and_bibliographies_out_of_footnotes(lines,
     assert ("pdf_role" in blocks[-1]) == (expected == "footnote")
 
 
+def test_superscript_footnotes_link_without_self_collision_and_detect_merged_notes():
+    # Real digital PDFs mark the footnote's own leading number as a superscript
+    # too. link_footnotes() must not count that marker as a second body
+    # reference, and a taller merged bottom-margin block whose leading
+    # superscript matches the body above it must still be recognized and linked.
+    body1 = "First argument on the creed.20"
+    body2 = "Second argument21 and catechism reference.22"
+    note_text = "20 Expos. of the Creed, in loco. 21 Inst. Bk. II, XVI, 8 ff. 22 Q. 44."
+    page = source_page(376, "Systematic Theology", note_text, ((body1,), 400), ((body2,), 560))
+    b1, b2, note_src = page["blocks"][1:]
+    b1["inline_styles"] = [{"start": body1.index("20"), "end": len(body1), "kind": "sup"}]
+    b2["inline_styles"] = [
+        {"start": body2.index("21"), "end": body2.index("21") + 2, "kind": "sup"},
+        {"start": body2.index("22"), "end": len(body2), "kind": "sup"},
+    ]
+    note_src["source"]["bbox"] = [72, 669.4, 540, 720.0]
+    note_src["inline_styles"] = [
+        {"start": 0, "end": 2, "kind": "sup"},
+        {"start": note_text.index("21"), "end": note_text.index("21") + 2, "kind": "sup"},
+        {"start": note_text.index("22"), "end": note_text.index("22") + 2, "kind": "sup"},
+    ]
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    p1, p2, note = blocks[-3:]
+    assert note["type"] == note["pdf_role"] == "footnote"
+    assert p1["footnote_links"] == [{"id": note["id"], "marker": "20"}]
+    assert p2["footnote_links"] == [
+        {"id": note["id"], "marker": "21"},
+        {"id": note["id"], "marker": "22"},
+    ]
+    assert note["footnote_reference"] == {"id": p1["id"], "start": body1.index("20")}
+
+    # Short non-standard citations like "17 Q. 37." also match via body superscript.
+    short_body = "Heidelberg Catechism cites this.17"
+    short_page = source_page(373, "Systematic Theology", "17 Q. 37.", ((short_body,), 500))
+    sb, sn = short_page["blocks"][1:]
+    sb["inline_styles"] = [{"start": short_body.index("17"), "end": len(short_body), "kind": "sup"}]
+    sn["source"]["bbox"] = [72, 707.4, 140, 720.0]
+    sn["inline_styles"] = [{"start": 0, "end": 2, "kind": "sup"}]
+    _, short_blocks, _ = build_representation([short_page], 1, "fixture")
+    assert short_blocks[-1]["type"] == "footnote"
+    assert short_blocks[-2]["footnote_links"] == [{"id": short_blocks[-1]["id"], "marker": "17"}]
+
+
 def test_translation_uses_the_complete_body_group_without_the_separate_note(monkeypatch):
     before = {"id": "p1", "type": "paragraph", "text": "The reader brought 😀 the samples"}
     note = {"id": "note", "type": "footnote", "pdf_role": "footnote", "text": "1. A note"}

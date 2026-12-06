@@ -15,8 +15,19 @@ def link_footnotes(blocks):
     notes, references = {}, {}
     for block in blocks:
         if block['type'] == 'footnote':
-            if match := NOTE_MARKER.match(block['text']):
-                notes.setdefault(match[1] or match[2] or match[3], []).append(block)
+            markers = []
+            text = block['text']
+            for style in block.get('inline_styles', []):
+                start, end = style['start'], style['end']
+                marker = text[start:end]
+                if (style['kind'] == 'sup' and re.fullmatch(r"[0-9]+", marker)
+                        and (start == 0 or text[start - 1].isspace())):
+                    markers.append(marker)
+            if not markers and (match := NOTE_MARKER.match(text)):
+                markers.append(match[1] or match[2] or match[3])
+            for marker in dict.fromkeys(markers):
+                notes.setdefault(marker, []).append(block)
+            continue
         for style in block.get('inline_styles', []):
             marker = block['text'][style['start']:style['end']]
             if style['kind'] == 'sup' and re.fullmatch(r"[0-9]+", marker):
@@ -26,7 +37,7 @@ def link_footnotes(blocks):
         refs = references.get(marker, ())
         if len(found) == len(refs) == 1:
             note, (body, offset) = found[0], refs[0]
-            note['footnote_reference'] = {'id': body['id'], 'start': offset}
+            note.setdefault('footnote_reference', {'id': body['id'], 'start': offset})
             body.setdefault('footnote_links', []).append({'id': note['id'], 'marker': marker})
 
 

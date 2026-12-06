@@ -35,6 +35,31 @@ def _plain(block):
             not block.get('asset_url') and not block.get('inline_objects') and _box(block))
 
 
+def _leading_sup(block):
+    raw = block.get('text', '')
+    trim = len(raw) - len(raw.lstrip())
+    for span in block.get('inline_styles') or ():
+        if span.get('kind') == 'sup' and span.get('start') == trim:
+            marker = raw[span['start']:span['end']]
+            if re.fullmatch(r'[0-9]{1,3}', marker):
+                return marker
+    return None
+
+
+def _page_body_sups(boxes, target_obj, target_top):
+    markers = set()
+    for obj, box in boxes:
+        if obj is target_obj or box[3] > target_top:
+            continue
+        raw = obj.get('text', '')
+        for span in obj.get('inline_styles') or ():
+            if span.get('kind') == 'sup':
+                marker = raw[span['start']:span['end']]
+                if re.fullmatch(r'[0-9]{1,3}', marker):
+                    markers.add(marker)
+    return markers
+
+
 def _margin_objects(page):
     height = page.get('height', 0)
     if not height or not page.get('width'):
@@ -57,10 +82,25 @@ def _margin_objects(page):
     for obj, box in boxes:
         text = ' '.join(obj.get('text', '').casefold().split())
         size = box[3] - box[1]
-        if not text or obj.get('asset') or obj.get('asset_url') or size > height * .04:
+        if not text or obj.get('asset') or obj.get('asset_url'):
+            continue
+        # A bottom-margin block starting with a numeric superscript that matches
+        # a body superscript above it on the same page is unambiguously a
+        # footnote block, even when 3+ notes merge into one taller block or the
+        # citation uses an abbreviation like "Q. 37." / "in loco."
+        sup_footnote = (
+            obj.get('type') == 'paragraph'
+            and box[1] > height * .65
+            and box[3] > height * .85
+            and (sup := _leading_sup(obj)) is not None
+            and sup in _page_body_sups(boxes, obj, box[1])
+        )
+        if not sup_footnote and size > height * .04:
             continue
         side = 'header' if box[3] < height * .075 else 'footer' if box[1] > height * .89 else None
-        if box[1] > height * .86 and size <= FOOTNOTE_MAX_LINES * (body_size or size) \
+        if sup_footnote:
+            side = 'footnote'
+        elif box[1] > height * .86 and size <= FOOTNOTE_MAX_LINES * (body_size or size) \
                 and obj['type'] == 'paragraph':
             marker = NOTE_MARKER.match(text)
             if (marker and marker[3] and _NOTE_CITATION.search(text[marker.end():])
