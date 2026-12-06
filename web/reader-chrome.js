@@ -338,16 +338,6 @@ export function installReaderChrome(r) {
         consume(ev);
         return;
       }
-      if (
-        getSelection()?.toString().trim() ||
-        ev.detail !== 1 ||
-        onInk(target, ev.clientX, ev.clientY)
-      )
-        return;
-      if (!target.closest(".paged-reader")) return;
-      if (r.clickPaging?.explicit) return;
-      consume(ev);
-      r.pages.adjacent(ev.clientX < innerWidth / 2 ? -1 : 1);
     },
     { capture: true },
   );

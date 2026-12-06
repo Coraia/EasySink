@@ -291,7 +291,7 @@ test("tools, word card and translation retain ownership; selection yields to pag
   });
 });
 
-test("synthetic line/page wheel units normalize; keyboard and blank-click navigation remain functional", async ({
+test("synthetic line/page wheel units normalize; blank-space clicks stay put while keyboard and edge-click navigation work", async ({
   page,
   request,
 }) => {
@@ -313,6 +313,28 @@ test("synthetic line/page wheel units normalize; keyboard and blank-click naviga
   }
   await page.keyboard.press("ArrowRight");
   await position(page, 2);
+  // Clicking inner blank space (paragraph gaps / leaf whitespace) must not flip pages.
+  const blankPoints = await page.evaluate(() => {
+    const points = [];
+    for (const leaf of document.querySelectorAll("#article .page-leaf")) {
+      const blocks = [...leaf.querySelectorAll("[data-block]")];
+      for (let i = 0; i + 1 < blocks.length; i++) {
+        const a = blocks[i].getBoundingClientRect();
+        const b = blocks[i + 1].getBoundingClientRect();
+        if (b.top - a.bottom >= 6) {
+          points.push({ x: (a.left + a.right) / 2, y: (a.bottom + b.top) / 2 });
+          break;
+        }
+      }
+    }
+    return points;
+  });
+  expect(blankPoints.length).toBeGreaterThanOrEqual(2);
+  for (const pt of blankPoints) {
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(80);
+    await position(page, 2);
+  }
   await page.locator("#reading-edge-prev").click();
   await position(page, 0);
   await page.goto("/");
