@@ -6,10 +6,45 @@ export function pdfInlineStyles(block) {
   if (!Array.isArray(block.inline_styles)) return [];
   const offsets = [0];
   for (const char of block.text) offsets.push(offsets.at(-1) + char.length);
+  const links = Array.isArray(block.footnote_links) ? block.footnote_links : [];
+  const backRefs = Array.isArray(block.footnote_references)
+    ? block.footnote_references
+    : block.footnote_reference
+      ? [{ ...block.footnote_reference, note_start: 0 }]
+      : [];
   const ranges = block.inline_styles
     .filter(s => s && ["sup", "sub"].includes(s.kind) && Number.isInteger(s.start) &&
       Number.isInteger(s.end) && s.start >= 0 && s.end > s.start && s.end < offsets.length)
-    .map(s => ({start: offsets[s.start], end: offsets[s.end], kind: s.kind}))
+    .map(s => {
+      const start = offsets[s.start], end = offsets[s.end];
+      let footnote = null;
+      if (s.kind === "sup") {
+        const link = links.find(item => item.start === start && item.end === end);
+        if (link) {
+          footnote = {
+            kind: "ref",
+            id: link.id,
+            start: link.note_start || 0,
+            marker: link.marker || block.text.slice(start, end),
+            returnBlock: block.id,
+            returnStart: start,
+          };
+        } else if (block.type === "footnote") {
+          const back = backRefs.find(item =>
+            item.note_start === start && (item.note_end == null || item.note_end === end),
+          );
+          if (back) {
+            footnote = {
+              kind: "back",
+              id: back.id,
+              start: back.start || 0,
+              marker: back.marker || block.text.slice(start, end),
+            };
+          }
+        }
+      }
+      return { start, end, kind: s.kind, ...(footnote ? { footnote } : {}) };
+    })
     .sort((a, b) => a.start - b.start || a.end - b.end);
   // Malformed overlapping styles must not duplicate source text.
   let end = -1;
@@ -76,7 +111,17 @@ function renderStyles(text, offset, styles, render) {
     const a = Math.max(offset, span.start), z = Math.min(end, span.end);
     if (a >= z) continue;
     if (a > cursor) html += render(text.slice(cursor - offset, a - offset), cursor);
-    html += `<${span.kind} class="pdf-inline-script">${render(text.slice(a - offset, z - offset), a)}</${span.kind}>`;
+    const slice = text.slice(a - offset, z - offset);
+    if (span.footnote && a === span.start && z === span.end) {
+      const fn = span.footnote;
+      if (fn.kind === "ref") {
+        html += `<sup class="pdf-inline-script pdf-footnote-ref" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-marker="${e(fn.marker)}" data-return-block="${e(fn.returnBlock)}" data-return-start="${fn.returnStart}" aria-label="查看脚注 ${e(fn.marker)}" title="跳转到脚注 ${e(fn.marker)}">${e(slice)}</sup>`;
+      } else {
+        html += `<sup class="pdf-inline-script pdf-footnote-back" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-back="true" data-pdf-note-marker="${e(fn.marker)}" aria-label="返回注号 ${e(fn.marker)}" title="返回正文注号 ${e(fn.marker)}">${e(slice)}</sup>`;
+      }
+    } else {
+      html += `<${span.kind} class="pdf-inline-script">${render(slice, a)}</${span.kind}>`;
+    }
     cursor = z;
   }
   return html + render(text.slice(cursor - offset), cursor);

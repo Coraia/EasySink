@@ -3583,6 +3583,34 @@ dialog.reader-ending {
   font-size: .72em;
   line-height: 0;
 }
+.reading-prose .pdf-footnote-ref,
+.reading-prose .pdf-footnote-back {
+  color: var(--scripture, var(--accent));
+  cursor: pointer;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.reading-prose .pdf-footnote-ref:hover,
+.reading-prose .pdf-footnote-ref:focus-visible,
+.reading-prose .pdf-footnote-back:hover,
+.reading-prose .pdf-footnote-back:focus-visible {
+  background: var(--scripture-soft, var(--accent-soft));
+  text-decoration: underline;
+  outline: none;
+}
+.pdf-footnote-return {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.reader-page-caption .pdf-footnote-return {
+  margin-left: auto;
+  margin-right: 12px;
+}
+.reading-prose .pdf-footnote-flash {
+  background: var(--scripture-soft, var(--accent-soft));
+  border-radius: 3px;
+  transition: background-color .35s ease;
+}
 .pdf-object {
   position: relative;
   max-width: 100%;

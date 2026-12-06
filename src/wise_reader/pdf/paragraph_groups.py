@@ -78,6 +78,14 @@ def _margin_objects(page):
     page_area = width * height
     neighbours = [(obj, box) for obj, box in boxes
                   if (box[2] - box[0]) * (box[3] - box[1]) <= .8 * page_area]
+    sup_footnotes = {
+        id(obj) for obj, box in boxes
+        if obj.get('type') == 'paragraph'
+        and not obj.get('asset') and not obj.get('asset_url')
+        and box[1] > height * .65 and box[3] > height * .85
+        and (sup := _leading_sup(obj)) is not None
+        and sup in _page_body_sups(boxes, obj, box[1])
+    }
     result = []
     for obj, box in boxes:
         text = ' '.join(obj.get('text', '').casefold().split())
@@ -86,15 +94,9 @@ def _margin_objects(page):
             continue
         # A bottom-margin block starting with a numeric superscript that matches
         # a body superscript above it on the same page is unambiguously a
-        # footnote block, even when 3+ notes merge into one taller block or the
-        # citation uses an abbreviation like "Q. 37." / "in loco."
-        sup_footnote = (
-            obj.get('type') == 'paragraph'
-            and box[1] > height * .65
-            and box[3] > height * .85
-            and (sup := _leading_sup(obj)) is not None
-            and sup in _page_body_sups(boxes, obj, box[1])
-        )
+        # footnote block, even when 3+ notes merge into one taller block, stack
+        # as adjacent footnote paragraphs, or use citations like "Q. 37."
+        sup_footnote = id(obj) in sup_footnotes
         if not sup_footnote and size > height * .04:
             continue
         side = 'header' if box[3] < height * .075 else 'footer' if box[1] > height * .89 else None
@@ -108,10 +110,14 @@ def _margin_objects(page):
                 side = 'footnote'
         # Clearance is judged against a text line, not against the whole block:
         # a three-line note sits right under the body text and would otherwise
-        # demand 20pt of empty space that no typeset page has.
-        clearance = min(size, body_size or size) * .65
+        # demand 20pt of empty space that no typeset page has. Stacked
+        # superscript footnotes share the same footnote band.
+        line_count = max(1, (obj.get('raw_text') or obj.get('text') or '').count('\n') + 1)
+        line_size = body_size or _line_height(source_lines(obj)) or (size / line_count)
+        clearance = min(size, line_size) * .65
         if side and all(max(box[1] - other[3], other[1] - box[3]) >= clearance
-                        for item, other in neighbours if item is not obj):
+                        for item, other in neighbours
+                        if item is not obj and not (sup_footnote and id(item) in sup_footnotes)):
             result.append((obj, side, text, box, body_size))
     return result
 
@@ -152,6 +158,20 @@ def _furniture(pages):
                     (marker := NOTE_MARKER.match(text)) and not marker[3] and
                     _numbered_entries(obj) < FOOTNOTE_MAX_ENTRIES):
                 result[id(obj)] = ('footnote', 'detached-margin+footnote-label-or-marker')
+        # A thin horizontal image_fallback rule directly above a confirmed
+        # footnote block is a typeset footnote separator, not content imagery.
+        footnote_tops = [box[1] for obj in page['blocks']
+                         if result.get(id(obj), (None,))[0] == 'footnote'
+                         and (box := _box(obj))]
+        if footnote_tops:
+            for obj in page['blocks']:
+                if id(obj) in result or obj.get('type') != 'image_fallback':
+                    continue
+                if obj.get('text', '').strip() or not (box := _box(obj)):
+                    continue
+                w, h = box[2] - box[0], box[3] - box[1]
+                if h <= 6 and w >= max(24, h * 6) and any(0 <= top - box[3] <= 24 for top in footnote_tops):
+                    result[id(obj)] = ('footnote-separator', 'detached-footnote-rule')
     return result
 
 

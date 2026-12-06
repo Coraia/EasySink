@@ -185,8 +185,16 @@ def test_publication_links_detached_bare_number_citation(citation, top):
     body_block, note = blocks[-2:]
     assert note["type"] == note["pdf_role"] == "footnote"
     assert note["text"] == citation
-    assert body_block["footnote_links"] == [{"id": note["id"], "marker": marker}]
-    assert note["footnote_reference"] == {"id": body_block["id"], "start": len(body) - len(marker) + 1}
+    expected_start = len(body) - len(marker) + 1
+    assert body_block["footnote_links"] == [{
+        "id": note["id"], "marker": marker,
+        "start": expected_start, "end": expected_start + len(marker), "note_start": 0,
+    }]
+    assert note["footnote_reference"] == {"id": body_block["id"], "start": expected_start}
+    assert note["footnote_references"] == [{
+        "id": body_block["id"], "marker": marker, "start": expected_start,
+        "note_start": 0, "note_end": len(marker),
+    }]
     assert [(item["role"], item["text"]) for item in blocks[0]["page_furniture"]] == [
         ("printed-page-label", "364")
     ]
@@ -256,15 +264,34 @@ def test_superscript_footnotes_link_without_self_collision_and_detect_merged_not
         {"start": note_text.index("21"), "end": note_text.index("21") + 2, "kind": "sup"},
         {"start": note_text.index("22"), "end": note_text.index("22") + 2, "kind": "sup"},
     ]
+    # Add a 2pt horizontal footnote separator rule right above the footnote and a
+    # real taller figure higher up: only the thin footnote rule is dropped.
+    page["blocks"].insert(-1, {
+        "id": "p000376-sep", "type": "image_fallback", "text": "",
+        "asset_url": "/api/pdf/books/1/assets/sep.png",
+        "source": {"page_number": 376, "bbox": [72, 659.0, 220, 661.0]},
+    })
+    page["blocks"].insert(1, {
+        "id": "p000376-fig", "type": "image_fallback", "text": "",
+        "asset_url": "/api/pdf/books/1/assets/fig.png",
+        "source": {"page_number": 376, "bbox": [72, 180.0, 320, 280.0]},
+    })
     _, blocks, _ = build_representation([page], 1, "fixture")
+    assert not any(b["id"] == "pdf-p000376-sep" for b in blocks)
+    assert not any(f["id"] == "pdf-p000376-sep" for b in blocks for f in b.get("page_furniture", []))
+    assert any(b["id"] == "pdf-p000376-fig" and b["type"] == "image_fallback" for b in blocks)
     p1, p2, note = blocks[-3:]
     assert note["type"] == note["pdf_role"] == "footnote"
-    assert p1["footnote_links"] == [{"id": note["id"], "marker": "20"}]
+    assert p1["footnote_links"] == [{
+        "id": note["id"], "marker": "20",
+        "start": body1.index("20"), "end": body1.index("20") + 2, "note_start": 0,
+    }]
     assert p2["footnote_links"] == [
-        {"id": note["id"], "marker": "21"},
-        {"id": note["id"], "marker": "22"},
+        {"id": note["id"], "marker": "21", "start": body2.index("21"), "end": body2.index("21") + 2, "note_start": note_text.index("21")},
+        {"id": note["id"], "marker": "22", "start": body2.index("22"), "end": body2.index("22") + 2, "note_start": note_text.index("22")},
     ]
     assert note["footnote_reference"] == {"id": p1["id"], "start": body1.index("20")}
+    assert [ref["marker"] for ref in note["footnote_references"]] == ["20", "21", "22"]
 
     # Short non-standard citations like "17 Q. 37." also match via body superscript.
     short_body = "Heidelberg Catechism cites this.17"
@@ -275,7 +302,10 @@ def test_superscript_footnotes_link_without_self_collision_and_detect_merged_not
     sn["inline_styles"] = [{"start": 0, "end": 2, "kind": "sup"}]
     _, short_blocks, _ = build_representation([short_page], 1, "fixture")
     assert short_blocks[-1]["type"] == "footnote"
-    assert short_blocks[-2]["footnote_links"] == [{"id": short_blocks[-1]["id"], "marker": "17"}]
+    assert short_blocks[-2]["footnote_links"] == [{
+        "id": short_blocks[-1]["id"], "marker": "17",
+        "start": short_body.index("17"), "end": short_body.index("17") + 2, "note_start": 0,
+    }]
 
 
 def test_translation_uses_the_complete_body_group_without_the_separate_note(monkeypatch):

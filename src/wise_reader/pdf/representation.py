@@ -11,6 +11,10 @@ from .paragraph_groups import NOTE_MARKER, apply_paragraph_groups, paragraph_pro
 OBJECT = "\ufffc"
 
 
+def _utf16(text, pos):
+    return len(text[:pos].encode('utf-16-le')) // 2
+
+
 def link_footnotes(blocks):
     notes, references = {}, {}
     for block in blocks:
@@ -22,23 +26,36 @@ def link_footnotes(blocks):
                 marker = text[start:end]
                 if (style['kind'] == 'sup' and re.fullmatch(r"[0-9]+", marker)
                         and (start == 0 or text[start - 1].isspace())):
-                    markers.append(marker)
+                    markers.append((marker, _utf16(text, start), _utf16(text, end)))
             if not markers and (match := NOTE_MARKER.match(text)):
-                markers.append(match[1] or match[2] or match[3])
-            for marker in dict.fromkeys(markers):
-                notes.setdefault(marker, []).append(block)
+                group = 1 if match[1] else 2 if match[2] else 3
+                markers.append((match[group], _utf16(text, match.start(group)), _utf16(text, match.end(group))))
+            seen = set()
+            for marker, note_start, note_end in markers:
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                notes.setdefault(marker, []).append((block, note_start, note_end))
             continue
         for style in block.get('inline_styles', []):
             marker = block['text'][style['start']:style['end']]
             if style['kind'] == 'sup' and re.fullmatch(r"[0-9]+", marker):
-                offset = len(block['text'][:style['start']].encode('utf-16-le')) // 2
-                references.setdefault(marker, []).append((block, offset))
+                start = _utf16(block['text'], style['start'])
+                end = _utf16(block['text'], style['end'])
+                references.setdefault(marker, []).append((block, start, end))
     for marker, found in notes.items():
         refs = references.get(marker, ())
         if len(found) == len(refs) == 1:
-            note, (body, offset) = found[0], refs[0]
-            note.setdefault('footnote_reference', {'id': body['id'], 'start': offset})
-            body.setdefault('footnote_links', []).append({'id': note['id'], 'marker': marker})
+            (note, note_start, note_end), (body, start, end) = found[0], refs[0]
+            note.setdefault('footnote_reference', {'id': body['id'], 'start': start})
+            note.setdefault('footnote_references', []).append({
+                'id': body['id'], 'marker': marker, 'start': start,
+                'note_start': note_start, 'note_end': note_end,
+            })
+            body.setdefault('footnote_links', []).append({
+                'id': note['id'], 'marker': marker,
+                'start': start, 'end': end, 'note_start': note_start,
+            })
 
 
 def inline_objects(original, value, source):
@@ -125,7 +142,7 @@ def build_representation(pages, book_id, source_sha256, scope=None, page_count=N
         has_prose = any(id(block) not in furniture or furniture[id(block)][0] == 'footnote'
                         for block in page['blocks'])
         for index, original in enumerate([*page['blocks'], *non_content]):
-            if not (role := furniture.get(id(original))) or role[0] == 'footnote':
+            if not (role := furniture.get(id(original))) or role[0] in {'footnote', 'footnote-separator'}:
                 continue
             key = original.get('id', f"p{page['page_number']:06d}-margin-{index - len(page['blocks'])}")
             item_id = f"pdf-{key}"

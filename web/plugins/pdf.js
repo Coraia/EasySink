@@ -772,17 +772,49 @@ class PDFReading {
       event.stopImmediatePropagation();
       this.inlineFormula(item, element.getBoundingClientRect());
     };
+    this.footnoteBack = document.createElement("button");
+    this.footnoteBack.type = "button";
+    this.footnoteBack.className = "text-button pdf-footnote-return";
+    this.footnoteBack.hidden = true;
+    $(".reader-page-caption")?.append(this.footnoteBack);
+    this.scope.on(this.footnoteBack, "click", () => {
+      const origin = this.footnoteOrigin;
+      this.footnoteOrigin = null;
+      this.footnoteBack.hidden = true;
+      if (!origin?.blockId) return;
+      const anchor = r.anchorFor(origin.blockId, origin.start, origin.start);
+      if (anchor) this.jumpToFootnote(anchor, { isBack: true, blockId: origin.blockId, start: origin.start });
+    });
+    const openFootnoteLink = (event) => {
+      const note = event.target.closest("[data-pdf-note-link]");
+      if (!note || r.selecting || r.adjustingSelection || getSelection()?.toString().trim()) return;
+      const start = Number(note.dataset.start) || 0;
+      const targetId = note.dataset.pdfNoteLink;
+      const anchor = r.anchorFor(targetId, start, start);
+      if (!anchor) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const isBack = note.dataset.pdfNoteBack === "true";
+      const marker = note.dataset.pdfNoteMarker || "";
+      if (isBack) {
+        this.footnoteOrigin = null;
+        this.footnoteBack.hidden = true;
+      } else {
+        const returnBlock = note.dataset.returnBlock || note.closest("[data-block]")?.dataset.block;
+        const returnStart = Number(note.dataset.returnStart || 0);
+        if (returnBlock) {
+          this.footnoteOrigin = { blockId: returnBlock, start: returnStart, marker };
+          this.footnoteBack.textContent = marker ? `↩ 返回注号 ${marker}` : "↩ 返回注号";
+          this.footnoteBack.hidden = false;
+        }
+      }
+      this.jumpToFootnote(anchor, { isBack, blockId: targetId, start });
+    };
     // Capture before word/annotation click handlers, but leave pointer gestures
     // and native cross-paragraph selection untouched.
     this.scope.on($("#article"), "click", openInline, { capture: true });
+    this.scope.on($("#article"), "click", openFootnoteLink, { capture: true });
     this.scope.on($("#article"), "click", (event) => {
-      const note = event.target.closest("[data-pdf-note-link]");
-      if (note) {
-        const start = Number(note.dataset.start);
-        const anchor = r.anchorFor(note.dataset.pdfNoteLink, start, start);
-        if (anchor) r.restore(anchor);
-        return;
-      }
       const control = event.target.closest("[data-pdf-prose-control]");
       if (!control) return;
       event.preventDefault();
@@ -791,7 +823,10 @@ class PDFReading {
     });
     // Window capture precedes the reader's document-level Space-to-turn key.
     this.scope.on(window, "keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") openInline(event);
+      if (event.key === "Enter" || event.key === " ") {
+        openInline(event);
+        openFootnoteLink(event);
+      }
     }, { capture: true });
     this.scope.on($("#article"), "error", (event) => {
       const object = event.target.closest?.(".pdf-inline-formula");
@@ -848,11 +883,34 @@ class PDFReading {
     });
     this.scope.cleanup(() => {
       clearTimeout(this.timer);
+      clearTimeout(this.flashTimer);
+      this.footnoteBack?.remove();
       this.viewer?.dispose();
       if (r.pdfTools === this) delete r.pdfTools;
       delete r.pdfCanRefresh;
     });
     this.schedule();
+  }
+  async jumpToFootnote(anchor, { isBack = false, blockId, start = 0 } = {}) {
+    this.r.closePop();
+    await this.r.restore(anchor);
+    if (this.scope.signal.aborted) return;
+    this.flashFootnoteTarget(blockId, start, isBack);
+  }
+  flashFootnoteTarget(blockId, start, isBack) {
+    clearTimeout(this.flashTimer);
+    $$("#article .pdf-footnote-flash").forEach((el) =>
+      el.classList.remove("pdf-footnote-flash"),
+    );
+    const target = isBack
+      ? $(`#article [data-block="${CSS.escape(blockId)}"] .pdf-footnote-ref[data-return-start="${start}"]`) ||
+        $(`#article [data-block="${CSS.escape(blockId)}"]`)
+      : $(`#article [data-block="${CSS.escape(blockId)}"]`);
+    if (!target) return;
+    target.classList.add("pdf-footnote-flash");
+    this.flashTimer = setTimeout(() => {
+      target.classList.remove("pdf-footnote-flash");
+    }, 1600);
   }
   proseActions(id) {
     const r = this.r;

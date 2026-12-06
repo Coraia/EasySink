@@ -43,6 +43,37 @@ def pdf_fixture(case):
                 rows.extend((56, 719 - paragraph * 164 - line * 14, 11, text)
                             for line, text in enumerate(wrap(passage, width=92)))
             pages.append(rows)
+    elif case == "footnote-jump":
+        opening = "Opening discussion cites Calvin"
+        filler = " ".join(
+            f"Section {i:02d} traces the doctrine of the Mediator across Reformed dogmatics and historical creeds."
+            for i in range(1, 22)
+        )
+        closing = "Closing discussion cites Bavinck"
+        lines = wrap(f"{opening}18. {filler} {closing}19.", width=86)
+        rows = [(56, 758, 9, "SYSTEMATIC THEOLOGY")]
+        for idx, text in enumerate(lines):
+            y = 710 - idx * 14
+            if "Calvin18." in text:
+                before, after = text.split("18", 1)
+                rows.append((56, y, 11, before))
+                rows.append((56 + len(before) * 5.6, y + 4, 7, "18"))
+                rows.append((56 + len(before) * 5.6 + 9, y, 11, after))
+            elif "Bavinck19." in text:
+                before, after = text.split("19", 1)
+                rows.append((56, y, 11, before))
+                rows.append((56 + len(before) * 5.6, y + 4, 7, "19"))
+                rows.append((56 + len(before) * 5.6 + 9, y, 11, after))
+            else:
+                rows.append((56, y, 11, text))
+        rows.extend([
+            (56, 86, 7, "18"),
+            (66, 82, 11, " Inst. Bk. II, XVI, 8."),
+            (56, 72, 7, "19"),
+            (66, 68, 11, " Geref. Dogm. III, p. 547."),
+            (300, 24, 9, "375"),
+        ])
+        pages.append(rows)
     elif case == "long-paragraph":
         sentences = [
             f"Sentence {i:02d} records how the union of the Logos with human nature remained intact across the passage of the treatise."
@@ -78,7 +109,8 @@ def pdf_fixture(case):
     kids = []
     word_spacing = "-1.4 Tw " if case == "literal-spaces" else ""
     for rows in pages:
-        stream = "\n".join(f"BT /F1 {size} Tf {word_spacing}1 0 0 1 {x} {y} Tm ({s}) Tj ET" for x, y, size, s in rows).encode()
+        extra = "56 104 m 200 104 l S\n" if case == "footnote-jump" else ""
+        stream = (extra + "\n".join(f"BT /F1 {size} Tf {word_spacing}1 0 0 1 {x} {y} Tm ({s}) Tj ET" for x, y, size, s in rows)).encode()
         index = len(objects) + 1
         kids.append(f"{index} 0 R")
         objects.extend([
