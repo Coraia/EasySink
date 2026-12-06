@@ -90,6 +90,7 @@ test("a refreshed PDF edition paints reattached notes and collection marks", asy
 });
 
 test("PDF reader keeps furniture separate, restores roles, and aligns translation across source ranges", async ({page, request}) => {
+  await page.addInitScript(() => localStorage.setItem("wr2:dev-tools", "true"));
   const book = await importPDF(request, "range-edge", 9);
   const [left, right] = book.pdf.ranges;
   await configure(request, "slow-assist");

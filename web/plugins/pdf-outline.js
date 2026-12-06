@@ -1,5 +1,5 @@
 import { $, e, api, local, toast } from "../core.js";
-import { resolveOutlineTarget, readingAnchorForTarget } from "./pdf-outline-target.js?v=20261008-outline";
+import { resolveOutlineTarget, readingAnchorForTarget } from "./pdf-outline-target.js";
 
 // Outline data is requested only from the explicit directory action. Destinations
 // stay unresolved until clicked; opening a book never walks the PDF page tree.

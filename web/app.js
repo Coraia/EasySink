@@ -8,16 +8,19 @@ import {
   toast,
   toastEnabled,
   setToastEnabled,
+  devToolsEnabled,
+  setDevToolsEnabled,
+  syncDevTools,
   errorBox,
   date,
   openDialog,
   busy,
   storagePlace,
 } from "./core.js";
-import { PluginHost } from "./plugin-host.js?v=20261018-import-fixes";
-import { Reader } from "./reader.js?v=20261018-keyboard-paging-tuned";
+import { PluginHost } from "./plugin-host.js";
+import { Reader } from "./reader.js";
 import { renderAI } from "./ai-settings.js";
-import { installReadingTrackpad } from "./reading-trackpad.js?v=20261018-page-turn-latency-selection";
+import { installReadingTrackpad } from "./reading-trackpad.js";
 import { installDesktopLifecycle } from "./desktop-lifecycle.js";
 import { installReadingSpaces, mountShelfTabs } from "./reading-spaces.js";
 installDesktopLifecycle();
@@ -261,6 +264,10 @@ async function renderHome(scope) {
   await ctx.run("home", view);
   if (!scope.signal.aborted) {
     draw();
+    $(".welcome", ctx.root)?.classList.toggle(
+      "compact",
+      documents.length > 0 || view.collections.length > 0,
+    );
     view.mountCollectionsResurface?.();
   }
 }
@@ -385,7 +392,7 @@ async function renderProfile(scope) {
     )
     .join(
       "",
-    )}</div><p class="save-state" id="domain-state" role="status">${domainSummary(focusDomains.size)} · 已保存</p></section><section class="card"><div class="row between"><div><h2>了解我的阅读起点</h2><p class="muted" style="margin:0;font-size:14px">可选的短测试，给出词频熟悉度范围。</p></div><button id="vocab-test">试一试 →</button></div><div id="vocab-test-area"></div></section><section class="card row between"><div><h3>AI 与语音</h3><p class="muted">配置按需解释、选区翻译、语法分析和朗读。</p></div><a class="button" href="#/ai">配置服务 →</a></section><div id="profile-extensions" class="stack"></div><section class="card row between"><div><h3>让功能保持轻盈</h3><span class="muted">按需开关各项功能，已有数据会保留。</span></div><a class="button" href="#/labs">功能管理 →</a></section></div>`;
+    )}</div><p class="save-state" id="domain-state" role="status">${domainSummary(focusDomains.size)} · 已保存</p></section><section class="card"><div class="row between"><div><h2>了解我的阅读起点</h2><p class="muted" style="margin:0;font-size:14px">可选的短测试，给出词频熟悉度范围。</p></div><button id="vocab-test">试一试 →</button></div><div id="vocab-test-area"></div></section><section class="card row between"><div><h3>AI 与语音</h3><p class="muted">配置按需解释、选区翻译、语法分析和朗读。</p></div><a class="button" href="#/ai">配置服务 →</a></section><div id="profile-extensions" class="stack"></div><section class="card"><h2>高级与开发诊断</h2><div class="setting-row"><div><strong>开发者与诊断工具</strong><p>在侧边栏和阅读器「更多」菜单中显示功能管理、PDF 处理、正文分类、标注反馈趋势与本机阅读证据。</p></div><input class="switch" type="checkbox" id="dev-tools-enabled" aria-label="开发者与诊断工具" ${devToolsEnabled() ? "checked" : ""}></div><div class="row wrap" id="dev-tools-links" ${devToolsEnabled() ? "" : "hidden"} style="margin-top:12px"><a class="button" href="#/labs">功能管理 →</a><a class="button" href="#/evidence">本机阅读证据 →</a></div></section></div>`;
   const save = (fields) => {
     pending = { ...pending, ...fields };
     const snapshot = { ...pending };
@@ -430,6 +437,19 @@ async function renderProfile(scope) {
   });
   scope.on(window, "wr:toast-pref-change", () => {
     toastToggle.checked = toastEnabled();
+  });
+  const devToggle = $("#dev-tools-enabled");
+  const devLinks = $("#dev-tools-links");
+  scope.on(devToggle, "change", (ev) => {
+    const on = ev.target.checked;
+    setDevToolsEnabled(on);
+    if (devLinks) devLinks.hidden = !on;
+    $("#profile-save").textContent = "已自动保存 ✓";
+  });
+  scope.on(window, "wr:dev-tools-change", () => {
+    const on = devToolsEnabled();
+    devToggle.checked = on;
+    if (devLinks) devLinks.hidden = !on;
   });
   const saveDomains = () => {
     $$("[data-domain]", $("#domains")).forEach((btn) =>
@@ -570,6 +590,7 @@ async function renderJobs(scope) {
   });
 }
 window.addEventListener("hashchange", route);
+syncDevTools();
 try {
   const { plugins } = await api("/plugins");
   await host.sync(plugins);

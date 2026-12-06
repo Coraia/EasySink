@@ -17,7 +17,7 @@
     <link rel="modulepreload" href="/static/plugin-host.js" />
     <link
       rel="stylesheet"
-      href="/static/style.css?v=20261128-translation-progress"
+      href="/static/style.css"
     />
     <link rel="stylesheet" href="/static/brand.css" />
   </head>
@@ -52,10 +52,10 @@
         <a href="#/profile" data-nav="profile">阅读偏好 <span>↗</span></a
         ><a href="#/ai" data-nav="ai">AI 与语音 <span>↗</span></a
         ><a href="#/pdf-recycle" data-nav="pdf-recycle" data-feature-nav="pdf">回收站 <span>↗</span></a
-        ><a href="#/evidence" data-nav="evidence"><span>◉</span> 本机阅读证据</a
-        ><a href="#/labs" data-nav="labs">功能管理 <span id="feature-count">18</span></a>
+        ><a href="#/evidence" data-nav="evidence" data-dev-only hidden><span>◉</span> 本机阅读证据</a
+        ><a href="#/labs" data-nav="labs" data-dev-only hidden>功能管理 <span id="feature-count">18</span></a>
         <p>让理解自然发生。<br />让好奇心继续向前。</p>
-        <small>EASYSINK · 1.3 · 产品恢复候选</small>
+        <small>EASYSINK · 1.3</small>
       </div>
     </aside>
     <main id="app" tabindex="-1"></main>
@@ -63,7 +63,7 @@
     <dialog id="dialog"></dialog>
     <script
       type="module"
-      src="/static/app.js?v=20261023-product-restore"
+      src="/static/app.js"
     ></script>
   </body>
 </html>

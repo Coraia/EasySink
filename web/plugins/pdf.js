@@ -1,6 +1,6 @@
-import { $, $$, Scope, e, local, toast } from "../core.js";
-import { imageAnchor } from "./notes.js?v=20261008-pdf";
-import { PDFOutline } from "./pdf-outline.js?v=20261008-outline";
+import { $, $$, Scope, api, e, local, toast } from "../core.js";
+import { imageAnchor } from "./notes.js";
+import { PDFOutline } from "./pdf-outline.js";
 import { pdfFailedPageNotice, pdfFallbackPageNotice, pdfImportProgress } from "./pdf-import-progress.js";
 import { formulaDetails, mountFormulaDetails, placeFormulaPanel } from "../pdf-formula.js";
 import { attachRegionPicker } from "../pdf-region-picker.js";
@@ -16,37 +16,7 @@ const pathFor = (book, suffix = "") =>
   `/pdf/books/${encodeURIComponent(book)}${suffix}`;
 let libraryPromise;
 
-async function pdfApi(path, { signal, method = "GET", body } = {}) {
-  const response = await fetch(`/api${path}`, {
-    signal,
-    method,
-    credentials: "same-origin",
-    cache: "no-store",
-    ...(body === undefined
-      ? {}
-      : {
-          body: JSON.stringify(body),
-          headers: { "Content-Type": "application/json" },
-        }),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail = data?.detail;
-    const error = new Error(
-      typeof detail === "string"
-        ? detail
-        : detail?.message ||
-            detail?.reason ||
-            `PDF 服务暂不可用（${response.status}）。`,
-    );
-    error.status = response.status;
-    error.code = detail?.code;
-    throw error;
-  }
-  if (!data || typeof data !== "object")
-    throw new Error("PDF 服务没有返回可用状态。");
-  return data;
-}
+const pdfApi = (path, opts = {}) => api(path, { cache: "no-store", ...opts });
 function safeURL(value, book, kind) {
   if (typeof value !== "string" || book == null) return null;
   try {
@@ -747,6 +717,9 @@ class PDFReading {
     r.selectionAction("pdf-source", "核对原版", () =>
       this.openOriginal(sourceOf(r, r.selection), r.selection),
     );
+    this.scope.on($("[data-pdf-reading-edition]"), "click", () => {
+      this.openOriginal(sourceOf(r, r.selection || r.position()));
+    });
     const jumpKey = `jump:${r.doc.id}`,
       jump = local.get(jumpKey);
     if (jump?.kind === "image" && !jump.resume_position && !imageMatchesDoc(r, jump)) {
@@ -1212,20 +1185,16 @@ class PDFReading {
             try {
               const anchor = imageAnchor(r, block);
               if (!anchor) throw new Error("原图来源暂不可用。");
-              const result = await fetch("/api/bookmarks/toggle", {
+              const data = await api("/bookmarks/toggle", {
                 method: "POST",
                 signal: this.scope.signal,
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+                body: {
                   doc_id: r.doc.id,
                   label: `原图 · PDF 原页 ${block.source.page_number}`,
                   scroll_ratio: anchor.ratio,
                   anchor,
-                }),
+                },
               });
-              if (!result.ok) throw new Error("原图书签暂未保存。");
-              const data = await result.json();
               if (this.scope.signal.aborted) return;
               r.bookmarks = data.bookmarks;
               await r.ctx.run("draw", r);

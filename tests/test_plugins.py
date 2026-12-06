@@ -232,7 +232,7 @@ def test_frontend_plugin_files(tmp_path, monkeypatch):
     asset = re.search(r'href="(/assets/[0-9a-f]{16})/plugin-host\.js"', page.text)
     assert asset, page.text
     prefix = asset[1]
-    assert f'src="{prefix}/app.js?' in page.text
+    assert f'src="{prefix}/app.js"' in page.text
     assert c.get(f"{prefix}/plugin-host.js").status_code == 200
     assert "renderLabs" in c.get(f"{prefix}/app.js").text
     # Cached clients still use the unversioned alias.

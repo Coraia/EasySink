@@ -1,10 +1,10 @@
 // Geometry is the accepted paper-shape model. This facade retains the
 // production lighting and GPU diagnostic contract, independent of navigation.
-import { paperVertex } from "./paper-model.js?v=20261008-paper";
+import { paperVertex } from "./paper-model.js";
 export {
   paperForPointer as foldForPointer,
   paperMesh,
-} from "./paper-model.js?v=20261008-paper";
+} from "./paper-model.js";
 export const foldVertex = paperVertex
   .replace(
     "varying float v_radius;",

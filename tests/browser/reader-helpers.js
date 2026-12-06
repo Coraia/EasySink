@@ -94,7 +94,7 @@ export async function goPage(page, wanted) {
 }
 export async function density(page, value) {
   if (!(await page.locator(`[data-density="${value}"]`).isVisible()))
-    await tools(page, "more");
+    await tools(page, "appearance");
   await page.locator(`[data-density="${value}"]`).click();
   await expect(page.locator("#reader-save")).toHaveText("辅助偏好已自动保存");
   await focus(page);

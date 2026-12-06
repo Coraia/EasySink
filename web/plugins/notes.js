@@ -1,6 +1,6 @@
 import { anchorSegments, combineSelection, sourceExcerpt, sameSelection } from "../source-selection.js";
-import { $, $$, e, api, local, date, toast, Scope } from "../core.js";
-import { noteStore, imageReference } from "./notes-store.js?v=20261008-pdf";
+import { $, $$, e, api, local, date, toast, Scope, sourceTextNodes } from "../core.js";
+import { noteStore, imageReference } from "./notes-store.js";
 const pencil =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5"/></svg>';
 function imageExcerpt(note, attrs = "") {
@@ -485,17 +485,7 @@ export class ReaderNotes {
         el.classList.add("has-note");
         return;
       }
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node,
-        offset = +el.dataset.start;
-      while ((node = walker.nextNode())) {
-        if (
-          node.parentElement.closest(
-            ".gloss,.annotation-gloss-space,.bookmark-marker,.note-marker",
-          )
-        )
-          continue;
-        const end = offset + node.textContent.length;
+      for (const { node, start: offset, end } of sourceTextNodes(el)) {
         for (const a of anchors)
           if (offset < a.end && end > a.start) {
             const range = document.createRange();
@@ -509,7 +499,6 @@ export class ReaderNotes {
               .closest(".source-unit")
               ?.classList.add("has-note");
           }
-        offset = end;
       }
     });
     if (CSS.highlights && globalThis.Highlight)

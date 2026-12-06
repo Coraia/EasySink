@@ -4,9 +4,9 @@ import { renderDictionaryCard } from "./dictionary-card.js";
 import { anchorFromDOMRange } from "./selection-range.js";
 import { ReaderInteraction } from "./reader-state.js";
 import { $, $$, e, api, Scope, local, toast, errorBox } from "./core.js";
-import { ReadingPages } from "./pagination.js?v=20261018-keyboard-paging-tuned";
+import { ReadingPages } from "./pagination.js";
 import { captureAnnotationLayout, updateAnnotationLayout, captureRetainedWordLayout, reconcileRetainedWordLayout } from "./annotation-layout.js";
-import { setupReadingInteractions } from "./reading-interactions.js?v=20261006-grab1";
+import { setupReadingInteractions } from "./reading-interactions.js";
 import { installReadingTraces } from "./reading-traces.js";
 import {
   readerShell,
@@ -15,7 +15,7 @@ import {
   installCoreReaderTools,
   readerIcon,
   readerToolLabels,
-} from "./reader-chrome.js?v=20261018-keyboard-paging-tuned";
+} from "./reader-chrome.js";
 export class Reader {
   constructor(ctx, scope, doc, handoff = null) {
     this.ctx = ctx;
@@ -103,15 +103,6 @@ export class Reader {
       }
     });
     s.on(document, "selectionchange", () => this.captureSelection());
-    s.on(
-      window,
-      "scroll",
-      () => {
-        const track = $(".read-progress div");
-        if (track) track.style.width = `${this.position().ratio * 100}%`;
-      },
-      { passive: true },
-    );
     installReaderEnding(this);
     s.on($("#archive-reading"), "click", async (ev) => {
       try {
@@ -216,6 +207,7 @@ export class Reader {
       this.closePanel();
       return null;
     }
+    this.closePop();
     this.panelScope?.dispose();
     this.panelScope = new Scope();
     const scope = this.panelScope;

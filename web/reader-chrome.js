@@ -1,5 +1,5 @@
 import { openReadingAI } from "./ai-setup-guard.js";
-import { $, api, e, local, toast, toastEnabled, setToastEnabled } from "./core.js";
+import { $, api, e, local, toast, toastEnabled, setToastEnabled, devToolsEnabled } from "./core.js";
 
 const icons = {
   outline: '<path d="M4 5h16M4 12h16M4 19h16"/>',
@@ -55,7 +55,10 @@ export function readerShell(d, progressEnabled) {
       <button id="reading-edge-prev" class="reading-edge-grip" aria-label="抓住左侧纸页" title="按住向右拖动 · 上一页"></button><button id="reading-edge-next" class="reading-edge-grip" aria-label="抓住右侧纸页" title="按住向左拖动 · 下一页"></button>
       <div id="page-curl-layer" aria-hidden="true" hidden></div>
       <div id="reading-selection" class="reading-selection" hidden></div>
-      <div class="reader-page-caption" aria-live="off"><span class="caption-title" ${d.pdf ? 'data-pdf-reading-edition title="当前为可重排阅读版；来源页码用于核对 PDF 原件"' : ""}>${e(caption)}${source}</span><div class="caption-end"><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
+      <div class="reader-page-caption" aria-live="off">${d.pdf
+        ? `<button type="button" class="caption-title caption-pdf-source" data-pdf-reading-edition title="点击核对 PDF 原版页面">${e(caption)}</button>`
+        : `<span class="caption-title">${e(caption)}${source}</span>`
+      }<div class="caption-end"><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
     </section>
     <button id="panel-dismiss" class="panel-backdrop" aria-label="关闭阅读面板" hidden></button>
     <aside class="tool-panel" id="tool-panel" hidden></aside>
@@ -363,7 +366,7 @@ export function installReaderChrome(r) {
         r.panelId ||
         r.popElement ||
         ev.target.closest(
-          'input,textarea,select,button:not(#show-tools):not(.reading-edge-grip),a,[contenteditable="true"]',
+          'input,textarea,select,button:not(#show-tools):not(.reading-edge-grip),a,[contenteditable="true"],[role="button"],[data-annotation],[data-word],[data-pdf-note-link],[data-pdf-inline]',
         ) ||
         ev.ctrlKey ||
         ev.metaKey ||
@@ -587,7 +590,7 @@ export function installCoreReaderTools(r) {
       `<div class="more-groups">
         <section aria-labelledby="more-reading-title"><h3 id="more-reading-title">阅读操作</h3><div id="more-reading" class="more-reading-tools"></div><div id="more-chapters"></div></section>
         <section aria-labelledby="more-view-title"><h3 id="more-view-title">阅读视图</h3><div id="more-view"></div></section>
-        <section aria-labelledby="more-settings-title"><h3 id="more-settings-title">设置</h3><label class="more-toggle" for="more-toast-enabled"><span>显示底部操作提示</span><input class="switch" type="checkbox" id="more-toast-enabled" data-toast-toggle aria-label="显示底部操作提示" ${toastEnabled() ? "checked" : ""}></label><nav class="more-links" aria-label="设置"><button type="button" class="reader-secondary-tool" data-reading-ai>文本 AI 设置</button><a class="button reader-secondary-tool" href="#/ai">语音设置 ↗</a><a class="button reader-secondary-tool" href="#/profile">阅读偏好 ↗</a><a class="button reader-secondary-tool" href="#/labs">功能管理 ↗</a></nav></section>
+        <section aria-labelledby="more-settings-title"><h3 id="more-settings-title">设置</h3><label class="more-toggle" for="more-toast-enabled"><span>显示底部操作提示</span><input class="switch" type="checkbox" id="more-toast-enabled" data-toast-toggle aria-label="显示底部操作提示" ${toastEnabled() ? "checked" : ""}></label><nav class="more-links" aria-label="设置"><button type="button" class="reader-secondary-tool" data-reading-ai>文本 AI 设置</button><a class="button reader-secondary-tool" href="#/ai">语音设置 ↗</a><a class="button reader-secondary-tool" href="#/profile">阅读偏好 ↗</a><a class="button reader-secondary-tool" href="#/labs" data-dev-only ${devToolsEnabled() ? "" : "hidden"}>功能管理 ↗</a></nav></section>
       </div>`,
       (el, scope) => {
         scope.on($("[data-reading-ai]", el), "click", () => openReadingAI(r));
@@ -601,23 +604,27 @@ export function installCoreReaderTools(r) {
           tools = [...extra.children],
           reading = $("#more-reading", el),
           view = $("#more-view", el),
-          density = $("#reader-density-actions"),
           buttons = $("#reader-book-buttons"),
           chapters = $("#chapter-nav");
+        const devToolIds = new Set(["pdf", "annotation-learning"]);
+        const showDev = devToolsEnabled();
         for (const tool of tools) {
+          if (devToolIds.has(tool.dataset.tool)) {
+            tool.dataset.devOnly = "";
+            tool.hidden = !showDev;
+          }
           (tool.dataset.tool === "immersive" ? view : reading).append(tool);
         }
         reading.prepend(
-          ...["search", "bookmarks", "tts", "translate", "traces", "annotation-learning"]
+          ...["search", "bookmarks", "tts", "translate", "pdf", "traces", "annotation-learning"]
             .map((id) => $("#tool-" + id, reading))
             .filter(Boolean),
         );
         reading.append(buttons);
-        view.append(density);
         $("#more-chapters", el).append(chapters);
         scope.cleanup(() => {
           extra.append(...tools);
-          book.append(density, buttons, chapters);
+          book.append(buttons, chapters);
         });
       },
     ),

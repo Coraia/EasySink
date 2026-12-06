@@ -6,9 +6,9 @@ import { captureAnnotationLayout } from "./annotation-layout.js";
 
 const PRESENTATION_HISTORY_LIMIT = 4;
 
-import { PageCurlRenderer } from "./page-curl-renderer.js?v=20261018-page-turn-latency-selection";
+import { PageCurlRenderer } from "./page-curl-renderer.js";
 
-import { installReadingEdgeDrag } from "./reading-edge-drag.js?v=20261007-native-hd";
+import { installReadingEdgeDrag } from "./reading-edge-drag.js";
 
 function overlapsPlainSource(ranges, start, end) {
   return ranges?.some(range => range.start < end && start < range.end);

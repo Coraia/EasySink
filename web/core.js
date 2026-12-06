@@ -16,12 +16,12 @@ export function setEvidenceObserver(observer) {
 }
 export async function api(
   path,
-  { method = "GET", body, signal, keepalive = false } = {},
+  { method = "GET", body, signal, keepalive = false, cache } = {},
 ) {
   const observer = evidenceObserver;
   let capture = null;
   try { capture = observer?.begin(path, method, body); } catch { /* optional */ }
-  const options = { method, signal, credentials: "same-origin", keepalive };
+  const options = { method, signal, credentials: "same-origin", keepalive, ...(cache ? { cache } : {}) };
   if (body !== undefined) {
     options.body = body instanceof FormData ? body : JSON.stringify(body);
     if (!(body instanceof FormData))
@@ -115,6 +115,40 @@ export function setToastEnabled(enabled) {
   window.dispatchEvent(
     new CustomEvent("wr:toast-pref-change", { detail: { enabled: next } }),
   );
+}
+
+const DEV_TOOLS_KEY = "dev-tools";
+export const devToolsEnabled = () => local.get(DEV_TOOLS_KEY, false) === true;
+export function syncDevTools() {
+  const on = devToolsEnabled();
+  document.body?.classList.toggle("dev-tools-enabled", on);
+  $$("[data-dev-only]").forEach((el) => {
+    el.hidden = !on;
+  });
+  return on;
+}
+export function setDevToolsEnabled(enabled) {
+  const next = Boolean(enabled);
+  local.set(DEV_TOOLS_KEY, next);
+  syncDevTools();
+  window.dispatchEvent(
+    new CustomEvent("wr:dev-tools-change", { detail: { enabled: next } }),
+  );
+}
+
+export const NON_SOURCE_SELECTOR =
+  ".gloss,.annotation-gloss-space,.bookmark-marker,.note-marker";
+
+export function* sourceTextNodes(block) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let offset = +block.dataset.start;
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement.closest(NON_SOURCE_SELECTOR)) continue;
+    const end = offset + node.textContent.length;
+    yield { node, start: offset, end };
+    offset = end;
+  }
 }
 
 let toastTimer = 0;

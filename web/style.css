@@ -1980,34 +1980,34 @@ dialog::backdrop {
   }
 }
 
+.welcome.compact {
+  display: block;
+  margin-bottom: 18px;
+}
 .welcome.compact .welcome-copy {
-  padding: 25px 32px;
+  padding: 12px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.welcome.compact .welcome-copy .eyebrow,
+.welcome.compact .welcome-copy p,
+.welcome.compact .reading-sample {
+  display: none;
 }
 .welcome.compact .welcome-copy h2 {
-  font-size: 25px;
-  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 500;
+  margin: 0;
+  color: var(--muted);
 }
 .welcome.compact .welcome-copy h2 br {
   display: none;
 }
-.welcome.compact .welcome-copy p {
-  margin-bottom: 16px;
-}
-.welcome.compact .reading-sample {
-  padding: 24px 36px;
-}
-.welcome.compact .reading-sample::before {
-  font-size: 64px;
-}
-.welcome.compact .reading-sample p {
-  font-size: 22px;
-  margin: 6px 0;
-}
 .reading-sample p > span {
   white-space: nowrap;
-}
-.welcome.compact .reading-sample .caption {
-  margin-top: 12px;
 }
 
 .annotation[data-kind="word"],
@@ -2756,6 +2756,26 @@ body.paged-reading #app {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+button.caption-pdf-source {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline dotted transparent;
+  text-underline-offset: 2px;
+}
+button.caption-pdf-source:hover,
+button.caption-pdf-source:focus-visible {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+body:not(.dev-tools-enabled) [data-pdf-prose-control] {
+  display: none;
 }
 .caption-end {
   display: flex;

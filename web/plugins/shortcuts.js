@@ -2,17 +2,26 @@ import { $, escapeEditing } from "../core.js";
 export function install(ctx) {
   return ctx.hook("read", (r) =>
     r.scope.on(document, "keydown", (ev) => {
+      if (r.aiSetupOpen || document.querySelector("dialog[open]")) return;
       if (escapeEditing(ev)) return;
       if (ev.key === "Escape") {
-        r.closePop();
-        if (r.panelId) r.closePanel();
-        else if (r.search) {
+        if (r.popElement) {
+          r.closePop();
+        } else if (r.selection) {
+          r.clearSelection();
+        } else if (r.panelId) {
+          r.dismissPanel();
+        } else if (r.focus.isOpen()) {
+          r.focus.close(true);
+        } else if (r.search) {
           r.search = "";
           r.pages.render();
-        } else if (document.body.classList.contains("immersive"))
+        } else if (document.body.classList.contains("immersive")) {
           $("#tool-immersive")?.click();
+        }
         return;
       }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key.toLowerCase() === "f") {
         ev.preventDefault();
         if (r.focus.isOpen()) r.focus.close(true);

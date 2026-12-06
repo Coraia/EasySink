@@ -3,7 +3,7 @@ import { installSelectionHandles } from "./selection-handles.js";
 import { paragraphAnchor } from "./pdf-paragraph-groups.js";
 import { installSelectionDragRecovery } from "./selection-drag.js";
 import { anchorSegments, linkedRanges } from "./source-selection.js";
-import { $, $$, e, api, toast } from "./core.js";
+import { $, $$, e, api, toast, sourceTextNodes } from "./core.js";
 import { offerAISetup } from "./ai-setup-guard.js";
 import { installContextPopup } from "./assist-popup.js";
 
@@ -85,12 +85,7 @@ export function setupReadingInteractions(r) {
     $$("#article [data-block]").forEach((block) => {
       const part = parts.find(p => p.block_id === block.dataset.block);
       if (!part) return;
-      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      let offset = +block.dataset.start,
-        node;
-      while ((node = walker.nextNode())) {
-        if (node.parentElement.closest(".gloss,.annotation-gloss-space,.bookmark-marker,.note-marker")) continue;
-        const end = offset + node.textContent.length;
+      for (const { node, start: offset, end } of sourceTextNodes(block)) {
         if (offset < part.end && end > part.start) {
           const range = document.createRange();
           range.setStart(node, Math.max(0, part.start - offset));
@@ -101,7 +96,6 @@ export function setupReadingInteractions(r) {
           ranges.push(range);
           r.selectedTextRanges.push({ range, start: offset, end, block });
         }
-        offset = end;
       }
     });
     if (precise) CSS.highlights.set("reader-selection", new Highlight(...ranges));
@@ -218,7 +212,16 @@ export function setupReadingInteractions(r) {
     if (r.selection) {
       const scroll = resetScroll ? 0 : ($(".selection-actions", el)?.scrollLeft ?? 0);
       const image = r.selection.kind === "image";
-      const actions = [...r.selectionActions].filter(([id]) => !image || ["notes", "bookmarks", "pdf-source"].includes(id));
+      const quoteText = (r.selection.quote || "").trim();
+      const longSelection =
+        quoteText.length > 90 ||
+        quoteText.split(/\s+/).filter(Boolean).length > 12 ||
+        /[.!?]\s+\S/.test(quoteText);
+      const actions = [...r.selectionActions].filter(([id]) => {
+        if (image) return ["notes", "bookmarks", "pdf-source"].includes(id);
+        if (id === "lookup" && longSelection) return false;
+        return true;
+      });
       const primaryIds = ["lookup", "copy", "collections-highlight", "notes", "translation", "speech", "grammar"];
       const ordered = [
         ...primaryIds.flatMap(id => actions.filter(([key]) => key === id)),
@@ -358,11 +361,7 @@ export function setupReadingInteractions(r) {
       $$("#article [data-block]").forEach((block) => {
         const parts = ranges.filter(v => v.block_id === block.dataset.block);
         if (!parts.length) return;
-        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-        let offset = +block.dataset.start, node;
-        while ((node = walker.nextNode())) {
-          if (node.parentElement.closest(".gloss,.annotation-gloss-space,.bookmark-marker")) continue;
-          const end = offset + node.textContent.length;
+        for (const { node, start: offset, end } of sourceTextNodes(block)) {
           for (const part of parts) {
             if (offset >= part.end || end <= part.start) continue;
             const range = document.createRange();
@@ -370,7 +369,6 @@ export function setupReadingInteractions(r) {
             range.setEnd(node, Math.min(node.textContent.length, part.end - offset));
             linked.push(range);
           }
-          offset = end;
         }
       });
       CSS.highlights.delete("reader-translation");

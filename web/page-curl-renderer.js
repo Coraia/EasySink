@@ -5,7 +5,7 @@ import {
   foldFragment,
   foldForPointer,
   paperMesh,
-} from "./page-fold.js?v=20261008-paper";
+} from "./page-fold.js";
 
 // Software-only animation budget; hardware keeps native Retina resolution.
 const SOFTWARE_PIXELS = 320000;

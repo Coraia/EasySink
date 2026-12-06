@@ -1,6 +1,6 @@
 import { anchorSegments, linkedRanges, rangeAnchor } from "../source-selection.js";
 import { openReadingAI } from "../ai-setup-guard.js";
-import { $, $$, api, e, local } from "../core.js";
+import { $, $$, api, e, local, sourceTextNodes } from "../core.js";
 
 const PREFETCH_CONCURRENCY = 3;
 const PREFETCH_BATCH_SIZE = 5;
@@ -51,11 +51,7 @@ export function install(ctx) {
       $$("[data-block]", article).forEach(block => {
         const parts = ranges.filter(p => p.block_id === block.dataset.block);
         if (!parts.length) return;
-        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-        let offset = +block.dataset.start, text;
-        while ((text = walker.nextNode())) {
-          if (text.parentElement.closest(".gloss,.bookmark-marker,.note-marker")) continue;
-          const end = offset + text.length;
+        for (const { node: text, start: offset, end } of sourceTextNodes(block)) {
           for (const part of parts) {
             if (part.start >= end || part.end <= offset) continue;
             const range = document.createRange();
@@ -63,7 +59,6 @@ export function install(ctx) {
             range.setEnd(text, Math.min(text.length, part.end - offset));
             marked.push(range);
           }
-          offset = end;
         }
       });
       if (marked.length) {
