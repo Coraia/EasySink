@@ -266,3 +266,106 @@ def test_latin_terms_override_preferences_without_using_english_gloss_budget(mon
         assert any(f["text"] == "ubiquitous" and f["source"] == "dictionary" for f in fragments(15))
         monkeypatch.setattr(curated_terms, "GLOSSES", {})
         assert not any(f["source"] == "curated-term" for f in fragments(15))
+
+
+def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosses():
+    from wise_reader.tokenize import parse
+
+    with TestClient(create_app()) as c:
+        assert c.patch("/api/profile", json={"density": 15, "vocab_size": 1000,
+                                             "repeat": True, "l1_enabled": False}).is_success
+        text = (
+            "The suffering that began in the incarnation finally reached its climax in the passio magna at the end of His life. "
+            "In Christology we study incarnatio, exinanitio, and kenosis alongside charis and hamartia. "
+            "Other terms include ekklesia, metanoia, pneuma, baptizo, diatheke, psuche, pistis, soma, morphe, "
+            "ousia, diakonia, dikaiosune, sarx, aletheia, and palingenesia. "
+            "Latin expressions include praepositiones distinctionales, communio sanctorum, ex opere operato, "
+            "limbus patrum, pactum salutis, pactum, vocatio, regeneratio, poenitentia, justificatio, "
+            "foedus, testamentum, and consummatione saeculi. "
+            "Inflections: pisteos, pistei, pistin, sarkos, hamartias, logou, pneumatos."
+        )
+        doc = c.post("/api/documents", json={"title": "Christology", "text": text}).json()
+        annos = [f for b in doc["blocks"] for f in b["fragments"] if f["type"] == "anno"]
+        by_text = {(f["text"], f["kind"]): f for f in annos}
+
+        # Single-point acceptance: passio magna as one phrase, no inline_styles required, no inner magna mis-gloss.
+        assert by_text[("passio magna", "phrase")]["note"] == "大受苦 / 受难的极致"
+        assert by_text[("passio magna", "phrase")]["source"] == "curated-term"
+        assert not any(f["text"].lower() == "magna" for f in annos)
+        assert not any("麦格纳" in f["note"] for f in annos)
+        assert not any(f["text"].lower() == "incarnation" and f["source"] == "curated-term" for f in annos)
+
+        # Mis-glossed terms get curated theological glosses instead of misleading ECDICT entries.
+        assert by_text[("kenosis", "word")]["note"] == "虚己 / 倒空"
+        assert not any("排泄" in f["note"] for f in annos)
+        assert by_text[("charis", "word")]["note"] == "恩典"
+        assert not any("沙里河" in f["note"] for f in annos)
+        assert by_text[("hamartia", "word")]["note"] == "罪"
+        assert not any("悲剧性的弱点" in f["note"] for f in annos)
+
+        # Key Latin & Greek terms and inflections.
+        for term, kind in [
+            ("incarnatio", "word"),
+            ("exinanitio", "word"),
+            ("ekklesia", "word"),
+            ("metanoia", "word"),
+            ("pneuma", "word"),
+            ("baptizo", "word"),
+            ("diatheke", "word"),
+            ("psuche", "word"),
+            ("pistis", "word"),
+            ("soma", "word"),
+            ("morphe", "word"),
+            ("ousia", "word"),
+            ("diakonia", "word"),
+            ("dikaiosune", "word"),
+            ("sarx", "word"),
+            ("aletheia", "word"),
+            ("palingenesia", "word"),
+            ("praepositiones distinctionales", "phrase"),
+            ("communio sanctorum", "phrase"),
+            ("ex opere operato", "phrase"),
+            ("limbus patrum", "phrase"),
+            ("pactum salutis", "phrase"),
+            ("pactum", "word"),
+            ("vocatio", "word"),
+            ("regeneratio", "word"),
+            ("poenitentia", "word"),
+            ("justificatio", "word"),
+            ("foedus", "word"),
+            ("testamentum", "word"),
+            ("consummatione saeculi", "phrase"),
+            ("pisteos", "word"),
+            ("pistei", "word"),
+            ("pistin", "word"),
+            ("sarkos", "word"),
+            ("hamartias", "word"),
+            ("logou", "word"),
+            ("pneumatos", "word"),
+        ]:
+            assert (term, kind) in by_text, f"missing curated term: {term}"
+            assert by_text[(term, kind)]["source"] == "curated-term"
+
+    # Blocks with inline_styles=None (imported before PR #150) must still match passio magna.
+    plain = "The climax in the passio magna and company logos, sheol, hades, parousia."
+    parsed = parse(plain)
+    no_styles = curated_terms.annotations(
+        parsed, [{"start": 0, "end": len(plain), "inline_styles": None}], []
+    )
+    assert [(a.surface, a.note) for a in no_styles] == [("passio magna", "大受苦 / 受难的极致")]
+
+    # Loanwords (logos/parousia/sheol/hades) match when italicized.
+    italic_spans = [
+        {"kind": "italic", "start": plain.index(word), "end": plain.index(word) + len(word)}
+        for word in ("logos", "sheol", "hades", "parousia")
+    ]
+    with_styles = curated_terms.annotations(
+        parsed, [{"start": 0, "end": len(plain), "inline_styles": italic_spans}], []
+    )
+    assert {(a.surface, a.note) for a in with_styles} == {
+        ("passio magna", "大受苦 / 受难的极致"),
+        ("logos", "道 / 圣言"),
+        ("sheol", "阴间 / 冥府"),
+        ("hades", "阴间 / 冥府"),
+        ("parousia", "再临 / 降临"),
+    }
