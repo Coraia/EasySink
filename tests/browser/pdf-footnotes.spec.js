@@ -63,9 +63,31 @@ test("PDF footnote rule image is dropped and superscript refs jump to footnote a
   await expect(page.getByRole("dialog", { name: "注释详情" })).toHaveCount(0);
   expect(await pageIndex(page)).toBeGreaterThan(0);
 
-  const returnPill = page.locator(".pdf-footnote-return");
+  const returnPill = page.locator(".reader-page-caption .caption-end .pdf-footnote-return");
   await expect(returnPill).toBeVisible();
   await expect(returnPill).toHaveText("↩ 返回注号 18");
+  const captionGeometry = await page.evaluate(() => {
+    const pill = document.querySelector(".pdf-footnote-return").getBoundingClientRect();
+    const total = document.querySelector("#reading-page-total").getBoundingClientRect();
+    const footnote = document.querySelector("#article .footnote").getBoundingClientRect();
+    const footer = document.querySelector("#article .pdf-page-furniture-bottom")?.getBoundingClientRect() || null;
+    return {
+      pillRight: pill.right,
+      totalLeft: total.left,
+      pillMidY: (pill.top + pill.bottom) / 2,
+      totalMidY: (total.top + total.bottom) / 2,
+      footnoteLeft: footnote.left,
+      footnoteBottom: footnote.bottom,
+      footerLeft: footer?.left ?? null,
+      footerTop: footer?.top ?? null,
+    };
+  });
+  expect(captionGeometry.pillRight).toBeLessThanOrEqual(captionGeometry.totalLeft);
+  expect(Math.abs(captionGeometry.pillMidY - captionGeometry.totalMidY)).toBeLessThan(4);
+  if (captionGeometry.footerLeft !== null) {
+    expect(Math.abs(captionGeometry.footerLeft - captionGeometry.footnoteLeft)).toBeLessThanOrEqual(1);
+    expect(captionGeometry.footerTop - captionGeometry.footnoteBottom).toBeLessThan(60);
+  }
 
   // Click return pill -> returns to page 0 and hides the pill.
   await returnPill.click();

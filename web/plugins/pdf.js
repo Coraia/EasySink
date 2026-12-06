@@ -774,9 +774,9 @@ class PDFReading {
     };
     this.footnoteBack = document.createElement("button");
     this.footnoteBack.type = "button";
-    this.footnoteBack.className = "text-button pdf-footnote-return";
+    this.footnoteBack.className = "pdf-footnote-return";
     this.footnoteBack.hidden = true;
-    $(".reader-page-caption")?.append(this.footnoteBack);
+    ($(".reader-page-caption .caption-end") || $(".reader-page-caption"))?.prepend(this.footnoteBack);
     this.scope.on(this.footnoteBack, "click", () => {
       const origin = this.footnoteOrigin;
       this.footnoteOrigin = null;
