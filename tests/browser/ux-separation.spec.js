@@ -18,6 +18,11 @@ test("developer tools are hidden by default and toggled from profile settings", 
   await page.goto("/#/");
   await expect(page.locator('aside.sidebar a[href="#/evidence"]')).toBeHidden();
   await expect(page.locator('aside.sidebar a[href="#/labs"]')).toBeHidden();
+  await expect(page.locator("#article-grid .book-card").first()).toBeVisible();
+  const gridBox = await page.locator("#article-grid").boundingBox();
+  const welcomeBox = await page.locator(".welcome").boundingBox();
+  expect(gridBox.y).toBeLessThan(440);
+  expect(gridBox.y).toBeLessThan(welcomeBox.y);
 
   await read(page, doc.id);
   await tools(page, "more");
