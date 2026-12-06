@@ -131,11 +131,24 @@ def _term_gap(text):
     )
 
 
-def annotations(doc, blocks, urls):
-    by_first = {}
+_BY_FIRST_CACHE: tuple[int, int, dict[str, list[tuple[tuple[str, ...], str]]]] | None = None
+
+
+def _index_glosses():
+    global _BY_FIRST_CACHE
+    sig = (id(GLOSSES), len(GLOSSES))
+    if _BY_FIRST_CACHE is not None and _BY_FIRST_CACHE[:2] == sig:
+        return _BY_FIRST_CACHE[2]
+    by_first: dict[str, list[tuple[tuple[str, ...], str]]] = {}
     for term in GLOSSES:
         words = tuple(term.split())
         by_first.setdefault(words[0], []).append((words, term))
+    _BY_FIRST_CACHE = (sig[0], sig[1], by_first)
+    return by_first
+
+
+def annotations(doc, blocks, urls):
+    by_first = _index_glosses()
     if not by_first:
         return []
     tokens = doc.tokens

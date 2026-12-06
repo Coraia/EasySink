@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -30,9 +30,20 @@ class Annotation:
     source: str = "dictionary"
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
-        d["kind"] = self.kind.value
-        return d
+        return {
+            "first_token": self.first_token,
+            "last_token": self.last_token,
+            "kind": self.kind.value,
+            "note": self.note,
+            "surface": self.surface,
+            "rarity": self.rarity,
+            "lemma": self.lemma,
+            "domain": self.domain,
+            "detail": self.detail,
+            "forced": self.forced,
+            "suppressed": self.suppressed,
+            "source": self.source,
+        }
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Annotation:

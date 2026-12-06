@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -25,6 +26,23 @@ from .uploads import MAX_PAGES, error, receive_original
 
 log = logging.getLogger(__name__)
 MAX_REPAIRS = (MAX_PAGES + RANGE_PAGES - 1) // RANGE_PAGES
+
+
+def _projection_fingerprint() -> str:
+    """Content hash of PDF reading-projection modules.
+
+    Changes automatically whenever developers ship a PDF projection fix so
+    already-imported books silently re-project from retained source pages on
+    next launch without re-running OCR or asking the user to re-recognize.
+    """
+    h = hashlib.sha256(b"pdf-projection-v1")
+    root = Path(__file__).parent
+    for name in ("representation.py", "paragraph_groups.py", "prose.py", "text_normalization.py"):
+        h.update((root / name).read_bytes())
+    return h.hexdigest()
+
+
+PROJECTION_FINGERPRINT = _projection_fingerprint()
 
 
 class PDFModule:
@@ -84,6 +102,11 @@ class PDFModule:
                 block_id TEXT NOT NULL, action TEXT NOT NULL CHECK(action IN ('body','outside')),
                 PRIMARY KEY(book_id,page_number,task_id,block_id)
             );
+            CREATE TABLE IF NOT EXISTS wr_pdf_projection_state (
+                book_id INTEGER NOT NULL, start_page INTEGER NOT NULL,
+                fingerprint TEXT NOT NULL, updated_at REAL NOT NULL,
+                PRIMARY KEY(book_id, start_page)
+            );
         """)
         self.formulas = FormulaService(self)
         self.enhancements = EnhancementService(self)
@@ -130,6 +153,7 @@ class PDFModule:
                 continue
             await asyncio.to_thread(self.seed_accepted_pages, mapping, source)
             ranges = {}
+            range_pages: dict[int, set[int]] = {}
             for task in self.originals.tasks(source["id"]):
                 epoch = self.store.query_one("SELECT * FROM wr_pdf_task_epoch WHERE task_id=?", (task["id"],))
                 if not epoch:
@@ -138,12 +162,28 @@ class PDFModule:
                 if epoch["generation"] != mapping["generation"] or task["state"] not in {"completed", "partial", "paused"}:
                     continue
                 for number in await asyncio.to_thread(self.workers.published_pages, task):
-                    ranges[((number - 1) // RANGE_PAGES) * RANGE_PAGES + 1] = task["id"]
-            stored_ranges = {row["start_page"] for row in self.store.query(
-                "SELECT start_page FROM wr_pdf_range WHERE book_id=?", (mapping["book_id"],))}
-            if ranges.keys() <= stored_ranges:
-                retained_ranges.extend((task_id, number, mapping["generation"])
-                                       for number, task_id in ranges.items())
+                    start_p = ((number - 1) // RANGE_PAGES) * RANGE_PAGES + 1
+                    ranges[start_p] = task["id"]
+                    range_pages.setdefault(start_p, set()).add(number)
+            stored_rows = self.store.query(
+                "SELECT r.start_page, r.ready_pages, p.fingerprint "
+                "FROM wr_pdf_range r LEFT JOIN wr_pdf_projection_state p "
+                "ON p.book_id=r.book_id AND p.start_page=r.start_page "
+                "WHERE r.book_id=?",
+                (mapping["book_id"],),
+            )
+            stored_map = {
+                row["start_page"]: (set(json.loads(row["ready_pages"])), row["fingerprint"])
+                for row in stored_rows
+            }
+            if ranges.keys() <= stored_map.keys():
+                for number, task_id in ranges.items():
+                    ready_set, fp = stored_map[number]
+                    # Skip ranges already projected with current code & containing all published pages.
+                    # After an app update (PROJECTION_FINGERPRINT changes), all ranges silently re-project.
+                    if fp == PROJECTION_FINGERPRINT and range_pages.get(number, set()) <= ready_set:
+                        continue
+                    retained_ranges.append((task_id, number, mapping["generation"]))
             else:
                 for number, task_id in ranges.items():
                     await self.publish_range(task_id, number, retained=True)
@@ -657,6 +697,10 @@ class PDFModule:
             if not blocks or not ready:
                 return 'done'
             if old and old["revision"] == revision:
+                self.store.execute(
+                    "INSERT OR REPLACE INTO wr_pdf_projection_state VALUES(?,?,?,?)",
+                    (mapping["book_id"], start, PROJECTION_FINGERPRINT, time.time()),
+                )
                 self.clear_bridge_failure(mapping["book_id"], task_id, start)
                 self.enhancements.pages_available(mapping['book_id'], accepted)
                 return 'done'
@@ -772,6 +816,8 @@ class PDFModule:
                                     prepared["row"]["title"], doc_id)
             self.store.execute("INSERT OR REPLACE INTO wr_pdf_range VALUES(?,?,?,?,?,?,?,?)",
                 (current["book_id"], start, end, doc_id, json.dumps([p[0] for p in accepted]), len(accepted), prepared["version"], time.time()))
+            self.store.execute("INSERT OR REPLACE INTO wr_pdf_projection_state VALUES(?,?,?,?)",
+                (current["book_id"], start, PROJECTION_FINGERPRINT, time.time()))
             for number, source_task_id in accepted:
                 self.store.execute("INSERT OR REPLACE INTO wr_pdf_page VALUES(?,?,?,?)",
                     (current["book_id"], number, source_task_id, time.time()))

@@ -11,9 +11,9 @@ import hashlib
 import math
 import re
 import sqlite3
+import threading
 import unicodedata
 from bisect import bisect_left
-from contextlib import closing
 from pathlib import Path
 
 POLICY = 'pdf-line-wrap-v1'
@@ -22,6 +22,24 @@ _END = re.compile(r"(?<![A-Za-z'-])([a-z]{2,})-$")
 _START = re.compile(r"^([a-z]{2,})(?![A-Za-z'-])")
 _NATIVE_END = re.compile(r"(?<![A-Za-z'-])([A-Za-z]+)(-?)$")
 _NATIVE_START = re.compile(r"^([a-z]+)(?![A-Za-z'-])")
+_DICT_LOCAL = threading.local()
+
+
+def _dict_con():
+    path = Path(__file__).resolve().parents[3] / 'data/stardict.db'
+    stat = path.stat()
+    sig = (str(path), stat.st_size, stat.st_mtime_ns)
+    cached = getattr(_DICT_LOCAL, 'entry', None)
+    if cached and cached[0] == sig:
+        return cached[1]
+    if cached:
+        try:
+            cached[1].close()
+        except sqlite3.Error:
+            pass
+    con = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)
+    _DICT_LOCAL.entry = (sig, con)
+    return con
 
 
 def _u16(text):
@@ -33,13 +51,10 @@ def _range(text, start, end):
 
 
 def _dictionary_allows(combined, suffix, hyphenated):
-    # Fresh immutable read-only handle, only for geometry/witness-qualified pairs.
-    # No lemma inference, network, mutable process-global cache or shared connection.
-    path = Path(__file__).resolve().parents[3] / 'data/stardict.db'
     try:
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-            words = {row[0].lower() for row in db.execute(
-                'SELECT word FROM stardict WHERE word IN (?,?,?)', (combined, suffix, hyphenated))}
+        db = _dict_con()
+        words = {row[0].lower() for row in db.execute(
+            'SELECT word FROM stardict WHERE word IN (?,?,?)', (combined, suffix, hyphenated))}
         return combined in words and suffix not in words and hyphenated not in words
     except (sqlite3.Error, OSError):
         return False
@@ -89,11 +104,10 @@ def _native_word(left, right):
     hyphen = first + '-' + last
     keys = {first, last, word, hyphen}
     keys |= {key[:-1] for key in keys if len(key) > 3 and key.endswith('s')}
-    path = Path(__file__).resolve().parents[3] / 'data/stardict.db'
     try:
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-            words = {row[0] for row in db.execute(
-                f"SELECT word FROM stardict WHERE word IN ({','.join('?' for _ in keys)})", tuple(keys))}
+        db = _dict_con()
+        words = {row[0] for row in db.execute(
+            f"SELECT word FROM stardict WHERE word IN ({','.join('?' for _ in keys)})", tuple(keys))}
     except (sqlite3.Error, OSError):
         return None
     def known(value):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import hashlib
 import json
 from collections import OrderedDict
@@ -43,6 +44,7 @@ class Engine:
         self._analysis = OrderedDict()
         self._analysis_lock = RLock()
         self._analysis_tokens = 0
+        self._curated_cache = OrderedDict()
         self._source_cache = SourceCache(store, lexicon)
 
     def ingest(
@@ -59,9 +61,16 @@ class Engine:
             text=text,
             word_count=len(doc.tokens),
             text_hash=h,
-            l0=l0_cands,
+            l0=[],
             l1=l1_cands,
         )
+        # Seed warm analysis cache directly so the immediate present() skips re-parsing.
+        words = semantics.contextualize(doc, l0_cands)
+        expressions = list(l1_cands) + semantics.phrases(doc, self.lexicon)
+        l1_json = json.dumps([a.to_dict() for a in l1_cands], ensure_ascii=False)
+        row = {"id": doc_id, "text": text, "text_hash": h, "l1_json": l1_json}
+        self._source_cache.save(row, words, expressions)
+        self._cache_analysis((doc_id, h, l1_json), (doc, words, expressions))
         return self.present(doc_id, profile, l1_stats=l1_stats)
 
     def prepare_import(self, title, text, blocks):
@@ -73,7 +82,7 @@ class Engine:
         row = {
             "title": title or _title_from(text), "text": text,
             "word_count": len(doc.tokens), "text_hash": text_hash(text),
-            "l0_json": json.dumps([a.to_dict() for a in candidates], ensure_ascii=False),
+            "l0_json": "[]",
             "l1_json": "[]", "created_at": _now(),
         }
         return {
@@ -147,6 +156,11 @@ class Engine:
             expressions += semantics.phrases(doc, self.lexicon)
             self._source_cache.save(row, words, expressions)
         result = (doc, words, expressions)
+        self._cache_analysis(key, result)
+        return result
+
+    def _cache_analysis(self, key, result):
+        doc = result[0]
         with self._analysis_lock:
             # Token and entry bounds prevent a collection of large books accumulating.
             previous = self._analysis.pop(key, None)
@@ -160,7 +174,20 @@ class Engine:
             ):
                 _, removed = self._analysis.popitem(last=False)
                 self._analysis_tokens -= len(removed[0].tokens)
-        return result
+
+    def _curated(self, doc_id, text_hash_val, version, doc, blocks, urls):
+        ckey = (doc_id, text_hash_val, version, id(curated_terms.GLOSSES), len(curated_terms.GLOSSES))
+        with self._analysis_lock:
+            cached = self._curated_cache.get(ckey)
+            if cached is not None:
+                self._curated_cache.move_to_end(ckey)
+                return cached
+        computed = curated_terms.annotations(doc, blocks, urls)
+        with self._analysis_lock:
+            self._curated_cache[ckey] = computed
+            while len(self._curated_cache) > 8:
+                self._curated_cache.popitem(last=False)
+        return computed
 
     def present(
         self,
@@ -191,34 +218,73 @@ class Engine:
         from wise_reader.usage_feedback import engine_preferences
         from wise_reader.collections_source import utf16
         version, blocks = content.get_content(self.store, row)
-        curated = curated_terms.annotations(doc, blocks, urls)
+        curated = self._curated(doc_id, row["text_hash"], version, doc, blocks, urls)
         baseline = l2.filter_candidates(l0_cands, l1_cands, profile, len(doc.tokens), density, verdicts, curated=curated)
         adjusted, learning_model = effective_profile(self.store, self.lexicon, profile)
         hidden_words, hidden_spans, forced = engine_preferences(
             self.store, doc_id, doc, blocks, lexicon=self.lexicon
         )
         all_hidden = hidden_words + hidden_spans
-        def word_allowed(annotation):
-            start, end = doc.slice(annotation.first_token, annotation.last_token)
-            return not any(lo < end and hi > start for lo, hi in all_hidden)
-        def phrase_allowed(annotation):
-            start, end = doc.slice(annotation.first_token, annotation.last_token)
-            return not any(lo <= start and hi >= end for lo, hi in hidden_spans)
-        force_spans = {(a.first_token,a.last_token) for a in forced}
-        selected_words = [a for a in l0_cands if word_allowed(a) and (a.first_token,a.last_token) not in force_spans]
-        selected_phrases = [a for a in l1_cands if phrase_allowed(a) and (a.first_token,a.last_token) not in force_spans]
-        shown = l2.filter_candidates(selected_words + forced, selected_phrases, adjusted, len(doc.tokens), density, verdicts, curated=curated)
+        if not all_hidden and not forced and adjusted == profile:
+            shown = baseline
+        else:
+            force_spans = {(a.first_token, a.last_token) for a in forced}
+            if all_hidden:
+                merged = []
+                for lo, hi in sorted(all_hidden):
+                    if merged and lo <= merged[-1][1]:
+                        merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+                    else:
+                        merged.append((lo, hi))
+                m_starts = [lo for lo, _ in merged]
+                def overlaps_hidden(start, end):
+                    idx = bisect_right(m_starts, end - 1) - 1
+                    return idx >= 0 and merged[idx][1] > start
+            else:
+                overlaps_hidden = None
+            if overlaps_hidden is None and not force_spans:
+                selected_words = l0_cands
+            else:
+                selected_words = [
+                    a for a in l0_cands
+                    if (not force_spans or (a.first_token, a.last_token) not in force_spans)
+                    and (overlaps_hidden is None or not overlaps_hidden(*doc.slice(a.first_token, a.last_token)))
+                ]
+            if not hidden_spans and not force_spans:
+                selected_phrases = l1_cands
+            else:
+                selected_phrases = [
+                    a for a in l1_cands
+                    if (not force_spans or (a.first_token, a.last_token) not in force_spans)
+                    and (not hidden_spans or not any(
+                        lo <= s and hi >= e
+                        for s, e in (doc.slice(a.first_token, a.last_token),)
+                        for lo, hi in hidden_spans
+                    ))
+                ]
+            shown = l2.filter_candidates(selected_words + forced, selected_phrases, adjusted, len(doc.tokens), density, verdicts, curated=curated)
         frags = render.fragments(doc, shown) if not compact else []
         dens = profile.density if density is None else density
         baseline_annotations = []
+        block_idx = 0
+        block_count = len(blocks)
         for annotation in baseline:
             if annotation.forced:
                 continue
-            start,end = doc.slice(annotation.first_token, annotation.last_token)
-            block = next((b for b in blocks if b['start'] <= start and b['end'] >= end), None)
-            if block:
-                baseline_annotations.append({'block_id': block['id'], 'start': utf16(block['text'][:start-block['start']]),
-                                             'end': utf16(block['text'][:end-block['start']])})
+            start, end = doc.slice(annotation.first_token, annotation.last_token)
+            while block_idx < block_count and blocks[block_idx]["end"] < end:
+                block_idx += 1
+            if block_idx < block_count and blocks[block_idx]["start"] <= start:
+                block = blocks[block_idx]
+                btext = block["text"]
+                rel_s = start - block["start"]
+                rel_e = end - block["start"]
+                if btext.isascii():
+                    u_s, u_e = rel_s, rel_e
+                else:
+                    u_s = utf16(btext[:rel_s])
+                    u_e = u_s + utf16(btext[rel_s:rel_e])
+                baseline_annotations.append({"block_id": block["id"], "start": u_s, "end": u_e})
         rendered = []
         annotations = iter((a, *doc.slice(a.first_token, a.last_token)) for a in shown)
         current = next(annotations, None)

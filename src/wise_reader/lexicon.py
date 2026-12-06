@@ -116,7 +116,10 @@ class Lexicon:
             uri=True, check_same_thread=False
         )
         self._con.row_factory = sqlite3.Row
-        self._inflection = self._load_lemma_table()
+        self._has_lemma_table = bool(self._con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lemmas'"
+        ).fetchone())
+        self._inflection = {} if self._has_lemma_table else self._load_lemma_table()
         # Shared rows also carry exchange, so lemma resolution never repeats SQL.
         self._rows = OrderedDict()
         self._rows_lock = RLock()
@@ -126,6 +129,16 @@ class Lexicon:
             revision.update(str((path.name, stat.st_size if stat else 0,
                                  stat.st_mtime_ns if stat else 0)).encode())
         self.dictionary_revision = revision.hexdigest()
+
+    @lru_cache(maxsize=100_000)
+    def _inflect(self, word: str) -> str | None:
+        if not self._has_lemma_table:
+            return self._inflection.get(word)
+        with self._rows_lock:
+            row = self._con.execute(
+                "SELECT base FROM lemmas WHERE form = ? LIMIT 1", (word,)
+            ).fetchone()
+        return row[0] if row is not None else None
 
     def _load_lemma_table(self) -> dict[str, str]:
         table: dict[str, str] = {}
@@ -205,6 +218,7 @@ class Lexicon:
                 batch = ordered[start : start + 4000]
                 load(set(batch))
                 bases = set()
+                need_lemma = []
                 for word in batch:
                     row = self._rows.get(word)
                     base = None
@@ -214,9 +228,23 @@ class Lexicon:
                             if code == _LEMMA_CODE and value:
                                 base = value.lower()
                                 break
-                    base = base or self._inflection.get(word)
                     if base:
                         bases.add(base)
+                    elif self._has_lemma_table:
+                        need_lemma.append(word)
+                    else:
+                        base = self._inflection.get(word)
+                        if base:
+                            bases.add(base)
+                if need_lemma:
+                    for start_l in range(0, len(need_lemma), 400):
+                        chunk = need_lemma[start_l : start_l + 400]
+                        for row in self._con.execute(
+                            "SELECT form, base FROM lemmas WHERE form IN ("
+                            + ",".join("?" for _ in chunk) + ")",
+                            chunk,
+                        ):
+                            bases.add(row[1])
                 load(bases)
                 # Fill existing bounded lookup caches before the next working set.
                 for word in batch:
@@ -248,7 +276,7 @@ class Lexicon:
         """
         w = normalize_query(word)
         own = self._raw(w)
-        base = self._exchange_lemma(w) or self._inflection.get(w)
+        base = self._exchange_lemma(w) or self._inflect(w)
         if own is not None and own.rank > 0:
             if base and base != w:
                 parent = self._raw(base)
@@ -351,8 +379,8 @@ class Lexicon:
     def band_sample(self, lo: int, hi: int, n: int, seed: int = 0) -> list[Entry]:
         rows = self._con.execute(
             f"SELECT {_COLUMNS} FROM stardict"
-            " WHERE frq >= ? AND frq < ? AND translation != '' AND word NOT LIKE '% %'"
-            "   AND word GLOB '[a-z]*'"
+            " WHERE frq > 0 AND frq >= ? AND frq < ? AND translation IS NOT NULL"
+            "   AND translation != '' AND word NOT LIKE '% %' AND word GLOB '[a-z]*'"
             " ORDER BY (frq * 7919 + ?) % 104729"
             " LIMIT ?",
             (lo, hi, seed, n),
