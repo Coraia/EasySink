@@ -616,3 +616,70 @@ def test_real_import_repairs_line_breaks_and_accepts_local_override(digital_work
         assert result.is_success, result.text
         restored = client.get(f"/api/documents/{doc_id}").raise_for_status().json()
         assert restored["version"] == doc["version"]
+
+
+def test_numbered_caps_runin_heading_splits_and_merges_with_following_paragraph():
+    from wise_reader.pdf.representation import split_numbered_caps_heading
+
+    # Positive cases: run-in and standalone numbered ALL-CAPS headings.
+    assert split_numbered_caps_heading(
+        "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE. There is abundant"
+    ) == (
+        "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE.",
+        "There is abundant",
+    )
+    assert split_numbered_caps_heading("2. THE EXALTATION OF CHRIST.") == (
+        "2. THE EXALTATION OF CHRIST.",
+        "",
+    )
+    assert split_numbered_caps_heading("2.1. ST. PAUL'S DOCTRINE. In this epistle") == (
+        "2.1. ST. PAUL'S DOCTRINE.",
+        "In this epistle",
+    )
+
+    # Negative cases: true list items, bibliography entries, footnotes, and initials stay untouched.
+    for non_heading in (
+        "1. First bibliography entry, p. 4.",
+        "1. Cf. Kuyper, Dict. Dogm., p. 59.",
+        "1. The original records are kept on site.",
+        "1. A. B. Smith wrote a book.",
+        "11 Cf. the previous chapter.",
+    ):
+        assert split_numbered_caps_heading(non_heading) is None, non_heading
+
+    # Full projection: Berkhof p378 layout where b00005 was stored as list and b00006 starts mid-sentence.
+    runin_line = "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE. There is abundant"
+    cont_line = "Scriptural proof for the exaltation of Christ."
+    page = source_page(
+        378,
+        "Systematic Theology",
+        "1. Cf. Kuyper, p. 59.",
+        ((runin_line,), 589),
+        ((cont_line,), 603),
+    )
+    page["blocks"][1]["type"] = "list"
+    page["blocks"][2]["inline_styles"] = [
+        {"start": cont_line.index("exaltation"), "end": cont_line.index("exaltation") + len("exaltation"), "kind": "italic"}
+    ]
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    heading, body, note = blocks[-3:]
+    assert heading["type"] == "heading"
+    assert heading["text"] == "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE."
+    assert "There is abundant" not in heading["text"]
+    assert body["type"] == "paragraph"
+    assert body["text"] == "There is abundant Scriptural proof for the exaltation of Christ."
+    assert [(s["kind"], body["text"][s["start"]:s["end"]]) for s in body["inline_styles"]] == [
+        ("italic", "exaltation")
+    ]
+    # True numbered footnote on the same page is completely unaffected.
+    assert note["type"] == "footnote"
+    assert note["text"] == "1. Cf. Kuyper, p. 59."
+
+    # Run-in heading with no continuable paragraph below emits a separate body paragraph block.
+    solo_page = source_page(379, "Systematic Theology", "Footer", ((runin_line,), 589))
+    solo_page["blocks"][1]["type"] = "list"
+    _, solo_blocks, _ = build_representation([solo_page], 1, "fixture")
+    assert [(b["type"], b["text"]) for b in solo_blocks[1:3]] == [
+        ("heading", "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE."),
+        ("paragraph", "There is abundant"),
+    ]

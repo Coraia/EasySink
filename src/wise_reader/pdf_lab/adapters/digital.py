@@ -12,6 +12,62 @@ import unicodedata
 from pathlib import Path
 from statistics import median
 
+_NUMBERED_CAPS_RUNIN = re.compile(
+    r"^(\d+(?:\.\d+)*\.\s+"
+    r"[A-Z][A-Z0-9'’\"“”(),;:/&\-–—.]*"
+    r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+?[.?!:])"
+    r"\s+(.+)$",
+    re.DOTALL,
+)
+_NUMBERED_CAPS_SOLO = re.compile(
+    r"^(\d+(?:\.\d+)*\.\s+"
+    r"[A-Z][A-Z0-9'’\"“”(),;:/&\-–—.]*"
+    r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+[.?!:]?)$"
+)
+_CAPS_WORD = re.compile(r"[A-Z]{2,}")
+
+
+def _valid_caps_heading(heading):
+    rest = re.sub(r"^\d+(?:\.\d+)*\.\s+", "", heading)
+    return (
+        not any(ch.islower() for ch in rest)
+        and sum(ch.isupper() for ch in rest) >= 6
+        and len(_CAPS_WORD.findall(rest)) >= 2
+    )
+
+
+def split_numbered_caps_heading(text):
+    """Detect numbered ALL-CAPS headings (standalone or run-in with prose)."""
+    stripped = (text or "").strip()
+    if m := _NUMBERED_CAPS_RUNIN.match(stripped):
+        heading, body = m.group(1), m.group(2).strip()
+        if _valid_caps_heading(heading) and any(ch.islower() for ch in body):
+            return heading, body
+    if m := _NUMBERED_CAPS_SOLO.match(stripped):
+        heading = m.group(1)
+        if _valid_caps_heading(heading):
+            return heading, ""
+    return None
+
+
+def split_glyphs_by_text(glyphs, heading, body):
+    if not glyphs:
+        return [], []
+    h_count = sum(1 for c in unicodedata.normalize("NFKC", heading) if not c.isspace())
+    b_count = sum(1 for c in unicodedata.normalize("NFKC", body) if not c.isspace())
+    h_glyphs, b_glyphs = [], []
+    seen = 0
+    for g in glyphs:
+        n = sum(1 for c in unicodedata.normalize("NFKC", g.get("text", "")) if not c.isspace())
+        if seen < h_count:
+            h_glyphs.append(g)
+        else:
+            b_glyphs.append(g)
+        seen += n
+    if seen != h_count + b_count or not h_glyphs or not b_glyphs:
+        return [], []
+    return h_glyphs, b_glyphs
+
 LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
 BULLET_CHARS = '•●▪◦‣⁃\uf0b7\uf0a7'
 
@@ -459,11 +515,17 @@ class DigitalAdapter:
                 inline_styles=[{**s,'start':max(s['start']-removed,0),'end':s['end']-removed}
                                for s in inline_styles if s['end']>removed]
             size = median(c['size'] for c in chars)
+            runin_body = None
             if marker:
                 kind='list'
             elif re.fullmatch(r'(?:\*\s*){3,}',content):
                 kind='separator'
-            elif size > base_size*1.25 or (re.match(r'^\d+(?:\.\d+)*\s+[A-Za-z]',content)
+            elif (runin := split_numbered_caps_heading(content)) is not None:
+                heading_text, body_text = runin
+                if body_text:
+                    runin_body = (heading_text, body_text)
+                kind = 'heading'
+            elif size > base_size*1.25 or (re.match(r'^\d+(?:\.\d+)*\.?\s+[A-Za-z]',content)
                 and sum('bold' in c['fontname'].lower() or 'bx' in c['fontname'].lower() for c in chars)>len(chars)*.65):
                 kind='heading'
             elif re.match(r'^(?:\d+[.)]|[*-])\s',content):
@@ -473,6 +535,30 @@ class DigitalAdapter:
             else:
                 kind='paragraph'
             glyphs=[{'text':c['text'],'bbox':c['_source_bbox']} for c in chars]
+            if runin_body is not None:
+                heading_text, body_text = runin_body
+                body_offset = content.index(body_text, len(heading_text))
+                h_glyphs, b_glyphs = split_glyphs_by_text(glyphs, heading_text, body_text)
+                h_bbox = union([g['bbox'] for g in h_glyphs]) if h_glyphs else bbox
+                b_bbox = union([g['bbox'] for g in b_glyphs]) if b_glyphs else bbox
+                h_styles = [s for s in inline_styles if s['end'] <= len(heading_text)]
+                b_styles = [{**s, 'start': s['start'] - body_offset, 'end': s['end'] - body_offset}
+                            for s in inline_styles if s['start'] >= body_offset]
+                append('heading', heading_text, h_bbox, raw_text=heading_text,
+                       raw_glyph_text=''.join(g['text'] for g in h_glyphs))
+                blocks[-1]['source']['glyphs'] = h_glyphs
+                if h_styles:
+                    blocks[-1]['inline_styles'] = h_styles
+                blocks[-1]['text_bbox'] = h_bbox
+                append('paragraph', body_text, b_bbox, raw_text=body_text,
+                       raw_glyph_text=''.join(g['text'] for g in b_glyphs))
+                blocks[-1]['source']['glyphs'] = b_glyphs
+                if b_styles:
+                    blocks[-1]['inline_styles'] = b_styles
+                # Keep the full line's left margin so the following prose line joins into this paragraph.
+                blocks[-1]['text_bbox'] = [bbox[0], b_bbox[1], b_bbox[2], b_bbox[3]]
+                previous_baseline = baseline(line)
+                continue
             # Join nearby prose lines; preserve raw line/glyph source mapping.
             previous = blocks[-1] if blocks else None
             previous_text_box=previous.get('text_bbox',previous['source']['bbox']) if previous else None

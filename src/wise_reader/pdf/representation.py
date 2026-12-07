@@ -5,10 +5,157 @@ import json
 import math
 import re
 
+from wise_reader.pdf_lab.adapters.digital import split_glyphs_by_text, split_numbered_caps_heading
+
 from .text_normalization import normalize_block
 from .paragraph_groups import NOTE_MARKER, apply_paragraph_groups, paragraph_projection
 
 OBJECT = "\ufffc"
+
+
+def _union_boxes(boxes):
+    return [
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    ]
+
+
+def _can_join_runin_body(orig_block, next_block):
+    if (
+        next_block.get("type") != "paragraph"
+        or next_block.get("asset")
+        or next_block.get("asset_url")
+    ):
+        return False
+    orig_box = orig_block.get("source", {}).get("bbox")
+    next_box = next_block.get("source", {}).get("bbox")
+    if not (isinstance(orig_box, list) and len(orig_box) == 4 and isinstance(next_box, list) and len(next_box) == 4):
+        return False
+    line_h = max(8.0, orig_box[3] - orig_box[1])
+    return (
+        next_box[1] >= orig_box[1]
+        and next_box[1] - orig_box[3] <= line_h * 1.5
+        and abs(next_box[0] - orig_box[0]) <= line_h * 1.5
+    )
+
+
+def _split_runin_headings(page_blocks):
+    out = []
+    i = 0
+    while i < len(page_blocks):
+        block = page_blocks[i]
+        if (
+            block.get("type") not in {"list", "list-item", "paragraph"}
+            or block.get("asset")
+            or block.get("asset_url")
+            or block.get("inline_objects")
+        ):
+            out.append(block)
+            i += 1
+            continue
+        parsed = split_numbered_caps_heading(block.get("text", ""))
+        if parsed is None:
+            out.append(block)
+            i += 1
+            continue
+        heading, body = parsed
+        if not body:
+            out.append({**block, "type": "heading"})
+            i += 1
+            continue
+
+        orig_text = block["text"]
+        lead = len(orig_text) - len(orig_text.lstrip())
+        heading_end = lead + len(heading)
+        body_start = orig_text.index(body, heading_end)
+        styles = block.get("inline_styles") or []
+        h_styles = [
+            {**s, "start": s["start"] - lead, "end": s["end"] - lead}
+            for s in styles
+            if s.get("start", 0) >= lead and s.get("end", 0) <= heading_end
+        ]
+        b_styles = [
+            {**s, "start": s["start"] - body_start, "end": s["end"] - body_start}
+            for s in styles
+            if s.get("start", 0) >= body_start
+        ]
+        orig_source = block.get("source", {})
+        h_glyphs, b_glyphs = split_glyphs_by_text(orig_source.get("glyphs"), heading, body)
+        h_bbox = _union_boxes([g["bbox"] for g in h_glyphs]) if h_glyphs else orig_source.get("bbox")
+        b_bbox = _union_boxes([g["bbox"] for g in b_glyphs]) if b_glyphs else orig_source.get("bbox")
+
+        heading_source = {**orig_source, "bbox": h_bbox}
+        if h_glyphs:
+            heading_source["glyphs"] = h_glyphs
+        else:
+            heading_source.pop("glyphs", None)
+        heading_block = {
+            **block,
+            "type": "heading",
+            "text": heading,
+            "raw_text": heading,
+            "source": heading_source,
+        }
+        if h_styles:
+            heading_block["inline_styles"] = h_styles
+        else:
+            heading_block.pop("inline_styles", None)
+        out.append(heading_block)
+
+        if i + 1 < len(page_blocks) and _can_join_runin_body(block, page_blocks[i + 1]):
+            nxt = page_blocks[i + 1]
+            nxt_source = nxt.get("source", {})
+            prefix_len = len(body) + 1
+            merged_source = {**nxt_source}
+            if b_bbox and nxt_source.get("bbox"):
+                merged_source["bbox"] = _union_boxes([b_bbox, nxt_source["bbox"]])
+            if b_glyphs and nxt_source.get("glyphs"):
+                merged_source["glyphs"] = [*b_glyphs, *nxt_source["glyphs"]]
+            else:
+                merged_source.pop("glyphs", None)
+            merged = {
+                **nxt,
+                "text": body + " " + nxt["text"],
+                "raw_text": body + "\n" + (nxt.get("raw_text") or nxt["text"]),
+                "source": merged_source,
+            }
+            nxt_styles = [
+                {**s, "start": s["start"] + prefix_len, "end": s["end"] + prefix_len}
+                for s in (nxt.get("inline_styles") or [])
+            ]
+            combined_styles = [*b_styles, *nxt_styles]
+            if combined_styles:
+                merged["inline_styles"] = combined_styles
+            if nxt.get("inline_objects"):
+                merged["inline_objects"] = [
+                    {**o, "start": o["start"] + prefix_len, "end": o["end"] + prefix_len}
+                    for o in nxt["inline_objects"]
+                ]
+            out.append(merged)
+            i += 2
+        else:
+            body_source = {**orig_source, "bbox": b_bbox}
+            if b_glyphs:
+                body_source["glyphs"] = b_glyphs
+            else:
+                body_source.pop("glyphs", None)
+            body_block = {
+                **block,
+                "id": f"{block['id']}-body",
+                "type": "paragraph",
+                "text": body,
+                "raw_text": body,
+                "source": body_source,
+            }
+            if b_styles:
+                body_block["inline_styles"] = b_styles
+            else:
+                body_block.pop("inline_styles", None)
+            out.append(body_block)
+            i += 1
+    return out
 
 
 def _utf16(text, pos):
@@ -114,7 +261,7 @@ def build_representation(pages, book_id, source_sha256, scope=None, page_count=N
     overrides = overrides or {}
     classified = []
     for raw_page in pages:
-        page = {**raw_page, 'blocks': list(raw_page['blocks']), 'non_content_objects': []}
+        page = {**raw_page, 'blocks': _split_runin_headings(list(raw_page['blocks'])), 'non_content_objects': []}
         for index, original in enumerate(raw_page.get('non_content_objects', [])):
             key = original.get('id', f"p{page['page_number']:06d}-margin-{index}")
             item = {**original, 'id': key}
