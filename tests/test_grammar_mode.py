@@ -505,7 +505,7 @@ def test_batch_accepts_flat_target_ranges(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("status", "message"), [
     (429, "服务额度或请求频率已达上限，请稍后重试"),
-    (503, "服务请求失败（HTTP 503），请检查地址和模型名称"),
+    (503, "上游服务返回错误（HTTP 503）：test provider failure"),
     (None, "服务响应超时，请稍后重试"),
 ])
 def test_batch_provider_failure_is_not_retried(tmp_path, monkeypatch, status, message):

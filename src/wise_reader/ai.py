@@ -23,6 +23,57 @@ from pydantic import BaseModel, Field
 from wise_reader.l1 import NullLLM, OpenAICompatLLM
 
 
+_SECRET_FIELD_NAMES = r"(?:x-)?api[_-]?key|authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token"
+_UPSTREAM_UNREACHABLE_RE = re.compile(
+    r"no route to host|connection refused|network is unreachable|host is down|"
+    r"name or service not known|no such host|dial tcp|econnrefused|ehostunreach|enetunreach",
+    re.IGNORECASE,
+)
+_UPSTREAM_TIMEOUT_RE = re.compile(
+    r"timed?\s*out|context deadline exceeded|gateway timeout",
+    re.IGNORECASE,
+)
+
+
+def _redact_secret_patterns(text):
+    text = re.sub(r'(?i)("(?:' + _SECRET_FIELD_NAMES + r')"\s*:\s*)"(?:\\.|[^"\\])*"', r'\1"<REDACTED>"', text)
+    text = re.sub(r"(?im)(\b(?:Authorization|Proxy-Authorization|X-Api-Key|Cookie|Set-Cookie)\s*:\s*)[^\r\n]+", r"\1<REDACTED>", text)
+    return re.sub(r"(?i)\bBearer\s+[^\s\"'\\,;]+", "Bearer <REDACTED>", text)
+
+
+def _extract_upstream_error(response, max_chars=140):
+    try:
+        payload = json.loads(response.text)
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    err = payload.get("error")
+    if isinstance(err, dict):
+        raw = err.get("message") or err.get("detail")
+    elif isinstance(err, str):
+        raw = err
+    else:
+        raw = payload.get("message") or payload.get("detail")
+    if not isinstance(raw, str):
+        return ""
+    cleaned = " ".join(_redact_secret_patterns(raw).split())
+    if len(cleaned) > max_chars:
+        return cleaned[: max_chars - 1].rstrip() + "…"
+    return cleaned
+
+
+def is_connection_layer_error(exc):
+    if isinstance(exc, httpx.TimeoutException):
+        return False
+    if isinstance(exc, httpx.RequestError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500:
+        upstream = _extract_upstream_error(exc.response, max_chars=500)
+        return bool(upstream and _UPSTREAM_UNREACHABLE_RE.search(upstream))
+    return False
+
+
 class AssistFailureDiagnostic:
     """Private, bounded failure evidence, separate from valid assistance records."""
 
@@ -58,10 +109,7 @@ class AssistFailureDiagnostic:
             for value in {self.secret, json.dumps(self.secret)[1:-1], json.dumps(self.secret, ensure_ascii=False)[1:-1]}:
                 text = text.replace(value, "<REDACTED>")
         # A model/provider may echo credentials: message bodies are untrusted too.
-        names = r"(?:x-)?api[_-]?key|authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token"
-        text = re.sub(r'(?i)("(?:' + names + r')"\s*:\s*)"(?:\\.|[^"\\])*"', r'\1"<REDACTED>"', text)
-        text = re.sub(r"(?im)(\b(?:Authorization|Proxy-Authorization|X-Api-Key|Cookie|Set-Cookie)\s*:\s*)[^\r\n]+", r"\1<REDACTED>", text)
-        return re.sub(r"(?i)\bBearer\s+[^\s\"'\\,;]+", "Bearer <REDACTED>", text)
+        return _redact_secret_patterns(text)
 
     def safe(self, value):
         if isinstance(value, str):
@@ -131,6 +179,7 @@ class AssistFailureDiagnostic:
             pass
         logging.getLogger(__name__).warning("reading_assist_failed operation=%s category=%s diagnostic=%s",
                                            self.data["operation"], category, diagnostic_id or "unavailable")
+        return diagnostic_id
 
 
 class ProviderPatch(BaseModel):
@@ -157,6 +206,17 @@ def provider_error(exc):
             return "服务拒绝了凭据，请检查 API Key 与权限"
         if code == 429:
             return "服务额度或请求频率已达上限，请稍后重试"
+        upstream = _extract_upstream_error(exc.response)
+        if code >= 500:
+            if is_connection_layer_error(exc):
+                return f"上游服务不可达（HTTP {code}），请确认模型服务正在运行且与本机网络连通"
+            if (upstream and _UPSTREAM_TIMEOUT_RE.search(upstream)) or (code == 504 and not upstream):
+                return "上游服务响应超时，请稍后重试"
+            if upstream:
+                return f"上游服务返回错误（HTTP {code}）：{upstream}"
+            return f"上游服务请求失败（HTTP {code}），请稍后重试"
+        if upstream:
+            return f"服务请求失败（HTTP {code}）：{upstream}，请检查地址和模型名称"
         return f"服务请求失败（HTTP {code}），请检查地址和模型名称"
     if isinstance(exc, httpx.TimeoutException):
         return "服务响应超时，请稍后重试"
