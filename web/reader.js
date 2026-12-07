@@ -596,6 +596,7 @@ export class Reader {
     const scope = (this.popScope = new Scope());
     this.popElement = pop;
     this.popAnchor = anchor;
+    if (!pop.hasAttribute("tabindex")) pop.tabIndex = -1;
     this.emit?.("pop-open");
     document.body.append(pop);
     let frame = 0;
@@ -740,7 +741,7 @@ export class Reader {
     this.enhancePop(pop, item, anchor, scope).catch((err) => {
       if (err.name !== "AbortError") this.status(err.message, {error: true});
     });
-    $(".close", pop).focus({ preventScroll: true });
+    pop.focus({ preventScroll: true });
   }
   async lookup(word, el, anchor) {
     const lookup = this.interaction.beginLookup();

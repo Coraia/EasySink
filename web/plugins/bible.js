@@ -180,7 +180,7 @@ function mountReader(r) {
       keepOpenOnPointerDown: citationAt,
     });
     mountPassage(pop, cardScope, body, citation.passages);
-    $(".close", pop).focus({ preventScroll: true });
+    pop.focus({ preventScroll: true });
   }
 
   function setHoveredCitation(citation) {

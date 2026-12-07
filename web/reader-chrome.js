@@ -136,7 +136,9 @@ export function installReaderChrome(r) {
       return;
     }
     if (!r.pages.animating && keyboardTapQueue.length)
-      r.pages.adjacent(keyboardTapQueue.shift(), "keyboard-tap-queued");
+      r.pages.adjacent(keyboardTapQueue.shift(), "keyboard-tap-queued", {
+        allowOpenCard: true,
+      });
     if (keyboardTapQueue.length)
       keyboardTapFrame = requestAnimationFrame(continueKeyboardTaps);
   };
@@ -146,7 +148,7 @@ export function installReaderChrome(r) {
       // Keep a small, ordered buffer so deliberate rapid taps are not lost,
       // while an accidental key storm cannot keep turning after input stops.
       if (keyboardTapQueue.length < 8) keyboardTapQueue.push(direction);
-    } else r.pages.adjacent(direction);
+    } else r.pages.adjacent(direction, "tap", { allowOpenCard: true });
     if (keyboardTapQueue.length && !keyboardTapFrame)
       keyboardTapFrame = requestAnimationFrame(continueKeyboardTaps);
   };
@@ -155,7 +157,10 @@ export function installReaderChrome(r) {
     if (!heldContinuous || !heldKey || !heldDirection || r.scope.signal.aborted)
       return;
     if (r.pages.animating) r.pages.accelerateTurn(heldDirection);
-    else if (r.pages.canGrab()) r.pages.adjacent(heldDirection, "keyboard-held");
+    else if (r.pages.canGrab(false, { allowOpenCard: true }))
+      r.pages.adjacent(heldDirection, "keyboard-held", {
+        allowOpenCard: true,
+      });
     heldFrame = requestAnimationFrame(continueHeldPaging);
   };
   const startHeldPaging = (key, direction) => {
@@ -360,32 +365,37 @@ export function installReaderChrome(r) {
         }
         return;
       }
+      const direction = ["ArrowRight", "PageDown", " "].includes(ev.key)
+        ? 1
+        : ["ArrowLeft", "PageUp"].includes(ev.key)
+          ? -1
+          : 0;
+      if (!direction) return;
       if (
         !chrome.hidden ||
         modal() ||
         r.panelId ||
-        r.popElement ||
-        ev.target.closest(
-          'input,textarea,select,button:not(#show-tools):not(.reading-edge-grip),a,[contenteditable="true"],[role="button"],[data-annotation],[data-word],[data-pdf-note-link],[data-pdf-inline]',
-        ) ||
         ev.ctrlKey ||
         ev.metaKey ||
         ev.altKey ||
         getSelection()?.toString()
       )
         return;
-      const direction = ["ArrowRight", "PageDown", " "].includes(ev.key)
-        ? 1
-        : ["ArrowLeft", "PageUp"].includes(ev.key)
-          ? -1
-          : 0;
-      if (direction) {
-        consume(ev);
-        if (["ArrowLeft", "ArrowRight"].includes(ev.key)) {
-          if (!ev.repeat || heldKey !== ev.key)
-            startHeldPaging(ev.key, direction);
-        } else r.pages.adjacent(direction);
-      }
+      const inPop = Boolean(r.popElement?.contains(ev.target));
+      if (
+        ev.target.closest('input,textarea,select,[contenteditable="true"]') ||
+        (inPop
+          ? ev.key === " " && ev.target.closest('button,a,[role="button"]')
+          : ev.target.closest(
+              'button:not(#show-tools):not(.reading-edge-grip),a,[role="button"],[data-annotation],[data-word],[data-pdf-note-link],[data-pdf-inline]',
+            ))
+      )
+        return;
+      consume(ev);
+      if (["ArrowLeft", "ArrowRight"].includes(ev.key)) {
+        if (!ev.repeat || heldKey !== ev.key)
+          startHeldPaging(ev.key, direction);
+      } else r.pages.adjacent(direction, "tap", { allowOpenCard: true });
     },
     { capture: true },
   );

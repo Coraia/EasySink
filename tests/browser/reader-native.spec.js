@@ -314,10 +314,40 @@ for (const layout of ['single', 'double']) for (const wheel of [false, true]) te
   const scrolled=await card.evaluate(element=>element.scrollTop);
   await expect(reader).toHaveAttribute('data-page-index', String(step));
   await expect(card).toBeVisible();
-  for(const key of ['ArrowRight','ArrowLeft','PageDown','PageUp','Space'])
-    await blocked(`key ${key}`,async()=>{
-      await page.locator('#reading-edge-next').focus();await page.keyboard.press(key);
-    });
+  // First verify ArrowRight still pages even while focus is on an inner button (`save`).
+  await save.focus();
+  await expect(save).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(reader).toHaveAttribute('data-page-index', String(2 * step));
+  await expect(card).toBeHidden();
+  await settled();
+  await page.keyboard.press('ArrowLeft');
+  await expect(reader).toHaveAttribute('data-page-index', String(step));
+  await settled();
+  for (const [forward, backward] of [
+    ['ArrowRight', 'ArrowLeft'],
+    ['PageDown', 'PageUp'],
+    ['Space', 'ArrowLeft'],
+  ]) {
+    await openCard();
+    await expect(card).toBeFocused();
+    await expect(card.locator('.close')).not.toBeFocused();
+    await page.keyboard.press(forward);
+    await expect(reader).toHaveAttribute('data-page-index', String(2 * step));
+    await expect(card).toBeHidden();
+    await settled();
+    await page.keyboard.press(backward);
+    await expect(reader).toHaveAttribute('data-page-index', String(step));
+    await settled();
+  }
+  await openCard();
+  await page.keyboard.press('ArrowLeft');
+  await expect(reader).toHaveAttribute('data-page-index', '0');
+  await expect(card).toBeHidden();
+  await settled();
+  await page.keyboard.press('ArrowRight');
+  await expect(reader).toHaveAttribute('data-page-index', String(step));
+  await settled();
   for(const direction of ['next','prev']) {
     const edge=page.locator(`#reading-edge-${direction}`);
     await blocked(`button ${direction}`,()=>edge.click());

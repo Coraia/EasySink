@@ -4152,6 +4152,7 @@ dialog.ai-reading-dialog[open] {
 
 /* Single word cards and range actions share compact, labeled action icons. */
 .annotation-pop { padding:16px 18px; }
+.annotation-pop:focus { outline:none; }
 .word-card-title { display:flex;align-items:center;gap:6px; }
 .word-card-title h3 { flex:1;min-width:0;overflow-wrap:anywhere;margin:0; }
 .annotation-pop .word-card-title .close { position:static;flex:none;width:30px;height:30px;display:grid;place-items:center; }

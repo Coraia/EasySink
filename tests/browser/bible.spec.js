@@ -475,3 +475,55 @@ test("colon-terminated and cross-block Bible citations highlight both halves and
     },
   );
 });
+
+test("opening a Bible card focuses the card container rather than close and allows keyboard paging (#161)", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "Paul writes (Rom. 6:4,5,9; 8:11).\n\n" +
+      "Ordinary text fills multiple pages for keyboard paging verification. ".repeat(
+        260,
+      ),
+    async () => {
+      expect(await pageCount(page)).toBeGreaterThan(2);
+      const start = await pageIndex(page);
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      const closeBtn = card.locator(".close");
+      const versionSelect = card.getByLabel("译本");
+
+      await clickCitation(page, "Rom. 6:4");
+      await expect(card).toBeVisible();
+      await expect(card).toBeFocused();
+      await expect(closeBtn).not.toBeFocused();
+
+      // Focusing the version <select> keeps arrow keys inside the dropdown.
+      await versionSelect.focus();
+      await page.keyboard.press("ArrowRight");
+      expect(await pageIndex(page)).toBe(start);
+      await expect(card).toBeVisible();
+
+      // Focusing the card (default state) lets ArrowRight dismiss the card and turn the page.
+      await card.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(card).toHaveCount(0);
+      await expect.poll(() => pageIndex(page)).toBeGreaterThan(start);
+
+      await page.keyboard.press("ArrowLeft");
+      await expect.poll(() => pageIndex(page)).toBe(start);
+
+      // PageDown and Space also dismiss the card and advance the page.
+      for (const key of ["PageDown", "Space"]) {
+        await clickCitation(page, "Rom. 6:4");
+        await expect(card).toBeFocused();
+        await page.keyboard.press(key);
+        await expect(card).toHaveCount(0);
+        await expect.poll(() => pageIndex(page)).toBeGreaterThan(start);
+        await page.keyboard.press("ArrowLeft");
+        await expect.poll(() => pageIndex(page)).toBe(start);
+      }
+    },
+  );
+});
