@@ -2,7 +2,10 @@ import { $, api, local, Scope } from "../core.js";
 import { actionIcon } from "../reading-action-icons.js";
 import { sourceRuns } from "../selection-range.js";
 import { sameSelection } from "../source-selection.js";
-import { bibleReferences } from "./bible-reference.js";
+import {
+  bibleReferences,
+  bibleReferencesAcrossBlocks,
+} from "./bible-reference.js";
 
 const versionKey = "bible-version";
 const highlightName = "bible-reference";
@@ -150,7 +153,8 @@ function mountReader(r) {
     const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
     if (
       r.popElement?.dataset.annotationSource === "bible" &&
-      sameSelection(r.popAnchor, anchor)
+      (sameSelection(r.popAnchor, anchor) ||
+        (citation.group && r.popElement._bibleGroup === citation.group))
     ) {
       r.closePop();
       return;
@@ -158,6 +162,7 @@ function mountReader(r) {
     const pop = document.createElement("section");
     pop.className = "annotation-pop";
     pop.dataset.annotationSource = "bible";
+    pop._bibleGroup = citation.group || null;
     pop.dataset.readerLocalScroll = "";
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", "圣经经文");
@@ -182,7 +187,9 @@ function mountReader(r) {
     if (!hoverHighlight || hovered === citation) return;
     hovered = citation;
     hoverHighlight.clear();
-    for (const range of citation?.ranges ?? []) hoverHighlight.add(range);
+    const parts = citation?.group ?? (citation ? [citation] : []);
+    for (const part of parts)
+      for (const range of part.ranges ?? []) hoverHighlight.add(range);
   }
 
   function positionMarks() {
@@ -329,8 +336,23 @@ export function install(ctx) {
   let disposeReader;
   const unprepare = ctx.hook("prepare-reading", (r) => {
     const index = new Map();
+    let cachedBlocks = null;
+    let cachedVersion = null;
+    let cachedByBlock = new Map();
     if (!hasCustomHighlights()) r.plainSourceClass = "bible-reference-fallback";
     r.plainSourceRanges = (block) => {
+      const blocks = r.doc?.blocks;
+      if (blocks?.length) {
+        if (blocks !== cachedBlocks || r.doc.version !== cachedVersion) {
+          cachedBlocks = blocks;
+          cachedVersion = r.doc.version;
+          cachedByBlock = bibleReferencesAcrossBlocks(blocks);
+          for (const citations of cachedByBlock.values()) {
+            for (const citation of citations) citation.ranges = [];
+          }
+        }
+        return cachedByBlock.get(block.id) || [];
+      }
       const cached = index.get(block.id);
       if (cached?.text === block.text) return cached.citations;
       const citations = bibleReferences(block.text).map((ref) => ({

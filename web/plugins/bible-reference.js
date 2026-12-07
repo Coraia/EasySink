@@ -102,7 +102,7 @@ const bookPattern = new RegExp(
 );
 const chapterPattern = /\s*(?:(\d{1,3})\s*:\s*|([ivxlcdm]+)\.\s+)/iy;
 const versePattern =
-  /\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?(?![A-Za-z\d:\-–—]|\.\d|\/\d|\s*[-–—:])/y;
+  /\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?(?![A-Za-z\d\-–—]|\.\d|\/\d|\s*[-–—]|\s*:\s*\d)/y;
 const separator = /\s*([;,])\s*/y;
 
 function at(pattern, text, index) {
@@ -166,4 +166,97 @@ export function bibleReferences(source) {
       });
   }
   return references;
+}
+
+const PROSE_BLOCK_TYPES = new Set(["paragraph", "list-item", "blockquote"]);
+const SKIP_BRIDGE_TYPES = new Set(["footnote"]);
+const CHAPTER_HEAD = /^\s*(?:\d{1,3}\s*[:：]|[ivxlcdm]+\.\s+\d)/i;
+const VERSE_HEAD = /^\s*\d{1,3}\b/;
+const TRAILING_SEP = /^\s*([;,])\s*$/;
+
+export function bibleReferencesAcrossBlocks(blocks) {
+  const byBlock = new Map();
+  for (const block of blocks) {
+    const text = block.text || "";
+    byBlock.set(
+      block.id,
+      bibleReferences(text).map((ref) => ({
+        ...ref,
+        blockId: block.id,
+        text: text.slice(ref.start, ref.end),
+      })),
+    );
+  }
+  let prev = null;
+  for (const block of blocks) {
+    const type = block.type || "paragraph";
+    if (SKIP_BRIDGE_TYPES.has(type)) continue;
+    if (!PROSE_BLOCK_TYPES.has(type)) {
+      prev = null;
+      continue;
+    }
+    if (prev) {
+      const prevText = prev.text || "";
+      const nextText = block.text || "";
+      if (prevText.trim() && nextText.trim()) {
+        const prevList = byBlock.get(prev.id);
+        const nextList = byBlock.get(block.id);
+        const lastPrev = prevList.at(-1);
+        const sepMatch = lastPrev
+          ? TRAILING_SEP.exec(prevText.slice(lastPrev.end))
+          : null;
+        const extendingLast = Boolean(sepMatch);
+        const nextCanContinue = extendingLast
+          ? sepMatch[1] === ","
+            ? VERSE_HEAD.test(nextText)
+            : CHAPTER_HEAD.test(nextText)
+          : CHAPTER_HEAD.test(nextText);
+        if (nextCanContinue) {
+          const prevStart = extendingLast
+            ? lastPrev.start
+            : (lastPrev?.end ?? 0);
+          const tail = prevText.slice(prevStart);
+          const nextHead = nextText.slice(0, 400);
+          const split = tail.length + 1;
+          const bridged = bibleReferences(`${tail} ${nextHead}`).find(
+            (ref) => ref.start < tail.length && ref.end > split,
+          );
+          if (bridged) {
+            const part1Start = prevStart + bridged.start;
+            const part1End = prevStart + tail.trimEnd().length;
+            const part2Start = nextText.length - nextText.trimStart().length;
+            const part2End = bridged.end - split;
+            if (part1Start < part1End && part2Start < part2End) {
+              const fullText = `${prevText.slice(part1Start, part1End)} ${nextText.slice(part2Start, part2End)}`;
+              const part1 = {
+                start: part1Start,
+                end: part1End,
+                passages: bridged.passages,
+                blockId: prev.id,
+                text: fullText,
+              };
+              const part2 = {
+                start: part2Start,
+                end: part2End,
+                passages: bridged.passages,
+                blockId: block.id,
+                text: fullText,
+              };
+              const group = [part1, part2];
+              part1.group = group;
+              part2.group = group;
+              if (extendingLast) prevList[prevList.length - 1] = part1;
+              else prevList.push(part1);
+              byBlock.set(block.id, [
+                part2,
+                ...nextList.filter((item) => item.start >= part2End),
+              ]);
+            }
+          }
+        }
+      }
+    }
+    prev = block;
+  }
+  return byBlock;
 }

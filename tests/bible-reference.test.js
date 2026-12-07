@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bibleReferences } from "../web/plugins/bible-reference.js";
+import {
+  bibleReferences,
+  bibleReferencesAcrossBlocks,
+} from "../web/plugins/bible-reference.js";
 
 const compact = (text) =>
   bibleReferences(text)
@@ -82,4 +85,86 @@ test("groups inherited passages into one citation but leaves explicit books sepa
     bibleReferences(text).map(({ start, end }) => text.slice(start, end)),
     ["Matt. x. 15; xi. 20-24", "Rom. v. 18, 19"],
   );
+});
+
+test("accepts a trailing colon introducing a quotation while rejecting malformed triple colons (#160)", () => {
+  assert.deepEqual(
+    compact('found in Phil. 2:9-11: “Wherefore also God highly exalted Him…”'),
+    [["Phil. 2:9-11", "Phil", 2, 9, 11]],
+  );
+  assert.deepEqual(compact('John 3:16: “For God so loved the world”'), [
+    ["John 3:16", "John", 3, 16, 16],
+  ]);
+  assert.deepEqual(compact("约翰福音 3:16：「神爱世人」"), [
+    ["约翰福音 3:16", "John", 3, 16, 16],
+  ]);
+  for (const bad of ["Rom. 5:1:2", "Rom. 5:1-2:3", "Rom. 5:1 : 2", "1:20"]) {
+    assert.deepEqual(compact(bad), [], bad);
+  }
+});
+
+test("bridges Bible references split across adjacent prose blocks and skips interstitial footnotes (#160)", () => {
+  const b1 = {
+    id: "pdf-p000380-b00006",
+    type: "paragraph",
+    text: "future blessed resurrection, Rom. 6:4,5,9; 8:11; I Cor.",
+  };
+  const fn = {
+    id: "pdf-p000380-b00007",
+    type: "footnote",
+    text: "1. See also John 3:16.",
+  };
+  const b2 = {
+    id: "pdf-p000381-b00001",
+    type: "paragraph",
+    text: "6:14; 15:20-22; II Cor. 4:10,11,14; Col. 2:12; I Thess. 4:14. (3) It is also connected.",
+  };
+  const byBlock = bibleReferencesAcrossBlocks([b1, fn, b2]);
+
+  const r1 = byBlock.get(b1.id);
+  assert.deepEqual(
+    r1.map((c) => b1.text.slice(c.start, c.end)),
+    ["Rom. 6:4,5,9; 8:11", "I Cor."],
+  );
+  assert.equal(r1[1].text, "I Cor. 6:14; 15:20-22");
+  assert.deepEqual(
+    r1[1].passages.map(({ book, chapter, first, last }) => [book, chapter, first, last]),
+    [
+      ["1Cor", 6, 14, 14],
+      ["1Cor", 15, 20, 22],
+    ],
+  );
+
+  const r2 = byBlock.get(b2.id);
+  assert.deepEqual(
+    r2.map((c) => b2.text.slice(c.start, c.end)),
+    ["6:14; 15:20-22", "II Cor. 4:10,11,14", "Col. 2:12", "I Thess. 4:14"],
+  );
+  assert.equal(r2[0].text, "I Cor. 6:14; 15:20-22");
+  assert.equal(r1[1].group, r2[0].group);
+
+  // Footnote retains its own citation and does not interfere with body bridging.
+  assert.deepEqual(
+    byBlock.get(fn.id).map((c) => fn.text.slice(c.start, c.end)),
+    ["John 3:16"],
+  );
+
+  // Non-citation cross-page prose and headings are unaffected.
+  const plain = bibleReferencesAcrossBlocks([
+    { id: "p1", type: "paragraph", text: "See Rom. 6:4; I Cor." },
+    { id: "h1", type: "heading", text: "CHAPTER TWO" },
+    { id: "p2", type: "paragraph", text: "6:14 begins a new topic." },
+  ]);
+  assert.deepEqual(
+    plain.get("p1").map((c) => c.text),
+    ["Rom. 6:4"],
+  );
+  assert.deepEqual(plain.get("p2"), []);
+
+  const normal = bibleReferencesAcrossBlocks([
+    { id: "a", type: "paragraph", text: "The letter to I Cor." },
+    { id: "b", type: "paragraph", text: "is discussed in the next section." },
+  ]);
+  assert.deepEqual(normal.get("a"), []);
+  assert.deepEqual(normal.get("b"), []);
 });

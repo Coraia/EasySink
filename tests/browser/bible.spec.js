@@ -442,3 +442,36 @@ test("citation hover differs from text selection in every theme and clears on le
     },
   );
 });
+
+test("colon-terminated and cross-block Bible citations highlight both halves and open the full passage (#160)", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    'The classical passage is found in Phil. 2:9-11: “Wherefore also God highly exalted Him.” Also see I Cor.\n\n' +
+      "6:14; 15:20-22; II Cor. 4:10.",
+    async () => {
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            [...(CSS.highlights.get("bible-reference") || [])].map((r) =>
+              r.toString(),
+            ),
+          ),
+        )
+        .toEqual(["Phil. 2:9-11", "I Cor.", "6:14; 15:20-22", "II Cor. 4:10"]);
+
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      const heading = card.getByRole("heading");
+      await clickCitation(page, "Phil. 2:9-11");
+      await expect(heading).toHaveText("腓立比书 2:9–11");
+      await clickCitation(page, "6:14; 15:20-22");
+      await expect(heading).toHaveText("哥林多前书 6:14；15:20–22");
+      // Clicking the paired half on the previous block toggles the same card closed.
+      await clickCitation(page, "I Cor.");
+      await expect(card).toHaveCount(0);
+    },
+  );
+});
