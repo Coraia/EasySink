@@ -280,6 +280,7 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
             "Other terms include ekklesia, metanoia, pneuma, baptizo, diatheke, psuche, pistis, soma, morphe, "
             "ousia, diakonia, dikaiosune, sarx, aletheia, and palingenesia. "
             "Latin expressions include praepositiones distinctionales, communio sanctorum, ex opere operato, "
+            "opera ad extra, opera ad intra, "
             "limbus patrum, pactum salutis, pactum, vocatio, regeneratio, poenitentia, justificatio, "
             "foedus, testamentum, and consummatione saeculi. "
             "Inflections: pisteos, pistei, pistin, sarkos, hamartias, logou, pneumatos."
@@ -325,6 +326,8 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
             ("praepositiones distinctionales", "phrase"),
             ("communio sanctorum", "phrase"),
             ("ex opere operato", "phrase"),
+            ("opera ad extra", "phrase"),
+            ("opera ad intra", "phrase"),
             ("limbus patrum", "phrase"),
             ("pactum salutis", "phrase"),
             ("pactum", "word"),
@@ -369,3 +372,23 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         ("hades", "阴间 / 冥府"),
         ("parousia", "再临 / 降临"),
     }
+
+    # Exact Berkhof p381 sentence (#163): opera ad extra covered by italic span; standalone opera untouched.
+    berkhof = (
+        "And if the resurrection of Christ can be called a work of God, then it follows that the Holy Spirit "
+        "was also operative in it, for all the opera ad extra are works of the triune God, distinct from opera ad intra and opera."
+    )
+    start = berkhof.index("opera ad extra")
+    end = start + len("opera ad extra")
+    berkhof_parsed = parse(berkhof)
+    berkhof_annos = curated_terms.annotations(
+        berkhof_parsed,
+        [{"start": 0, "end": len(berkhof), "inline_styles": [{"start": start, "end": end, "kind": "italic"}]}],
+        [],
+    )
+    assert [(a.surface, a.note, berkhof_parsed.tokens[a.first_token].start, berkhof_parsed.tokens[a.last_token].end)
+            for a in berkhof_annos] == [
+        ("opera ad extra", "向外的作为 / 对受造界的工作", start, end),
+        ("opera ad intra", "向内的作为 / 三一神内在的工作", berkhof.index("opera ad intra"),
+         berkhof.index("opera ad intra") + len("opera ad intra")),
+    ]

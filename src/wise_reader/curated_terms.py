@@ -53,6 +53,8 @@ GLOSSES = {
     "praepositiones distinctionales": "区分性介词",
     "communio sanctorum": "圣徒相通",
     "ex opere operato": "因礼仪本身生效",
+    "opera ad extra": "向外的作为 / 对受造界的工作",
+    "opera ad intra": "向内的作为 / 三一神内在的工作",
     "limbus patrum": "先祖林布 / 古圣徒拘留所",
     "pactum salutis": "救赎之约",
     "pactum": "约 / 盟约",
