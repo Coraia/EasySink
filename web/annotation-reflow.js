@@ -67,7 +67,6 @@ export class AnnotationReflow {
       n.dataset.sourceBlock===anchor.block_id && +n.dataset.sourceStart===anchor.start);
     if (!node || anchor.end!==+node.dataset.sourceEnd || anchor.segments?.length || this.pages.displayPending) return;
     // Mixed object/style runs retain the existing exact-position reservation.
-    if (this.pages.pdfFurniture.size) return;
     if (document.querySelector('#article [data-pdf-object],#article .url-image,#article .pdf-inline-object,#article .pdf-inline-formula,#article .pdf-inline-anchor,#article pre,#article blockquote,#article .list-block,#article .table-row')) return;
     this.anchor={...anchor,end:+node.dataset.sourceEnd}; this.target=rectOf(node.getBoundingClientRect()); this.targetNode=node;
     this.index=this.pages.index; this.count=this.pages.count;
@@ -366,7 +365,9 @@ export class AnnotationReflow {
     const glyphInset=(this.lineHeight-this.target.height)/2;
     const y=Math.max(0,this.target.y-box.y-glyphInset);
     const x=Math.max(0,this.target.x+this.target.width-left);
-    const height=Math.max(this.lineHeight*2,p.height);
+    const bottomFurniture=this.leaves[col]?.querySelector('.reading-prose > .pdf-page-furniture-bottom:last-child');
+    const bottomLimit=bottomFurniture?bottomFurniture.getBoundingClientRect().top-box.y-8:Infinity;
+    const height=Math.max(this.lineHeight*2,Math.min(p.height,bottomLimit>y+this.lineHeight?bottomLimit:p.height));
     const stride=col+1<this.prose.length?this.prose[col+1].x-box.x:this.boxes[col].width;
     const measure=document.createElement('div');
     measure.className='reading-prose annotation-reflow-measure';
@@ -618,8 +619,8 @@ export class AnnotationReflow {
     let slice=performance.now();
     const order=new Map(this.pages.r.doc.blocks.map((b,i)=>[b.id,i]));
     const targetOrder=order.get(this.anchor.block_id),a={...this.anchor};
-    const spacers=[],annotations=[],words=[],hiddenBlocks=[],trims=[];
-    for(const leaf of leaves.slice(0,this.count)) {
+    const spacers=[],annotations=[],words=[],hiddenBlocks=[],hiddenFurniture=[],trims=[];
+    for(const [leafIndex, leaf] of leaves.slice(0,this.count).entries()) {
       const runs=[...sourceRuns(leaf)];
       for(const run of runs) if(order.get(run.block.dataset.block)>targetOrder || run.block.dataset.block===a.block_id && run.start>=a.end) {
         let spacer=run.node.parentElement.closest('.reflow-reservation-text');
@@ -636,11 +637,20 @@ export class AnnotationReflow {
         if(order.get(block.dataset.block)>targetOrder || block.dataset.block===a.block_id && +block.dataset.start>=a.end)hiddenBlocks.push(block);
         else if(block.dataset.block===a.block_id)trims.push(block);
       }
+      if(leafIndex>=this.column) {
+        const targetFrag=this.targetNode?.closest('.source-fragment');
+        for(const furn of leaf.querySelectorAll('.reading-prose > .pdf-page-furniture')) {
+          if(furn.matches('.pdf-page-furniture-bottom:last-child')) continue;
+          const afterTarget=leafIndex>this.column || (targetFrag && Boolean(targetFrag.compareDocumentPosition(furn)&Node.DOCUMENT_POSITION_FOLLOWING));
+          if(afterTarget) hiddenFurniture.push(furn);
+        }
+      }
     }
-    if(!signal.aborted && this.eligible())this.prefixState={doms:leaves.map(leaf=>[...leaf.querySelector('.reading-prose').childNodes]),spacers,annotations,words,hiddenBlocks,trims,anchor:a};
+    if(!signal.aborted && this.eligible())this.prefixState={doms:leaves.map(leaf=>[...leaf.querySelector('.reading-prose').childNodes]),spacers,annotations,words,hiddenBlocks,hiddenFurniture,trims,anchor:a};
   }
   activatePrefix(state) {
     const plan=this.prefixState;if(plan.activated)return;plan.activated=true;
+    for(const furn of plan.hiddenFurniture || []) {furn.style.visibility='hidden';furn.setAttribute('aria-hidden','true');furn.inert=true;}
     for(const spacer of plan.spacers) {spacer.classList.add('annotation-gloss-space','reflow-prefix-space');spacer.setAttribute('aria-hidden','true');}
     const reused=new Set(state.suffixPieces.filter(piece=>piece.word).map(piece=>this.units.get(piece.key)?.node).filter(Boolean));
     for(const node of plan.annotations) {

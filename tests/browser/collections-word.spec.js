@@ -155,14 +155,27 @@ test("a dense PDF with page furniture shows a saved gloss on the open spread", a
   expect(inlineGap).toBeLessThan(10);
   const annotation = page.locator('#article [data-target="beyond"]').filter({has:
     page.locator(`[data-source-block="${source[0]}"][data-source-start="${source[1]}"]`),
-  });
+  }).or(page.locator(`#article [data-target="beyond"][data-source-block="${source[0]}"][data-source-start="${source[1]}"]`));
+  const glossLocator = () => page.locator('#article .gloss:visible');
+  const glossText = () => page.locator("#article").evaluate((article, [block, start]) => {
+    const wordEl = article.querySelector(`[data-source-block="${block}"][data-source-start="${start}"][data-word]`);
+    const host = wordEl?.closest("[data-annotation]") || wordEl;
+    const index = host?.dataset.annotation;
+    if (index === undefined) return "";
+    return [...article.querySelectorAll(`.gloss[data-annotation="${index}"], [data-annotation="${index}"] .gloss`)]
+      .map(node => node.textContent).join("").trim().replace(/^[〈\s]+|[〉\s]+$/g, "");
+  }, source);
   await page.evaluate(source => {
     const article = document.querySelector("#article");
     window.annotationTrace = [];
     const observe = () => {
       const word = article.querySelector(`[data-source-block="${source[0]}"][data-source-start="${source[1]}"][data-word]`);
-      const annotation = word?.closest(".annotation");
-      const state = {className: annotation?.className, gloss: annotation?.querySelector(".gloss")?.textContent};
+      const annotation = word?.closest(".annotation") || word;
+      const index = annotation?.dataset.annotation;
+      const gloss = index !== undefined
+        ? [...article.querySelectorAll(`.gloss[data-annotation="${index}"], [data-annotation="${index}"] .gloss`)].map(n => n.textContent).join("")
+        : "";
+      const state = {className: annotation?.className, gloss};
       if (JSON.stringify(state) !== JSON.stringify(window.annotationTrace.at(-1)?.state))
         window.annotationTrace.push({ms: performance.now(), state});
     };
@@ -180,13 +193,12 @@ test("a dense PDF with page furniture shows a saved gloss on the open spread", a
   expect((await document()).blocks.find(block => block.id === source[0]).fragments)
     .toContainEqual(expect.objectContaining({start: source[1], end: source[2], forced: true, note: state.preference_note}));
   try {
-    await expect(annotation.locator(".gloss")).toBeVisible();
-    await expect(annotation.locator(".gloss")).toContainText(state.preference_note);
+    await expect.poll(glossText).toContain(state.preference_note);
     await expect(annotation).not.toHaveClass(/annotation-pending/);
     expect(await pageIndex(page)).toBe(start);
     expect(await page.locator("#article [data-word]").first().evaluate(node =>
       [node.dataset.sourceBlock, node.dataset.sourceStart])).toEqual(firstWord);
-    expect(await annotation.locator(".gloss").evaluate(gloss => {
+    expect(await glossLocator().first().evaluate(gloss => {
       const ink = node => {
         const range = document.createRange();
         range.selectNodeContents(node);
@@ -205,7 +217,31 @@ test("a dense PDF with page furniture shows a saved gloss on the open spread", a
       contentType: "application/json",
     });
   }
-  await expect(annotation.locator(".gloss")).toBeVisible();
+  await expect.poll(glossText).toContain(state.preference_note);
+
+  // #164: dismissing the gloss on a PDF with page furniture keeps the target word
+  // pinned (#51) while refilling the trailing whitespace via AnnotationReflow.
+  const beforeDismiss = await page.locator(`#article [data-source-block="${source[0]}"][data-source-start="${source[1]}"][data-word]`).boundingBox();
+  await page.locator(`#article [data-source-block="${source[0]}"][data-source-start="${source[1]}"][data-word]`).click();
+  const known = page.locator('[data-usage-action="known"]');
+  await expect(known).toBeEnabled();
+  await known.click();
+  await expect(known).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", {name: "关闭注释", exact: true}).click();
+  await expect(page.locator("#article")).not.toHaveAttribute("data-reflow-phase", /preparing|playing/);
+  await expect.poll(glossText).toBe("");
+  const afterDismiss = await page.evaluate(source => {
+    const target = document.querySelector(`#article [data-source-block="${source[0]}"][data-source-start="${source[1]}"][data-word]`);
+    const next = document.querySelector(`#article [data-source-block="${source[0]}"][data-source-start="${source[2] + 1}"][data-word]`);
+    const t = target?.getBoundingClientRect(), n = next?.getBoundingClientRect();
+    return {
+      x: t?.x, y: t?.y,
+      gap: t && n && Math.abs(t.top - n.top) < 6 ? n.left - t.right : null,
+    };
+  }, source);
+  expect(Math.abs(afterDismiss.x - beforeDismiss.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(afterDismiss.y - beforeDismiss.y)).toBeLessThanOrEqual(2);
+  if (afterDismiss.gap !== null) expect(afterDismiss.gap).toBeLessThan(14);
 });
 
 test("an EPUB blockquote immediately shows a saved gloss without closing the card", async ({ page, request }) => {
