@@ -1,5 +1,6 @@
 """Reviewed source expressions whose gloss is independent of the dictionary."""
 
+import re
 import unicodedata
 from bisect import bisect_right
 
@@ -20,6 +21,7 @@ GLOSSES = {
     "diatheke": "约 / 遗约",
     "psuche": "魂 / 生命",
     "pistis": "信 / 信心",
+    "pisteuein": "相信 / 信靠（不定式）",
     "soma": "身体",
     "morphe": "本质形象 / 形态",
     "charis": "恩典",
@@ -70,12 +72,16 @@ GLOSSES = {
     "exinanitio": "虚己 / 倒空",
     "praepositiones distinctionales": "区分性介词",
     "communio sanctorum": "圣徒相通",
+    "communio fidelium": "信徒相通",
+    "mater fidelium": "信徒之母",
     "ex opere operato": "因礼仪本身生效",
     "opera ad extra": "向外的作为 / 对受造界的工作",
     "opera ad intra": "向内的作为 / 三一神内在的工作",
     "status generis": "类属状态 / 身份地位",
     "status modi": "样式状态 / 存在形态",
+    "fides caritate formata": "由爱成全之信",
     "fides formata": "成形之信 / 由爱成全的信",
+    "fides informis": "未成形之信 / 缺乏爱的信",
     "fides": "信 / 信心",
     "fiducia": "信靠 / 笃信",
     "notitia": "认知 / 真理知识",
@@ -99,10 +105,27 @@ GLOSSES = {
 }
 SOURCE = "curated-term"
 
-# Homographs with common lowercase non-theological English senses (e.g.
-# "company logos"): require either italic evidence or capitalized theological
-# usage ("the Logos") so ordinary lowercase prose is never mis-glossed.
+# Homographs / loanwords with common non-theological English or mythology senses
+# (e.g. "company logos", Greek myth "Hades", business "credo", British "nous").
+# Require italic evidence or theological document context (plus capitalization
+# for "Logos") so ordinary non-theological books are never mis-glossed.
 ITALIC_ONLY = frozenset({"logos"})
+CONTEXT_GATED = frozenset({"logos", "hades", "credo", "nous"})
+_THEOLOGY_SIGNALS = frozenset({
+    "christ", "scripture", "scriptural", "theology", "theological", "dogmatics",
+    "dogmatic", "trinity", "triune", "salvation", "redemption", "covenant",
+    "resurrection", "apostle", "gospel", "testament", "reformed", "ecclesiology",
+    "christology", "soteriology", "eschatology", "church", "bible", "biblical",
+    "kuyper", "bavinck", "berkhof", "calvin", "augustine",
+    "sheol", "parousia", "passio", "communicatio", "ordo", "pactum", "opera",
+    "fides", "communio", "mater", "regnum", "imago", "sola", "gratia", "unio",
+    "praepositiones", "limbus", "consummatio", "pneuma", "psuche", "kenosis",
+    "hamartia", "ekklesia", "charis", "pistis", "pisteuein", "theos", "yahweh",
+    "elohim", "adonai", "qahal", "berith", "edhah", "ruach", "nephesh",
+})
+_BIBLIO_HEAD = re.compile(r"^\s*(?:literature|bibliography|references)\s*:", re.IGNORECASE)
+_PAGE_CITE = re.compile(r"\bpp?\.\s*\d+")
+_FOLLOWING_CITE = re.compile(r"^\s*,\s*(?:pp?\.|vol\.|chap\.)\s*\d", re.IGNORECASE)
 
 _WORD_FORMS = {
     "communicationis": "communicatio",
@@ -187,13 +210,32 @@ def _index_glosses():
     return by_first
 
 
-def _admits_term(term, raw_surface, surface_key, italic_match):
-    if term not in ITALIC_ONLY or surface_key != term:
+def _is_theological_doc(tokens):
+    for token in tokens:
+        key = token.key
+        norm = _WORD_FORMS.get(key, key)
+        if norm in _THEOLOGY_SIGNALS:
+            return True
+        if "-" in key:
+            for part in key.split("-"):
+                if _WORD_FORMS.get(part, part) in _THEOLOGY_SIGNALS:
+                    return True
+    return False
+
+
+def _is_bibliography_block(text):
+    return bool(_BIBLIO_HEAD.match(text)) or len(_PAGE_CITE.findall(text)) >= 3
+
+
+def _admits_term(term, raw_surface, surface_key, italic_match, theology_doc):
+    if term not in CONTEXT_GATED or surface_key != term:
         return True
-    return italic_match or raw_surface[:1].isupper()
+    if term == "logos":
+        return italic_match or (raw_surface[:1].isupper() and theology_doc)
+    return italic_match or theology_doc
 
 
-def _match_hyphenated_compound(head, italic_match):
+def _match_hyphenated_compound(head, italic_match, theology_doc):
     if "-" not in head.key:
         return None
     raw_parts = head.text.split("-")
@@ -206,7 +248,7 @@ def _match_hyphenated_compound(head, italic_match):
         term = _WORD_FORMS.get(part_key, part_key)
         if term not in GLOSSES or " " in term:
             continue
-        if not _admits_term(term, raw_part, part_key, italic_match):
+        if not _admits_term(term, raw_part, part_key, italic_match, theology_doc):
             continue
         matched_terms.append(term)
         note = GLOSSES[term]
@@ -223,7 +265,12 @@ def annotations(doc, blocks, urls):
     if not by_first:
         return []
     tokens = doc.tokens
+    theology_doc = _is_theological_doc(tokens)
     starts = [block["start"] for block in blocks]
+    biblio_blocks = {
+        i for i, b in enumerate(blocks)
+        if _is_bibliography_block(doc.text[b["start"]:b["end"]])
+    }
     matched = []
     for first, head in enumerate(tokens):
         key = head.key
@@ -232,7 +279,7 @@ def annotations(doc, blocks, urls):
         if (not terms and not has_hyphen) or not _word_edge(doc.text, head.start - 1):
             continue
         index = bisect_right(starts, head.start) - 1
-        if index < 0:
+        if index < 0 or index in biblio_blocks:
             continue
         block = blocks[index]
         italic = [span for span in (block.get("inline_styles") or ()) if span["kind"] == "italic"]
@@ -245,6 +292,8 @@ def annotations(doc, blocks, urls):
                 end = tokens[last].end
                 if end > block["end"] or not _word_edge(doc.text, end) or overlaps_url(urls, head.start, end):
                     continue
+                if _FOLLOWING_CITE.match(doc.text[end : min(block["end"], end + 24)]):
+                    continue
                 if any(
                     _WORD_FORMS.get(tokens[i].key, tokens[i].key) != word
                     or not _term_gap(doc.text[tokens[i-1].end:tokens[i].start])
@@ -255,7 +304,7 @@ def annotations(doc, blocks, urls):
                     any(s["start"] <= t.start - offset and t.end - offset <= s["end"] for s in italic)
                     for t in tokens[first:last + 1]
                 )
-                if not _admits_term(term, head.text, key, italic_match):
+                if not _admits_term(term, head.text, key, italic_match, theology_doc):
                     continue
                 kind = Kind.WORD if first == last else Kind.PHRASE
                 matched.append((italic_match, Annotation(
@@ -266,10 +315,12 @@ def annotations(doc, blocks, urls):
             end = head.end
             if end > block["end"] or not _word_edge(doc.text, end) or overlaps_url(urls, head.start, end):
                 continue
+            if _FOLLOWING_CITE.match(doc.text[end : min(block["end"], end + 24)]):
+                continue
             italic_match = any(
                 s["start"] <= head.start - offset and head.end - offset <= s["end"] for s in italic
             )
-            compound = _match_hyphenated_compound(head, italic_match)
+            compound = _match_hyphenated_compound(head, italic_match, theology_doc)
             if compound is not None:
                 lemma, note = compound
                 matched.append((italic_match, Annotation(

@@ -399,7 +399,9 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
                                              "repeat": True, "l1_enabled": False}).is_success
         theology = (
             "Kuyper distinguishes between the status generis and the status modi. "
-            "We also study fides formata, bona fide, regnum gratiae, fiducia, credo, providentia, "
+            "We also study fides formata, fides informis, fides caritate formata, "
+            "communio fidelium, mater fidelium, pisteuein, "
+            "bona fide, regnum gratiae, fiducia, credo, providentia, "
             "theos, metanoeo, bapto, hagios, mesites, presbuteroi, nous, eudokia, "
             "Yahweh, Elohim, Adonai, qahal, berith, and edhah."
         )
@@ -413,6 +415,11 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
             ("status generis", "phrase"),
             ("status modi", "phrase"),
             ("fides formata", "phrase"),
+            ("fides informis", "phrase"),
+            ("fides caritate formata", "phrase"),
+            ("communio fidelium", "phrase"),
+            ("mater fidelium", "phrase"),
+            ("pisteuein", "word"),
             ("bona fide", "phrase"),
             ("regnum gratiae", "phrase"),
             ("fiducia", "word"),
@@ -435,6 +442,23 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         ]:
             assert (term, kind) in by_text, f"missing curated term: {term}"
             assert by_text[(term, kind)]["source"] == "curated-term"
+
+    # Bibliography / citation lines (e.g. "Barth, Credo, pp. 62-94") must not be glossed.
+    bib = "LITERATURE: Bavinck, Geref Dogm. III, pp. 455-469; Barth, Credo, pp. 62-94; Brunner, pp. 303-376."
+    bib_parsed = parse(bib)
+    assert curated_terms.annotations(
+        bib_parsed, [{"start": 0, "end": len(bib), "inline_styles": [{"start": bib.index("Credo"), "end": bib.index("Credo") + 5, "kind": "italic"}]}], []
+    ) == []
+    single_cite = "See Barth, Credo, p. 62 for this discussion of Christ."
+    assert curated_terms.annotations(
+        parse(single_cite), [{"start": 0, "end": len(single_cite), "inline_styles": None}], []
+    ) == []
+
+    # Non-theological prose (mythology / business) does not trigger context-gated loanwords.
+    secular = "Orpheus descended into Hades with common nous, while company logos and a corporate credo define the brand."
+    assert curated_terms.annotations(
+        parse(secular), [{"start": 0, "end": len(secular), "inline_styles": None}], []
+    ) == []
 
     # Exact Berkhof p381 sentence (#163): opera ad extra covered by italic span; standalone opera untouched.
     berkhof = (
