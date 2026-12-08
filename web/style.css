@@ -2846,8 +2846,12 @@ button.caption-pdf-source:focus-visible {
   color: var(--accent);
   text-decoration-color: currentColor;
 }
-body:not(.dev-tools-enabled) [data-pdf-prose-control] {
+body:not(.dev-tools-enabled) [data-pdf-prose-control]:not(.pdf-furniture-control) {
   display: none;
+}
+body:not(.dev-tools-enabled) .pdf-furniture-control {
+  pointer-events: none;
+  cursor: default;
 }
 .caption-end {
   display: flex;

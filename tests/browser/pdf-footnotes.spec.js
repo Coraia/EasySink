@@ -87,6 +87,7 @@ test("PDF footnote rule image is dropped and superscript refs jump to footnote a
   if (captionGeometry.footerLeft !== null) {
     expect(Math.abs(captionGeometry.footerLeft - captionGeometry.footnoteLeft)).toBeLessThanOrEqual(1);
     expect(captionGeometry.footerTop - captionGeometry.footnoteBottom).toBeLessThan(60);
+    await expect(page.locator("#article .pdf-page-furniture-bottom .pdf-furniture-control").first()).toBeVisible();
   }
 
   // Click return pill -> returns to page 0 and hides the pill.
