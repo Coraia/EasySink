@@ -11,30 +11,33 @@ const annotationIdentity = items => JSON.stringify(items.map(item=>[item.block.i
 // The mixed-content fallback keeps the real prefix, not a frozen clone that
 // can only reserve a new note. Its suffix is measured by the existing native
 // page builder and retains code, list, quote and object containers.
-export function captureRetainedWordLayout(pages) {
-  const r=pages.r,a=r.popAnchor,owner=document.querySelector('#article'),pop=r.popElement;
-  if(!owner || !a || a.segments?.length || a.version!==r.doc.version || !pop?.isConnected ||
-    pages.pdfFurniture.size || pages.displayPending || r.search || r.focus.isOpen() ||
+export function captureRetainedWordLayout(pages, fallbackAnchor = null) {
+  const r=pages.r,a=r.popAnchor || fallbackAnchor,owner=document.querySelector('#article'),pop=r.popElement || null;
+  if(!owner || !a || a.segments?.length || a.version!==r.doc.version || (pop && !pop.isConnected) ||
+    pages.displayPending || r.search || r.focus.isOpen() ||
     owner.querySelector('.inline-grammar:not([hidden])') ||
     !owner.querySelector('pre,blockquote,.list-block,[data-pdf-object],.url-image,.pdf-inline-object,.pdf-inline-formula,.table-row')) return null;
   const target=[...owner.querySelectorAll('[data-word]')].find(node=>node.dataset.sourceBlock===a.block_id &&
     +node.dataset.sourceStart===a.start && +node.dataset.sourceEnd===a.end);
   const block=target?.closest('[data-block]');
-  if(!block || block.tagName!=='P' || block.closest('[aria-hidden="true"],.annotation-gloss-space')) return null;
+  if(!block || !(block.tagName==='P' || block.classList.contains('list-block')) || block.closest('[aria-hidden="true"],.annotation-gloss-space')) return null;
   const leaves=[...owner.querySelectorAll('.page-leaf')].slice(0,pages.count),column=leaves.indexOf(target.closest('.page-leaf'));
   if(column<0) return null;
   const order=new Map(r.doc.blocks.map((b,i)=>[b.id,i])),before=item=>
     order.get(item.block.id)<order.get(a.block_id) || item.block.id===a.block_id && item.end<=a.start;
   const targetRect=rect(target.getBoundingClientRect()),prose=leaves.map(leaf=>leaf.querySelector('.reading-prose'));
-  const lineHeight=parseFloat(getComputedStyle(block).lineHeight);
+  const blockCss=getComputedStyle(block);
+  const lineHeight=parseFloat(blockCss.lineHeight);
   if(!targetRect.width || !targetRect.height || !Number.isFinite(lineHeight) || lineHeight<=0 || prose.some(node=>!node)) return null;
+  const blockRect=rect(block.getBoundingClientRect());
+  const contentLeft=blockRect.x+(parseFloat(blockCss.borderLeftWidth)||0)+(parseFloat(blockCss.paddingLeft)||0);
   const prefix=[...owner.querySelectorAll('[data-word]')].filter(node=>{
     const i=order.get(node.dataset.sourceBlock),j=order.get(a.block_id);
     return (i<j || i===j && +node.dataset.sourceEnd<=a.end) && !node.closest('.annotation-gloss-space,[aria-hidden="true"]');
   }).map(node=>({node,rect:rect(node.getBoundingClientRect())}));
   return {r,pages,owner,pop,anchor:{...a},target,block,leaves,column,prose,
     proseRects:prose.map(node=>rect(node.getBoundingClientRect())),leafRects:leaves.map(node=>rect(node.getBoundingClientRect())),
-    targetRect,blockRect:rect(block.getBoundingClientRect()),lineHeight,prefix,
+    targetRect,blockRect,contentLeft,lineHeight,prefix,
     sourceIdentity:pages.sourceIdentity,geometryEpoch:pages.geometryEpoch,navigation:pages.navigation,
     before,beforeIdentity:annotationIdentity(pages.activeAnnotations.filter(before)),
     annotationIdentity:annotationIdentity(pages.activeAnnotations),position:{...pages.position()}};
@@ -155,13 +158,16 @@ async function nativeRetainedSuffix(pages, request, valid) {
     glyphStart:0,text:`〈${focused.note}〉`}]:[];
   const inset=(request.lineHeight-request.targetRect.height)/2;
   const lineTop=request.targetRect.y-inset;
-  const indent=request.targetRect.x+request.targetRect.width-request.blockRect.x;
+  const indent=Math.max(0,request.targetRect.x+request.targetRect.width-request.contentLeft);
   let cursor={block_id:a.block_id,start:a.end},carry=note,representedNote=!focused;
   const result=[];
   for(let column=request.column;column<pages.count && cursor;column++) {
     if(!valid()) return null;
     const first=column===request.column,top=first?lineTop:request.proseRects[column].y;
-    const available=pages.height-(top-request.proseRects[column].y);
+    const pinnedBottom=first?request.leaves[column]?.querySelector('.reading-prose > .pdf-page-furniture-bottom:last-child'):null;
+    const bottomLimit=pinnedBottom?pinnedBottom.getBoundingClientRect().top-top-8:Infinity;
+    const fullAvailable=pages.height-(top-request.proseRects[column].y);
+    const available=Math.max(request.lineHeight*2,Math.min(fullAvailable,bottomLimit>request.lineHeight?bottomLimit:fullAvailable));
     const measure=pages.measure.cloneNode(false),packet=Object.create(Object.getPrototypeOf(pages));
     pages.measure.parentElement.append(measure);
     Object.assign(packet,{r:pages.r,blocks:pages.blocks,fragments:pages.fragments,urlRanges:pages.urlRanges,
@@ -182,7 +188,8 @@ async function nativeRetainedSuffix(pages, request, valid) {
           if(first) {
             const seed=document.createElement('span');
             seed.style.cssText=`display:inline-block;width:${indent}px;height:0;vertical-align:baseline;`;
-            block.prepend(seed);block.style.minHeight=`${request.lineHeight}px`;
+            block.prepend(seed);block.style.minHeight=`${request.lineHeight}px`;block.style.marginTop='0';
+            if(block.classList.contains('list-block')) block.classList.add('list-block-continuation');
           }
           if(focused) for(const continuation of block.querySelectorAll('[data-kind="continuation"]'))
             continuation.dataset.annotation=pages.r.annotations.indexOf(focused);
@@ -219,7 +226,13 @@ async function nativeRetainedSuffix(pages, request, valid) {
       const native=document.createElement('div');native.className='reading-prose';native.dataset.retainedNativeSuffix='true';
       Object.assign(native.style,{position:'absolute',left:`${prose.x-box.x-leaf.clientLeft}px`,
         top:`${top-box.y-leaf.clientTop}px`,width:`${prose.width}px`});
-      native.innerHTML=packet.fragmentsMarkup(parts);host.append(native);document.querySelector('.reader').append(host);
+      native.innerHTML=packet.fragmentsMarkup(parts);
+      if(pinnedBottom) {
+        const pinnedPage=pinnedBottom.dataset.pdfFurniturePage;
+        for(const dup of native.querySelectorAll('.pdf-page-furniture-bottom'))
+          if(!pinnedPage || dup.dataset.pdfFurniturePage===pinnedPage) dup.remove();
+      }
+      host.append(native);document.querySelector('.reader').append(host);
       const images=[...native.querySelectorAll('img')];
       if(images.length) {
         let timer;
@@ -304,6 +317,11 @@ function commitRetainedSuffix(pages, request, state) {
     for(const following of [...prose.querySelectorAll('.source-fragment')]) {
       if(!following.contains(target) && (target.compareDocumentPosition(following)&Node.DOCUMENT_POSITION_FOLLOWING)) detach(following);
     }
+    const targetFrag=target.closest('.source-fragment');
+    for(const furn of [...prose.querySelectorAll(':scope > .pdf-page-furniture')]) {
+      if(furn.matches('.pdf-page-furniture-bottom:last-child')) continue;
+      if(targetFrag && (targetFrag.compareDocumentPosition(furn)&Node.DOCUMENT_POSITION_FOLLOWING)) detach(furn);
+    }
     for(const container of [...prose.querySelectorAll('[data-retained-native-suffix]')]) {
       if(!container.contains(target) && !container.querySelector('.source-fragment')) detach(container);
     }
@@ -311,9 +329,12 @@ function commitRetainedSuffix(pages, request, state) {
       for(const child of [...request.prose[column].childNodes]) detach(child);
     }
     for(const column of state.columns) if(column.container) {
-      const leaf=request.leaves[column.column];
+      const leaf=request.leaves[column.column],targetProse=request.prose[column.column];
       save(leaf);leaf.style.position='relative';
-      request.prose[column.column].append(column.container);added.push(column.container);
+      const bottom=targetProse.querySelector(':scope > .pdf-page-furniture-bottom:last-child');
+      if(bottom) targetProse.insertBefore(column.container,bottom);
+      else targetProse.append(column.container);
+      added.push(column.container);
     }
     const binding=target.closest('[data-annotation],[data-annotation-slot]') || target;
     save(binding);save(target);

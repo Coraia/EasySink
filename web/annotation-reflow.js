@@ -731,7 +731,9 @@ export class AnnotationReflow {
       leaf.classList.add('annotation-reflow-leaf');
       leaf.dataset.reflowTextLeft=this.textBox.x-this.boxes[this.column].x;leaf.dataset.reflowTextWidth=this.textBox.width;
       const prose=leaf.querySelector('.reading-prose'),prefix=this.prefixState.doms[page];
-      const children=[...prefix,...state.doms[page]],keep=new Set(children);
+      const bottom=prefix.at(-1)?.matches?.('.pdf-page-furniture-bottom')?prefix.at(-1):null;
+      const children=bottom?[...prefix.slice(0,-1),...state.doms[page],bottom]:[...prefix,...state.doms[page]];
+      const keep=new Set(children);
       for(const node of [...prose.childNodes]) if(!keep.has(node)) node.remove();
       let cursor=prose.firstChild;
       for(const node of children) {
@@ -898,7 +900,9 @@ export class AnnotationReflow {
     const original=state.context.leaves[page],leaf=original.cloneNode(false);
     leaf.append(original.querySelector('.leaf-heading').cloneNode(true));
     const prose=original.querySelector('.reading-prose').cloneNode(false);
-    for(const node of [...state.context.prefixDOM[page],...state.doms[page]]) prose.append(node.cloneNode(true));
+    const prefix=state.context.prefixDOM[page],bottom=prefix.at(-1)?.matches?.('.pdf-page-furniture-bottom')?prefix.at(-1):null;
+    const nodes=bottom?[...prefix.slice(0,-1),...state.doms[page],bottom]:[...prefix,...state.doms[page]];
+    for(const node of nodes) prose.append(node.cloneNode(true));
     leaf.append(prose);
     const anchor=state.context.anchor;
     const target=[...leaf.querySelectorAll('[data-word]')].find(node=>node.dataset.sourceBlock===anchor.block_id && +node.dataset.sourceStart===anchor.start);

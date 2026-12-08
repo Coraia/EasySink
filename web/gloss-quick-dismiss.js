@@ -168,8 +168,11 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
               firstSingle.start,
               firstSingle.end,
             );
-            if (focusAnchor) reader.pages?.wordReflow?.focus(focusAnchor);
-            else reader.pages?.wordReflow?.dispose();
+            if (focusAnchor) {
+              reader.pages?.wordReflow?.focus(focusAnchor);
+              if (reader.pages && !reader.pages.wordReflow?.eligible())
+                reader.pages.pendingRetainedAnchor = focusAnchor;
+            } else reader.pages?.wordReflow?.dispose();
           } else {
             reader.pages?.wordReflow?.dispose();
           }

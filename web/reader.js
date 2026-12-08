@@ -305,8 +305,10 @@ export class Reader {
     const displaced = preserveLayout && cardAnchor && !this.pages.displayPending &&
       this.pages.validAnchor(position) && this.pages.spreadFor(position) !== this.pages.index &&
       !this.isAnchorVisible(position);
+    const retainedAnchor = this.pages.pendingRetainedAnchor || null;
+    this.pages.pendingRetainedAnchor = null;
     const liveReflow = preserveLayout && !displaced && this.pages.wordReflow.eligible();
-    const retained = preserveLayout && !displaced && !liveReflow ? captureRetainedWordLayout(this.pages) : null;
+    const retained = preserveLayout && !displaced && !liveReflow ? captureRetainedWordLayout(this.pages, retainedAnchor) : null;
     const layout = preserveLayout && !displaced && !liveReflow && !retained
       ? captureAnnotationLayout(this.pages) || this.pages.annotationLayout
       : null;

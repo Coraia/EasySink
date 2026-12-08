@@ -3473,6 +3473,10 @@ dialog.reader-ending {
   left: 0;
   color: var(--accent);
 }
+#article .list-block-continuation:before,
+.reading-prose .list-block-continuation:before {
+  content: none;
+}
 
 .page-leaf .source-fragment {
   position: relative;

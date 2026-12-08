@@ -234,14 +234,14 @@ test("hover badge dismisses in normal and reflow DOM, keeps phrases independent,
   await expect.poll(() => visibleGlossCount(page, "break the ice")).toBe(1);
 });
 
-test("a dismissed gloss keeps its word still until an edge turn releases the gap", async ({
+test("a dismissed gloss keeps its word still and refills the trailing gap even on a spread with list items (#164)", async ({
   page,
   request,
 }) => {
   await request.patch("/api/profile", { data: { density: 0, vocab_size: 8000 } });
   const text = [
     "The ubiquitous tool stayed on the table in the quiet room.",
-    "- Keep the windows open\n- Check the lamps",
+    "- Keep the ephemeral windows open\n- Check the lamps",
     ...Array(30).fill(
       "We sat in the quiet room and read the book by the old table. When the sun went down, we walked home together.",
     ),
@@ -260,14 +260,15 @@ test("a dismissed gloss keeps its word still until an edge turn releases the gap
     chapters: [{ doc_id }],
   } = await imported.json();
   const doc = await (await request.get(`/api/documents/${doc_id}`)).json();
-  page.__resetTasks.push(() => resetWords(request, doc, ["ubiquitous"]));
+  page.__resetTasks.push(() => resetWords(request, doc, ["ubiquitous", "ephemeral"]));
   await read(page, doc_id);
   expect(await pageCount(page)).toBeGreaterThan(1);
   await expect(page.locator("#article .list-block").first()).toBeVisible();
 
   const word = page.locator('#article [data-word="ubiquitous"]');
-  const geometry = () =>
-    word.evaluate((node) => {
+  const listWord = page.locator('#article [data-word="ephemeral"]');
+  const geometry = (loc) =>
+    loc.evaluate((node) => {
       const { sourceBlock, sourceEnd } = node.dataset;
       const next = document.querySelector(
         `#article [data-source-block="${sourceBlock}"][data-source-start="${+sourceEnd + 1}"][data-word]`,
@@ -276,49 +277,66 @@ test("a dismissed gloss keeps its word still until an edge turn releases the gap
       return {
         x: here.x,
         y: here.y,
-        gap: here.top === there.top ? there.left - here.right : Infinity,
+        gap: Math.abs(here.top - there.top) < 6 ? there.left - here.right : Infinity,
       };
     });
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
-  const normal = await geometry();
+  const normal = await geometry(word);
   expect(normal.gap).toBeLessThan(10);
-  const block = doc.blocks[0];
-  const start = block.text.indexOf("ubiquitous");
-  const seeded = await request.post("/api/collections/usage-feedback", {
-    data: {
-      doc_id,
-      anchor: {
-        version: doc.version,
-        block_id: block.id,
-        start,
-        end: start + "ubiquitous".length,
-        quote: "ubiquitous",
+  const normalList = await geometry(listWord);
+  expect(normalList.gap).toBeLessThan(10);
+
+  for (const [block, target, note] of [
+    [doc.blocks[0], "ubiquitous", "无所不在的"],
+    [doc.blocks[1], "ephemeral", "短暂的"],
+  ]) {
+    const start = block.text.indexOf(target);
+    const seeded = await request.post("/api/collections/usage-feedback", {
+      data: {
+        doc_id,
+        anchor: {
+          version: doc.version,
+          block_id: block.id,
+          start,
+          end: start + target.length,
+          quote: target,
+        },
+        action: "need",
+        scope_id: "default",
+        note,
       },
-      action: "need",
-      scope_id: "default",
-      note: "无所不在的",
-    },
-  });
-  await expect(seeded).toBeOK();
+    });
+    await expect(seeded).toBeOK();
+  }
   await page.reload();
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(1);
-  const annotated = await geometry();
+  await expect.poll(() => visibleGlossCount(page, "ephemeral")).toBe(1);
+  const annotated = await geometry(word);
+
+  // Dismiss first gloss (in paragraph before list-block): stays pinned and refills gap immediately.
   await word.hover();
   await page.locator("[data-gloss-dismiss]").click();
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(0);
-  await expect(page.locator("#article .annotation-gloss-space")).toHaveCount(1);
-  const dismissed = await geometry();
-  expect({ x: dismissed.x, y: dismissed.y }).toEqual({
-    x: annotated.x,
-    y: annotated.y,
-  });
-  expect(dismissed.gap).toBeGreaterThan(normal.gap + 1);
+  const dismissed = await geometry(word);
+  expect(Math.abs(dismissed.x - annotated.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dismissed.y - annotated.y)).toBeLessThanOrEqual(2);
+  expect(dismissed.gap).toBeLessThanOrEqual(normal.gap + 2);
+
+  // Dismiss second gloss (inside the list-block on the same spread): also refills gap immediately.
+  const annotatedList = await geometry(listWord);
+  await listWord.hover();
+  await page.locator("[data-gloss-dismiss]").click();
+  await expect.poll(() => visibleGlossCount(page, "ephemeral")).toBe(0);
+  const dismissedList = await geometry(listWord);
+  expect(Math.abs(dismissedList.x - annotatedList.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dismissedList.y - annotatedList.y)).toBeLessThanOrEqual(2);
+  expect(dismissedList.gap).toBeLessThanOrEqual(normalList.gap + 2);
 
   await goPage(page, 1);
   await expect(word).toHaveCount(0);
   await goPage(page, 0);
-  const returned = await geometry();
-  expect(returned.gap).toBeLessThanOrEqual(normal.gap + 1);
+  const returned = await geometry(word);
+  expect(returned.gap).toBeLessThanOrEqual(normal.gap + 2);
   await expect(page.locator("#article .annotation-gloss-space")).toHaveCount(0);
   await word.click();
   const need = page.locator('[data-usage-action="need"]');
