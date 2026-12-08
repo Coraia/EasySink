@@ -3341,8 +3341,13 @@ dialog.reader-ending {
 }
 .paged-reader .reading-columns.has-translation {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr);
+  grid-template-columns: 50% minmax(280px, 1fr);
   gap: 22px;
+}
+@media (min-width: 1101px) {
+  .paged-reader .has-translation .reading-spread .page-leaf {
+    padding-inline: 24px;
+  }
 }
 .paged-reader #translation-pane {
   min-height: 0;
@@ -4224,13 +4229,14 @@ dialog.ai-reading-dialog[open] {
 .annotation-reflow-leaf { position:relative;overflow:hidden; }
 .reflow-piece { position:absolute;display:inline-block!important;white-space:pre!important;margin:0!important;padding:0!important;border:0!important;line-height:normal!important;pointer-events:auto; }
 .reflow-note-piece { user-select:none; }
-.reflow-moving { color:transparent!important;text-shadow:none!important; }
+.reflow-moving { color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important; }
 .annotation-reflow-ghosts { position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2; }
 .reflow-motion-group { position:absolute;will-change:transform,opacity;contain:layout style;pointer-events:none; }
 .annotation-reflow-ghosts .reflow-piece { pointer-events:none;user-select:none; }
 .reflow-prefix-space { font:inherit!important;letter-spacing:inherit!important;padding:0!important;user-select:none; }
 .reflow-prefix-space::before,.reflow-prefix-space::after { content:none!important; }
-.reflow-target-annotated { text-decoration:underline dotted var(--gloss);text-underline-offset:.22em; }
+.reflow-target-annotated,
+.reflow-annotated { text-decoration:underline dotted var(--gloss);text-underline-offset:.22em; }
 .paged-reader .annotation-pop { contain:layout style;isolation:isolate;transform:translateZ(0); }
 .annotation-reflow-measure { contain:layout style; }
 .reflow-reservation-text { font:inherit;letter-spacing:inherit;line-height:inherit;padding:0; }

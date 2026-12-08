@@ -332,3 +332,92 @@ test("switching back to a two-page spread keeps the same visible source start", 
   await expect(reader).toHaveAttribute("data-page-layout", "double");
   await expect.poll(start).toEqual(previous);
 });
+
+test("two-page selection translation keeps leaf geometry stable and returns to the selected sentence on close", async ({page, request}) => {
+  await configure(request, "e2e-model");
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.addInitScript(() => localStorage.setItem("wr2:page-layout", JSON.stringify("double")));
+  const paragraphs = Array.from({length: 20}, (_, i) =>
+    `Section${i + 1} Alpha${i + 1} ${sentence} Beta${i + 1} ${sentence} Gamma${i + 1} ${sentence}`);
+  const doc = await sample(request, paragraphs.join("\n\n"));
+  await read(page, doc.id);
+  const reader = page.locator(".reader");
+  await expect(reader).toHaveAttribute("data-page-layout", "double");
+  await expect(reader).toHaveAttribute("data-pagination-ready", "true");
+
+  // Select a word/phrase in the middle of the LEFT leaf (paragraph 3).
+  const targetWord = async (leafIdx) => page.evaluate((idx) => {
+    const leaf = document.querySelectorAll("#article .page-leaf")[idx];
+    const words = [...leaf.querySelectorAll("[data-word]")];
+    const pick = words[Math.floor(words.length / 2)];
+    const r = pick.getBoundingClientRect();
+    return {
+      block: pick.dataset.sourceBlock,
+      start: +pick.dataset.sourceStart,
+      end: +pick.dataset.sourceEnd,
+      x: r.x, y: r.y, width: r.width, height: r.height,
+    };
+  }, leafIdx);
+
+  const selectWord = async (spec) => {
+    await page.evaluate((s) => {
+      const node = document.querySelector(
+        `#article [data-source-block="${s.block}"][data-source-start="${s.start}"][data-word]`,
+      );
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      node.dispatchEvent(new PointerEvent("pointerup", {bubbles: true}));
+      document.dispatchEvent(new Event("selectionchange"));
+    }, spec);
+    await expect(page.locator("#reading-selection")).toBeVisible();
+  };
+
+  const wordBox = (spec) => page.evaluate((s) => {
+    const node = document.querySelector(
+      `#article [data-source-block="${s.block}"][data-source-start="${s.start}"][data-word]`,
+    );
+    if (!node) return null;
+    const r = node.getBoundingClientRect();
+    return {x: r.x, y: r.y, width: r.width, height: r.height};
+  }, spec);
+
+  // Case 1: sentence on the LEFT leaf stays at the exact same (x, y) on open & close.
+  const leftTarget = await targetWord(0);
+  await selectWord(leftTarget);
+  await page.locator('[data-selection-action="translation"]').click();
+  await expect(page.locator("[data-selection-translation]")).toContainText("回到选区");
+  await expect(reader).toHaveAttribute("data-page-layout", "single");
+  const duringLeft = await wordBox(leftTarget);
+  expect(duringLeft).not.toBeNull();
+  expect(Math.abs(duringLeft.x - leftTarget.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(duringLeft.y - leftTarget.y)).toBeLessThanOrEqual(2);
+
+  await page.getByRole("button", {name: "收起对照译文"}).click();
+  await expect(page.locator("#translation-pane")).toBeHidden();
+  await expect(reader).toHaveAttribute("data-page-layout", "double");
+  const afterLeft = await wordBox(leftTarget);
+  expect(afterLeft).not.toBeNull();
+  expect(Math.abs(afterLeft.x - leftTarget.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(afterLeft.y - leftTarget.y)).toBeLessThanOrEqual(2);
+
+  // Case 2: sentence on the RIGHT leaf keeps the exact same y when shown on left,
+  // and returns to the exact same (x, y) on the right leaf when closed.
+  const rightTarget = await targetWord(1);
+  await selectWord(rightTarget);
+  await page.locator('[data-selection-action="translation"]').click();
+  await expect(page.locator("[data-selection-translation]")).toContainText("回到选区");
+  const duringRight = await wordBox(rightTarget);
+  expect(duringRight).not.toBeNull();
+  expect(Math.abs(duringRight.y - rightTarget.y)).toBeLessThanOrEqual(2);
+
+  await page.getByRole("button", {name: "收起对照译文"}).click();
+  await expect(page.locator("#translation-pane")).toBeHidden();
+  await expect(reader).toHaveAttribute("data-page-layout", "double");
+  const afterRight = await wordBox(rightTarget);
+  expect(afterRight).not.toBeNull();
+  expect(Math.abs(afterRight.x - rightTarget.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(afterRight.y - rightTarget.y)).toBeLessThanOrEqual(2);
+});

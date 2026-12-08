@@ -503,3 +503,59 @@ test("single-word known defaults to whole-word scope while keeping dictionary ph
   await expect(phrase).toContainText("break the ice");
   await expect(page.locator('#article .annotation[data-target="ice"]')).toHaveCount(0);
 });
+
+test("dismissing one gloss preserves dotted underlines on other remaining annotations on the page", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/profile", { data: { density: 15, vocab_size: 1000, l1_enabled: false, repeat: true } });
+  const filler = "the old man sat by the open door and read the book in the quiet room for a long time ";
+  const doc = await (await request.post("/api/documents", {
+    data: {
+      title: "Reflow underline preservation",
+      text: `It was a ubiquitous sight while ${filler}and then an ephemeral note appeared as ${filler}at the end of the day.`,
+    },
+  })).json();
+  await read(page, doc.id);
+  await expect(page.locator('#article .annotation[data-target="ubiquitous"]')).toHaveCount(1);
+  await expect(page.locator('#article .annotation[data-target="ephemeral"]')).toHaveCount(1);
+
+  await page.locator('#article [data-word="ubiquitous"]').click();
+  const known = page.getByRole("button", {
+    name: "认识：后续该词或短语不再自动标注",
+    exact: true,
+  });
+  await expect(known).toBeEnabled();
+  await known.click();
+  await expect(page.locator("[data-usage-status]")).toHaveText("已认识 · 全书生效");
+  await page.getByRole("button", { name: "关闭注释", exact: true }).click();
+  await expect(page.locator("#article")).not.toHaveAttribute("data-reflow-phase", /preparing|playing/);
+
+  const underlineState = () => page.evaluate(() => {
+    const word = document.querySelector('#article [data-word="ephemeral"]');
+    if (!word) return null;
+    const key = word.dataset.reflowKey;
+    const ghost = key ? document.querySelector(`#article .annotation-reflow-ghosts [data-reflow-visual="${CSS.escape(key)}"]`) : null;
+    const visible = ghost && word.classList.contains("reflow-moving") ? ghost : word;
+    const css = getComputedStyle(visible);
+    const hasDottedBorder = css.borderBottomStyle === "dotted" && parseFloat(css.borderBottomWidth) > 0;
+    const hasDottedTextDeco = css.textDecorationLine.includes("underline") && css.textDecorationStyle === "dotted";
+    return {
+      isGhost: visible === ghost,
+      hasUnderline: hasDottedBorder || hasDottedTextDeco,
+      borderBottomStyle: css.borderBottomStyle,
+      textDecorationLine: css.textDecorationLine,
+      textDecorationStyle: css.textDecorationStyle,
+    };
+  });
+
+  await expect.poll(async () => (await underlineState())?.hasUnderline).toBe(true);
+
+  // Triggering pointerdown on the article clears settled ghosts (finish()); the
+  // underlying reflowed DOM node must still show its dotted underline.
+  await page.locator("#article").click({ position: { x: 120, y: 360 } });
+  await expect.poll(async () => {
+    const s = await underlineState();
+    return Boolean(s && !s.isGhost && s.hasUnderline);
+  }).toBe(true);
+});

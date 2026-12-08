@@ -171,6 +171,7 @@ export function install(ctx) {
       }
       // Capture actual selected ink before the pane changes the paper geometry.
       // The spread's reading start can belong to a different, unselected passage.
+      const wasHidden = shell.hidden;
       const view = r.captureView({within: value.anchor});
       const anchor = view.visibleAnchor ||
         (r.sourceParts(view.readingAnchor) ? view.readingAnchor : null);
@@ -179,10 +180,16 @@ export function install(ctx) {
       r.cancelHighlight();
       result = value;
       paint();
-      const request = begin("layout");
-      const landing = r.pages.reflow(anchor || undefined);
-      request.epoch = r.pages.layoutEpoch;
-      void preserveView(request, anchor, landing);
+      if (wasHidden !== shell.hidden || r.pages.geometryIdentity !== r.pages.geometrySignature()) {
+        const request = begin("layout");
+        const landing = r.pages.reflow(anchor || undefined);
+        request.epoch = r.pages.layoutEpoch;
+        void preserveView(request, anchor, landing);
+      } else {
+        r.paintSelection();
+        r.positionSelection();
+        r.status("对照译文已就位。");
+      }
     };
     const translate = async (anchor, options) => {
       cancelNavigation();
@@ -278,9 +285,12 @@ export function install(ctx) {
       else void request.run();
     };
     r.scope.on(closeControl, "click", () => {
-      const view = r.captureView();
+      const focusAnchor = canonicalSelection(r.selection) || canonicalSelection(result?.anchor);
+      const focusedView = focusAnchor ? r.captureView({within: focusAnchor}) : null;
+      const view = focusedView?.visibleAnchor ? focusedView : r.captureView();
       const anchor = view.visibleAnchor ||
         (r.sourceParts(view.readingAnchor) ? view.readingAnchor : null);
+      const wasHidden = shell.hidden;
       cancelOpen();
       cancelNavigation();
       highlight(null);
@@ -288,10 +298,15 @@ export function install(ctx) {
       syncPane();
       locked = null;
       syncCloseControl();
-      const request = begin("layout", true);
-      const landing = r.pages.reflow(anchor || undefined);
-      request.epoch = r.pages.layoutEpoch;
-      void preserveView(request, anchor, landing);
+      if (wasHidden !== shell.hidden || r.pages.geometryIdentity !== r.pages.geometrySignature()) {
+        const request = begin("layout", true);
+        const landing = r.pages.reflow(anchor || undefined);
+        request.epoch = r.pages.layoutEpoch;
+        void preserveView(request, anchor, landing);
+      } else {
+        r.paintSelection();
+        r.positionSelection();
+      }
     });
     r.scope.on(pane, "pointerover", (ev) => {
       const b = ev.target.closest("[data-pair]");

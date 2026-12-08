@@ -122,11 +122,12 @@ export class AnnotationReflow {
         const previous=pieces.at(-1)?.r;
         const r=m.rect || (previous?{...previous,x:previous.x+previous.width,width:0}:{...rectOf(run.node.parentElement.getBoundingClientRect()),width:0});
         const parent=run.node.parentElement, word=parent.closest('[data-word]');
+        const annotated=Boolean(parent.closest('.annotation, .reflow-target-annotated, .reflow-annotated'));
         pieces.push({key:inkKey(run.block.dataset.block,run.start+m.index,run.start+m.index+m.text.length),
           block:run.block.dataset.block,start:run.start+m.index,end:run.start+m.index+m.text.length,
           order:order.get(run.block.dataset.block),text:m.text,r:rectOf(r),style:cssText(getComputedStyle(parent)),
           word:word?.dataset.word,wordStart:word?+word.dataset.sourceStart:null,wordEnd:word?+word.dataset.sourceEnd:null,
-          page:this.leaves.indexOf(run.block.closest('.page-leaf'))});
+          annotated,page:this.leaves.indexOf(run.block.closest('.page-leaf'))});
       }
     }
     const canvas=document.createElement('canvas'),context=canvas.getContext('2d');
@@ -573,6 +574,10 @@ export class AnnotationReflow {
             if(item.word) {node.dataset.target=annotations[index].target;node.dataset.kind=annotations[index].kind;}
             if(item.word) node.classList.add('annotation');
           }
+          if(shown && !item.gloss) {
+            item.annotated=true;
+            node.classList.add('reflow-annotated');
+          }
           node.textContent=item.text;
           Object.assign(node.style,{...item.style,left:'0px',top:'0px'});
           // Collapsed spaces still own source offsets, but no painted width.
@@ -800,7 +805,7 @@ export class AnnotationReflow {
     };
     for(const item of state.suffixPieces.filter(n=>n.page<this.count)) {
       const a=old.get(item.key), b=item.r;
-      if(a && Math.abs(a.r.x-b.x)<.05 && Math.abs(a.r.y-b.y)<.05 && a.text===item.text) {old.delete(item.key);continue;}
+      if(a && Math.abs(a.r.x-b.x)<.05 && Math.abs(a.r.y-b.y)<.05 && a.text===item.text && Boolean(a.annotated)===Boolean(item.annotated)) {old.delete(item.key);continue;}
       const delta=value=>Math.round(value*20)/20;
       const transform=a?`translate(${delta(a.r.x-b.x)}px,${delta(a.r.y-b.y)}px)`:'none';
       const slide=a && !item.gloss && a.page===item.page && (Math.abs(a.r.y-b.y)<2 || Math.abs(a.r.x-b.x)<.1);
@@ -820,7 +825,7 @@ export class AnnotationReflow {
       const node=document.createElement('div');node.className='reflow-motion-group';
       Object.assign(node.style,{left:`${x-box.x}px`,top:`${y-box.y}px`,width:`${right-x}px`,height:`${bottom-y}px`});
       for(const {item,rect} of group.items) {
-        const copy=document.createElement('span');copy.className='reflow-piece';copy.textContent=item.text;
+        const copy=document.createElement('span');copy.className=item.annotated && !item.gloss ? 'reflow-piece reflow-annotated' : 'reflow-piece';copy.textContent=item.text;
         copy.dataset.reflowVisual=item.key;
         if(item.gloss && item.annotationIndex!==undefined) copy.dataset.reflowAnnotation=item.annotationIndex;
         Object.assign(copy.style,{...item.style,color:item.gloss?"var(--gloss)":item.style.color===this.inkColor?"var(--ink)":item.style.color,left:`${rect.x-x}px`,top:`${rect.y-y}px`,width:`${rect.width}px`,height:`${rect.height}px`});node.append(copy);

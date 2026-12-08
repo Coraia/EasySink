@@ -170,6 +170,13 @@ export class ReadingPages {
       css.letterSpacing, css.wordSpacing, css.fontKerning, css.fontFeatureSettings,
       local.get("page-layout", "auto"), $("#translation-pane").hidden]);
   }
+  leafMetricsSignature() {
+    const article = $("#article"), prose = article.querySelector(".reading-prose") || article;
+    const css = getComputedStyle(prose);
+    return JSON.stringify([Math.round(this.width * 2), Math.round(this.height * 2), this.measure.style.width,
+      css.fontFamily, css.fontSize, css.fontWeight, css.fontStyle, css.lineHeight,
+      css.letterSpacing, css.wordSpacing, css.fontKerning, css.fontFeatureSettings]);
+  }
   layout() {
     const article = $("#article"),
       box = $(".reading-columns").getBoundingClientRect();
@@ -1083,8 +1090,21 @@ export class ReadingPages {
     this.wake();
     if (this.animating || this.preview || this.painter.scene) this.finishAnimation();
     // Explicit size/layout changes release word-action layout reservations.
+    const priorMetrics = this.leafMetricsIdentity;
+    const canReusePages =
+      !keepDOM &&
+      this.complete &&
+      !this.canonicalDirty &&
+      !this.annotationLayout &&
+      !this.presentedView &&
+      this.pages.length > 0 &&
+      this.canonicalSourceIdentity === this.sourceIdentity &&
+      this.canonicalAnnotationIdentity === this.annotationIdentity;
     this.layout();
     const geometry = this.geometrySignature();
+    const metrics = this.leafMetricsSignature();
+    this.leafMetricsIdentity = metrics;
+    const reusePages = canReusePages && priorMetrics !== undefined && metrics === priorMetrics;
     if (this.geometryIdentity !== undefined && geometry !== this.geometryIdentity) {
       this.annotationLayout = null;
       this.geometryEpoch = (this.geometryEpoch || 0) + 1;
@@ -1096,6 +1116,29 @@ export class ReadingPages {
     if (keepDOM) this.painter.pauseWarm();
     else this.painter.invalidate();
     this.geometryIdentity = geometry;
+    let landing;
+    if (reusePages) {
+      this.displayPending = false;
+      this.complete = true;
+      $(".reader").dataset.paginationReady = "true";
+      this.resolveFlow?.(true);
+      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':alignment, keepVisible, signal});
+      if(geometryIntent && this.geometryRestore===geometryIntent) geometryIntent.navigation=this.navigation;
+      Promise.all([this.flowReady, landing]).then(([complete, landed]) => {
+        if (epoch !== this.layoutEpoch || generation !== this.generation) return;
+        this.layoutComplete = Boolean(complete && (landed || this.currentLayoutLanding()));
+        if(this.layoutComplete && geometryIntent && this.geometryRestore===geometryIntent) this.geometryRestore=null;
+        if (this.layoutComplete) {
+          this.painter.warm();
+          this.warmRanges();
+          this.markStable();
+        } else for (const finish of [...(this.stableWaiters || [])]) finish(false);
+      }).catch(() => {
+        if (epoch === this.layoutEpoch)
+          for (const finish of [...(this.stableWaiters || [])]) finish(false);
+      });
+      return landing;
+    }
     // Keep the currently visible source during font/density/column changes.
     // Replacing it with page one while seeking a late anchor causes a visible jump.
     this.displayPending = Boolean(
@@ -1150,7 +1193,6 @@ export class ReadingPages {
       if (!this.complete) this.timer = setTimeout(advance, 0);
     };
     advance();
-    let landing;
     if (keepDOM) {
       this.displayPending = false;
       if (retainedNavigation === this.navigation) this.anchor = anchor;
