@@ -1066,6 +1066,7 @@ body.reading #app {
   padding-left: 0.3em;
   white-space: normal;
   line-height: 1.4;
+  -webkit-user-select: none;
   user-select: none;
 }
 .gloss:before,
@@ -2311,6 +2312,10 @@ dialog::backdrop {
 }
 .source-unit:not(.source-url):hover {
   background: var(--accent-soft);
+}
+.reader[data-adjusting-selection="true"] .source-unit:hover,
+#article.has-reader-selection .source-unit.is-selected:hover {
+  background: transparent;
 }
 .source-unit.linked-translation,
 .source-unit.linked-grammar {
@@ -3737,7 +3742,8 @@ dialog.reader-ending {
   text-decoration: underline;
   outline: none;
 }
-.pdf-footnote-return {
+.pdf-footnote-return,
+.reading-return-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3750,10 +3756,13 @@ dialog.reader-ending {
   cursor: pointer;
 }
 .pdf-footnote-return:hover,
-.pdf-footnote-return:focus-visible {
+.pdf-footnote-return:focus-visible,
+.reading-return-pill:hover,
+.reading-return-pill:focus-visible {
   border-color: var(--scripture, var(--accent));
 }
-.pdf-footnote-return[hidden] {
+.pdf-footnote-return[hidden],
+.reading-return-pill[hidden] {
   display: none;
 }
 .reading-prose .pdf-footnote-flash {

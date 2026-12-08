@@ -75,7 +75,7 @@ test("whole-book search finds cross-chapter headings, jumps cleanly, and filters
   await expect(items.first().locator(".search-heading-badge")).toHaveText("标题");
   await expect(page.locator("#find-count")).toContainText("2 处");
 
-  // Clicking result jumps to chapter 3 and highlights the match.
+  // Clicking result jumps to chapter 3, highlights the match, and offers ↩ 回到刚才.
   await items.first().click();
   await expect(page.locator(".reader")).toHaveAttribute(
     "data-document-id",
@@ -84,9 +84,10 @@ test("whole-book search finds cross-chapter headings, jumps cleanly, and filters
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   await expect(page.locator("#article")).toContainText(/Phenomenology[\s\S]*Milestone/);
   await expect(page.locator("#article .search-hit").first()).toBeVisible();
+  await expect(page.locator("#reading-return")).toBeVisible();
 
-  // Reopening search restores last query for the same book and marks current chapter hits.
-  await tools(page, "search");
+  // Cmd/Ctrl+F opens search directly from reading view and restores last query.
+  await page.keyboard.press("ControlOrMeta+f");
   await expect(page.locator("#find-text")).toHaveValue("phenomenology");
   await expect(items).toHaveCount(2);
   await expect(items.first().locator(".search-current-badge")).toHaveText("当前");
@@ -103,4 +104,13 @@ test("whole-book search finds cross-chapter headings, jumps cleanly, and filters
   await page.locator("#find-text").fill("perception");
   await expect(page.locator("#find-count")).toHaveText("1 / 1 处");
   await expect(items).toHaveCount(0);
+
+  // Close search and click ↩ 回到刚才 -> returns cleanly to chapter 1.
+  await page.keyboard.press("Escape");
+  await page.locator("#reading-return").click();
+  await expect(page.locator(".reader")).toHaveAttribute(
+    "data-document-id",
+    String(docIds[0]),
+  );
+  await expect(page.locator("#reading-return")).toBeHidden();
 });

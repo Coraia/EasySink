@@ -70,8 +70,10 @@ export function installSelectionHandles(r) {
     const old = drag;
     drag = null; lastPoint = null;
     r.adjustingSelection = false;
+    document.querySelector('.reader')?.removeAttribute('data-adjusting-selection');
     layer.classList.remove('is-dragging');
     if (old.button.hasPointerCapture(old.id)) old.button.releasePointerCapture(old.id);
+    r.syncNativeSelection?.();
     r.positionSelection();
   };
   r.scope.on(layer, 'pointerdown', ev => {
@@ -84,6 +86,8 @@ export function installSelectionHandles(r) {
     drag = { id: ev.pointerId, button, fixed: {block_id: fixed.block_id, offset: edge === 'start' ? fixed.end : fixed.start},
       dx: ev.clientX - rect.x, dy: ev.clientY - (rect.top + rect.height / 2) };
     r.adjustingSelection = true;
+    document.querySelector('.reader')?.setAttribute('data-adjusting-selection', 'true');
+    getSelection()?.removeAllRanges();
     r.emit('before-selection');
     for (const controller of r.pending.values()) controller.cancel();
     r.pending.clear();

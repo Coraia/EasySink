@@ -3,6 +3,7 @@ import { $, api, e, local, toast, toastEnabled, setToastEnabled, devToolsEnabled
 
 const icons = {
   outline: '<path d="M4 5h16M4 12h16M4 19h16"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   notes: '<path d="M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5"/>',
   collections: '<path d="M6 3h12v18l-6-4-6 4zM9 7h6M9 10h6"/>',
   progress:
@@ -16,6 +17,7 @@ const icons = {
 };
 export const readerToolLabels = {
   outline: "目录",
+  search: "搜索",
   notes: "笔记",
   collections: "收藏",
   progress: "进度",
@@ -58,7 +60,7 @@ export function readerShell(d, progressEnabled) {
       <div class="reader-page-caption" aria-live="off">${d.pdf
         ? `<button type="button" class="caption-title caption-pdf-source" data-pdf-reading-edition title="点击核对 PDF 原版页面">${e(caption)}</button>`
         : `<span class="caption-title">${e(caption)}${source}</span>`
-      }<div class="caption-end"><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
+      }<div class="caption-end"><button id="reading-return" type="button" class="reading-return-pill" hidden>↩ 回到刚才</button><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
     </section>
     <button id="panel-dismiss" class="panel-backdrop" aria-label="关闭阅读面板" hidden></button>
     <aside class="tool-panel" id="tool-panel" hidden></aside>
@@ -426,6 +428,47 @@ export function installReaderChrome(r) {
     $("#reader-fullscreen").title = label;
   });
   r.focus = { open, close, isOpen: () => !chrome.hidden };
+  const returnKey = r.doc.pdf?.book_id
+    ? `jump-return:pdf:${r.doc.pdf.book_id}`
+    : r.doc.chapter?.book_id
+      ? `jump-return:book:${r.doc.chapter.book_id}`
+      : `jump-return:doc:${r.doc.id}`;
+  const returnBtn = $("#reading-return");
+  const syncReturnPill = () => {
+    const saved = local.get(returnKey);
+    if (!returnBtn) return;
+    if (saved?.doc_id && saved?.anchor) {
+      returnBtn.textContent = `↩ ${saved.label || "回到刚才"}`;
+      returnBtn.hidden = false;
+    } else {
+      returnBtn.hidden = true;
+    }
+  };
+  r.recordJumpReturn = (label = "回到刚才") => {
+    const pos = r.position();
+    if (!pos) return;
+    r.returnAnchor = { ...pos };
+    local.set(returnKey, { doc_id: r.doc.id, anchor: pos, label });
+    syncReturnPill();
+  };
+  r.clearJumpReturn = () => {
+    r.returnAnchor = null;
+    local.remove(returnKey);
+    syncReturnPill();
+  };
+  if (returnBtn) {
+    r.scope.on(returnBtn, "click", async () => {
+      const saved = local.get(returnKey);
+      r.clearJumpReturn();
+      if (!saved?.doc_id || !saved?.anchor) return;
+      if (saved.doc_id === r.doc.id) {
+        await r.restore(saved.anchor);
+      } else if (local.set(`jump:${saved.doc_id}`, saved.anchor)) {
+        r.ctx.navigate(`#/read/${saved.doc_id}`);
+      }
+    });
+    syncReturnPill();
+  }
   close();
   r.scope.cleanup(() => {
     stopKeyboardPaging();
@@ -518,7 +561,7 @@ export function installCoreReaderTools(r) {
         update();
         scope.on(input, "input", update);
         scope.on(input, "change", async () => {
-          r.returnAnchor = { ...r.position() };
+          r.recordJumpReturn?.();
           back.hidden = false;
           await r.pages.seek(+input.value / 1000);
           if (!scope.signal.aborted) update();
@@ -526,6 +569,7 @@ export function installCoreReaderTools(r) {
         scope.on(back, "click", async () => {
           const a = r.returnAnchor;
           if (!a) return;
+          r.clearJumpReturn?.();
           await r.restore(a);
           if (scope.signal.aborted) return;
           input.value = Math.round(r.position().ratio * 1000);

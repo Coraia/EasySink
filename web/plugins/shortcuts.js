@@ -3,6 +3,17 @@ export function install(ctx) {
   return ctx.hook("read", (r) =>
     r.scope.on(document, "keydown", (ev) => {
       if (r.aiSetupOpen || document.querySelector("dialog[open]")) return;
+      if (
+        (ev.metaKey || ev.ctrlKey) &&
+        !ev.altKey &&
+        !ev.shiftKey &&
+        ev.key.toLowerCase() === "f"
+      ) {
+        ev.preventDefault();
+        r.focus.close();
+        $("#tool-search")?.click();
+        return;
+      }
       if (escapeEditing(ev)) return;
       if (ev.key === "Escape") {
         if (r.popElement) {

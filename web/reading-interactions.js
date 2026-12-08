@@ -253,6 +253,7 @@ export function setupReadingInteractions(r) {
     getSelection().setBaseAndExtent(first.startContainer, first.startOffset, last.endContainer, last.endOffset);
     return true;
   };
+  r.syncNativeSelection = syncNativeSelection;
   r.choose = (anchor, origin) => {
     r.emit("before-selection");
     for (const controller of r.pending.values()) controller.cancel();
@@ -269,7 +270,7 @@ export function setupReadingInteractions(r) {
     };
     r.closePop();
     r.renderSelection({ resetScroll: true });
-    syncNativeSelection();
+    if (!r.adjustingSelection) syncNativeSelection();
     r.ctx.run("selection", r).catch(console.error);
   };
   r.clearSelection = ({ native = true } = {}) => {

@@ -168,6 +168,7 @@ export class PDFOutline {
       toast(`此处阅读版尚不能可靠定位，已打开 PDF 原页 ${target.page_number}。`);
       return;
     }
+    this.r.recordJumpReturn?.();
     if (doc.id === this.r.doc.id) {
       this.r.closePanel();
       await this.r.restore(anchor);

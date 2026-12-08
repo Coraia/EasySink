@@ -22,6 +22,7 @@ function mountSingleDocSearch(r, el, scope) {
     timer;
   const jump = (step) => {
     if (!hits.length) return;
+    if (current < 0) r.recordJumpReturn?.();
     current = (current + step + hits.length) % hits.length;
     r.restore(hits[current]);
     $("#find-count", el).textContent = `${current + 1} / ${hits.length} 处`;
@@ -189,6 +190,9 @@ function mountBookSearch(r, bookId, el, scope) {
     if (!hits.length) return;
     const hit = hits[index];
     if (!hit) return;
+    const movesView =
+      hit.doc_id !== r.doc.id || !r.isAnchorVisible?.(hit.anchor);
+    if (current < 0 && movesView) r.recordJumpReturn?.();
     current = index;
     if (searchScope === "current") {
       r.restore(hit.anchor);
@@ -408,7 +412,7 @@ function mountBookSearch(r, bookId, el, scope) {
 
 export function install(ctx) {
   return ctx.hook("read", (r) =>
-    r.tool("search", "搜索", () => {
+    r.tool("search", "搜索（⌘F / /）", () => {
       const bookId = r.doc.pdf?.book_id ?? r.doc.chapter?.book_id ?? null;
       const hasBookScope = Boolean(
         bookId != null && (r.doc.pdf || (r.doc.chapters?.length || 0) > 1),
