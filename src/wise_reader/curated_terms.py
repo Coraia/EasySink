@@ -30,7 +30,25 @@ GLOSSES = {
     "aletheia": "真理",
     "hamartia": "罪",
     "palingenesia": "重生 / 复兴",
-    # English loanwords / homographs: admitted only when italicized (see ITALIC_ONLY)
+    "theos": "上帝 / 神",
+    "metanoeo": "悔改 / 回转",
+    "bapto": "浸 / 蘸",
+    "hagios": "圣洁的 / 圣徒",
+    "mesites": "中保 / 调停者",
+    "presbuteros": "长老",
+    "presbuteroi": "长老（复数）",
+    "nous": "心智 / 理性",
+    "eudokia": "美意 / 喜悦",
+    # Hebrew theological terms
+    "yahweh": "耶和华",
+    "elohim": "上帝 / 神",
+    "adonai": "主 / 我主",
+    "qahal": "会众 / 集会",
+    "berith": "约 / 盟约",
+    "edhah": "会众 / 社群",
+    "ruach": "灵 / 气息",
+    "nephesh": "魂 / 生命",
+    # Theological terms that also appear as English loanwords
     "logos": "道 / 圣言",
     "parousia": "再临 / 降临",
     "sheol": "阴间 / 冥府",
@@ -55,6 +73,19 @@ GLOSSES = {
     "ex opere operato": "因礼仪本身生效",
     "opera ad extra": "向外的作为 / 对受造界的工作",
     "opera ad intra": "向内的作为 / 三一神内在的工作",
+    "status generis": "类属状态 / 身份地位",
+    "status modi": "样式状态 / 存在形态",
+    "fides formata": "成形之信 / 由爱成全的信",
+    "fides": "信 / 信心",
+    "fiducia": "信靠 / 笃信",
+    "notitia": "认知 / 真理知识",
+    "assensus": "认同 / 同意",
+    "credo": "信经 / 信条",
+    "bona fide": "真诚的 / 善意的",
+    "providentia": "护理 / 神的护理",
+    "regnum gratiae": "恩典之国",
+    "regnum potentiae": "权能之国",
+    "regnum gloriae": "荣耀之国",
     "limbus patrum": "先祖林布 / 古圣徒拘留所",
     "pactum salutis": "救赎之约",
     "pactum": "约 / 盟约",
@@ -68,10 +99,10 @@ GLOSSES = {
 }
 SOURCE = "curated-term"
 
-# Loanwords or homographs with common non-theological English senses (e.g.
-# "company logos", Greek mythology "Hades"): require italic evidence on the
-# base spelling so ordinary prose is never forced into a theological gloss.
-ITALIC_ONLY = frozenset({"logos", "parousia", "sheol", "hades"})
+# Homographs with common lowercase non-theological English senses (e.g.
+# "company logos"): require either italic evidence or capitalized theological
+# usage ("the Logos") so ordinary lowercase prose is never mis-glossed.
+ITALIC_ONLY = frozenset({"logos"})
 
 _WORD_FORMS = {
     "communicationis": "communicatio",
@@ -96,6 +127,11 @@ _WORD_FORMS = {
     "diakonias": "diakonia",
     "dikaiosunes": "dikaiosune",
     "palingenesias": "palingenesia",
+    "theou": "theos",
+    "hagiou": "hagios",
+    "hagioi": "hagios",
+    "eudokias": "eudokia",
+    "noos": "nous",
     # Latin oblique forms
     "incarnationis": "incarnatio",
     "incarnatione": "incarnatio",
@@ -114,6 +150,8 @@ _WORD_FORMS = {
     "foedere": "foedus",
     "testamenti": "testamentum",
     "testamento": "testamentum",
+    "providentiae": "providentia",
+    "fiduciae": "fiducia",
 }
 
 
@@ -149,6 +187,37 @@ def _index_glosses():
     return by_first
 
 
+def _admits_term(term, raw_surface, surface_key, italic_match):
+    if term not in ITALIC_ONLY or surface_key != term:
+        return True
+    return italic_match or raw_surface[:1].isupper()
+
+
+def _match_hyphenated_compound(head, italic_match):
+    if "-" not in head.key:
+        return None
+    raw_parts = head.text.split("-")
+    key_parts = head.key.split("-")
+    if len(raw_parts) != len(key_parts) or any(not p for p in key_parts):
+        return None
+    matched_terms = []
+    notes = []
+    for raw_part, part_key in zip(raw_parts, key_parts):
+        term = _WORD_FORMS.get(part_key, part_key)
+        if term not in GLOSSES or " " in term:
+            continue
+        if not _admits_term(term, raw_part, part_key, italic_match):
+            continue
+        matched_terms.append(term)
+        note = GLOSSES[term]
+        if note not in notes:
+            notes.append(note)
+    if not matched_terms:
+        return None
+    lemma = matched_terms[0] if len(set(matched_terms)) == 1 else "-".join(matched_terms)
+    return lemma, "；".join(notes)
+
+
 def annotations(doc, blocks, urls):
     by_first = _index_glosses()
     if not by_first:
@@ -159,38 +228,54 @@ def annotations(doc, blocks, urls):
     for first, head in enumerate(tokens):
         key = head.key
         terms = by_first.get(_WORD_FORMS.get(key, key))
-        if not terms or not _word_edge(doc.text, head.start - 1):
+        has_hyphen = "-" in key
+        if (not terms and not has_hyphen) or not _word_edge(doc.text, head.start - 1):
             continue
         index = bisect_right(starts, head.start) - 1
         if index < 0:
             continue
         block = blocks[index]
         italic = [span for span in (block.get("inline_styles") or ()) if span["kind"] == "italic"]
-        for words, term in terms:
-            last = first + len(words) - 1
-            if last >= len(tokens) or tokens[last].sent_id != head.sent_id:
-                continue
-            end = tokens[last].end
+        offset = block["start"]
+        if terms:
+            for words, term in terms:
+                last = first + len(words) - 1
+                if last >= len(tokens) or tokens[last].sent_id != head.sent_id:
+                    continue
+                end = tokens[last].end
+                if end > block["end"] or not _word_edge(doc.text, end) or overlaps_url(urls, head.start, end):
+                    continue
+                if any(
+                    _WORD_FORMS.get(tokens[i].key, tokens[i].key) != word
+                    or not _term_gap(doc.text[tokens[i-1].end:tokens[i].start])
+                    for i, word in enumerate(words[1:], first + 1)
+                ):
+                    continue
+                italic_match = all(
+                    any(s["start"] <= t.start - offset and t.end - offset <= s["end"] for s in italic)
+                    for t in tokens[first:last + 1]
+                )
+                if not _admits_term(term, head.text, key, italic_match):
+                    continue
+                kind = Kind.WORD if first == last else Kind.PHRASE
+                matched.append((italic_match, Annotation(
+                    first, last, kind, GLOSSES[term], doc.text[head.start:end],
+                    lemma=term, forced=True, source=SOURCE,
+                )))
+        elif has_hyphen:
+            end = head.end
             if end > block["end"] or not _word_edge(doc.text, end) or overlaps_url(urls, head.start, end):
                 continue
-            if any(
-                _WORD_FORMS.get(tokens[i].key, tokens[i].key) != word
-                or not _term_gap(doc.text[tokens[i-1].end:tokens[i].start])
-                for i, word in enumerate(words[1:], first + 1)
-            ):
-                continue
-            offset = block["start"]
-            italic_match = all(
-                any(s["start"] <= t.start - offset and t.end - offset <= s["end"] for s in italic)
-                for t in tokens[first:last + 1]
+            italic_match = any(
+                s["start"] <= head.start - offset and head.end - offset <= s["end"] for s in italic
             )
-            if term in ITALIC_ONLY and key == term and not italic_match:
-                continue
-            kind = Kind.WORD if first == last else Kind.PHRASE
-            matched.append((italic_match, Annotation(
-                first, last, kind, GLOSSES[term], doc.text[head.start:end],
-                lemma=term, forced=True, source=SOURCE,
-            )))
+            compound = _match_hyphenated_compound(head, italic_match)
+            if compound is not None:
+                lemma, note = compound
+                matched.append((italic_match, Annotation(
+                    first, first, Kind.WORD, note, doc.text[head.start:end],
+                    lemma=lemma, forced=True, source=SOURCE,
+                )))
 
     # A phrase owns its entire token range. Italic is evidence only when two
     # overlapping table entries of equal length compete, not an admission rule.

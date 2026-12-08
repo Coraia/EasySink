@@ -349,29 +349,92 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
             assert (term, kind) in by_text, f"missing curated term: {term}"
             assert by_text[(term, kind)]["source"] == "curated-term"
 
-    # Blocks with inline_styles=None (imported before PR #150) must still match passio magna.
-    plain = "The climax in the passio magna and company logos, sheol, hades, parousia."
+    # Blocks with inline_styles=None: roman passio magna, capitalized Logos, and
+    # sheol/hades/parousia match, while lowercase non-italic "company logos" does not.
+    plain = "The climax in the passio magna, the Logos, and company logos, sheol, hades, parousia."
     parsed = parse(plain)
     no_styles = curated_terms.annotations(
         parsed, [{"start": 0, "end": len(plain), "inline_styles": None}], []
     )
-    assert [(a.surface, a.note) for a in no_styles] == [("passio magna", "大受苦 / 受难的极致")]
-
-    # Loanwords (logos/parousia/sheol/hades) match when italicized.
-    italic_spans = [
-        {"kind": "italic", "start": plain.index(word), "end": plain.index(word) + len(word)}
-        for word in ("logos", "sheol", "hades", "parousia")
+    assert [(a.surface, a.note) for a in no_styles] == [
+        ("passio magna", "大受苦 / 受难的极致"),
+        ("Logos", "道 / 圣言"),
+        ("sheol", "阴间 / 冥府"),
+        ("hades", "阴间 / 冥府"),
+        ("parousia", "再临 / 降临"),
     ]
+
+    # Lowercase logos matches once italicized.
+    lower_logos = plain.index("company logos") + len("company ")
     with_styles = curated_terms.annotations(
-        parsed, [{"start": 0, "end": len(plain), "inline_styles": italic_spans}], []
+        parsed,
+        [{"start": 0, "end": len(plain), "inline_styles": [{"kind": "italic", "start": lower_logos, "end": lower_logos + 5}]}],
+        [],
     )
     assert {(a.surface, a.note) for a in with_styles} == {
         ("passio magna", "大受苦 / 受难的极致"),
+        ("Logos", "道 / 圣言"),
         ("logos", "道 / 圣言"),
         ("sheol", "阴间 / 冥府"),
         ("hades", "阴间 / 冥府"),
         ("parousia", "再临 / 降临"),
     }
+    assert len(with_styles) == 6
+
+    # Hyphenated theological compounds match without splitting global tokenizer offsets.
+    compounds = "Compare Sheol-Hades, Ruach-pneuma, and nephesh-psuche against well-known non-logos."
+    comp_parsed = parse(compounds)
+    comp_annos = curated_terms.annotations(
+        comp_parsed, [{"start": 0, "end": len(compounds), "inline_styles": None}], []
+    )
+    assert [(a.surface, a.note, a.lemma) for a in comp_annos] == [
+        ("Sheol-Hades", "阴间 / 冥府", "sheol-hades"),
+        ("Ruach-pneuma", "灵 / 气息；灵 / 圣灵", "ruach-pneuma"),
+        ("nephesh-psuche", "魂 / 生命", "nephesh-psuche"),
+    ]
+
+    # Doc 85 status generis/modi and high-frequency terms prevent L0 mis-glosses.
+    with TestClient(create_app()) as c:
+        assert c.patch("/api/profile", json={"density": 15, "vocab_size": 1000,
+                                             "repeat": True, "l1_enabled": False}).is_success
+        theology = (
+            "Kuyper distinguishes between the status generis and the status modi. "
+            "We also study fides formata, bona fide, regnum gratiae, fiducia, credo, providentia, "
+            "theos, metanoeo, bapto, hagios, mesites, presbuteroi, nous, eudokia, "
+            "Yahweh, Elohim, Adonai, qahal, berith, and edhah."
+        )
+        doc = c.post("/api/documents", json={"title": "Theology Terms", "text": theology}).json()
+        annos = [f for b in doc["blocks"] for f in b["fragments"] if f["type"] == "anno"]
+        by_text = {(f["text"], f["kind"]): f for f in annos}
+        assert not any("模块化光学数字接口" in f["note"] for f in annos)
+        assert not any("国际棋联" in f["note"] for f in annos)
+        assert not any("理论上的" in f["note"] for f in annos)
+        for term, kind in [
+            ("status generis", "phrase"),
+            ("status modi", "phrase"),
+            ("fides formata", "phrase"),
+            ("bona fide", "phrase"),
+            ("regnum gratiae", "phrase"),
+            ("fiducia", "word"),
+            ("credo", "word"),
+            ("providentia", "word"),
+            ("theos", "word"),
+            ("metanoeo", "word"),
+            ("bapto", "word"),
+            ("hagios", "word"),
+            ("mesites", "word"),
+            ("presbuteroi", "word"),
+            ("nous", "word"),
+            ("eudokia", "word"),
+            ("Yahweh", "word"),
+            ("Elohim", "word"),
+            ("Adonai", "word"),
+            ("qahal", "word"),
+            ("berith", "word"),
+            ("edhah", "word"),
+        ]:
+            assert (term, kind) in by_text, f"missing curated term: {term}"
+            assert by_text[(term, kind)]["source"] == "curated-term"
 
     # Exact Berkhof p381 sentence (#163): opera ad extra covered by italic span; standalone opera untouched.
     berkhof = (
