@@ -559,3 +559,58 @@ test("dismissing one gloss preserves dotted underlines on other remaining annota
     return Boolean(s && !s.isGhost && s.hasUnderline);
   }).toBe(true);
 });
+
+test("PDF spread with furniture and list-block supports need gloss and quick-dismiss", async ({
+  page,
+  request,
+}) => {
+  const errors = [];
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("pageerror", e => errors.push("PAGEERROR: " + e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("wr2:page-layout", JSON.stringify("double")));
+  await requireDigitalPdf(request);
+  const buffer = execFileSync(".venv/bin/python", ["-c",
+    "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('dense-furniture'))"]);
+  const imported = await request.post("/api/pdf/imports", {multipart: {
+    engine: "digital", file: {name: "dense-furniture.pdf", mimeType: "application/pdf", buffer},
+  }});
+  expect(imported.ok()).toBeTruthy();
+  const { book_id } = await imported.json();
+  const book = async () => (await (await request.get(`/api/pdf/books/${book_id}`)).json()).pdf;
+  await expect.poll(async () => (await book()).ready_pages).toBe(3);
+  const [{ doc_id }] = (await book()).ranges;
+  await page.route(new RegExp(`/api/documents/${doc_id}(?:\\?|$)`), async route => {
+    const resp = await route.fetch();
+    const json = await resp.json();
+    const bodyBlocks = json.blocks.filter(b => !b.pdf_role);
+    if (bodyBlocks[1]) bodyBlocks[1].type = "list-item";
+    await route.fulfill({ response: resp, json });
+  });
+  await read(page, doc_id);
+  await expect(page.locator("#article .list-block").first()).toBeVisible();
+  await expect(page.locator("#article .pdf-page-furniture").first()).toBeVisible();
+
+  const target = await page.evaluate(() => {
+    const words = [...document.querySelectorAll('#article p [data-word]')].filter(n => n.dataset.word.length >= 6);
+    const pick = words[2] || words[0];
+    return { word: pick.dataset.word, block: pick.dataset.sourceBlock, start: pick.dataset.sourceStart };
+  });
+  const word = () => page.locator(`#article [data-source-block="${target.block}"][data-source-start="${target.start}"][data-word]`);
+  await word().click();
+  const need = page.locator('[data-usage-action="need"]');
+  await expect(need).toBeEnabled();
+  await need.click();
+  await page.waitForTimeout(1000);
+  if (errors.length) console.log("NEED_ERRORS:", errors);
+  const glosses = () => page.locator('#article .gloss').count();
+  await expect.poll(glosses).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "关闭注释", exact: true }).click();
+  await word().hover();
+  await page.locator("[data-gloss-dismiss]").click();
+  await page.waitForTimeout(1000);
+  if (errors.length) console.log("DISMISS_ERRORS:", errors);
+  await expect.poll(glosses).toBe(0);
+  expect(errors).toEqual([]);
+});

@@ -4246,6 +4246,20 @@ dialog.ai-reading-dialog[open] {
 .reflow-reservation-text { font:inherit;letter-spacing:inherit;line-height:inherit;padding:0; }
 .reflow-source-line { position:absolute;display:block;width:10000px;white-space:pre;pointer-events:none; }
 .reflow-inline-piece { position:relative;display:inline!important;white-space:pre!important;margin:0!important;padding:0!important;border:0!important;pointer-events:auto; }
+[data-retained-native-suffix],
+[data-retained-native-suffix] .source-fragment,
+[data-retained-native-suffix] .source-row,
+[data-retained-native-suffix] .source-list,
+[data-retained-native-suffix] [data-block] { pointer-events:none; }
+[data-retained-native-suffix] [data-word],
+[data-retained-native-suffix] [data-annotation],
+[data-retained-native-suffix] .gloss,
+[data-retained-native-suffix] .paragraph-actions button,
+[data-retained-native-suffix] .pdf-furniture-control,
+[data-retained-native-suffix] [data-pdf-object],
+[data-retained-native-suffix] .pdf-inline-formula,
+[data-retained-native-suffix] .pdf-inline-object,
+[data-retained-native-suffix] a { pointer-events:auto; }
 .annotation-inline-stage { position:fixed;visibility:hidden;pointer-events:none;contain:layout style;border:1px solid transparent;box-sizing:border-box;padding:0;z-index:-1; }
 
 /* Reading notices use the banner's title space while its tools are open. */

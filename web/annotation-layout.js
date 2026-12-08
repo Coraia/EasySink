@@ -241,6 +241,16 @@ async function nativeRetainedSuffix(pages, request, valid) {
         finally {clearTimeout(timer);}
         if(!valid()) return null;
       }
+      if(native.getBoundingClientRect().height>available+.5 && parts.length>1) {
+        const trimmed=parts.slice(0,-1);
+        native.innerHTML=packet.fragmentsMarkup(trimmed);
+        if(pinnedBottom) {
+          const pinnedPage=pinnedBottom.dataset.pdfFurniturePage;
+          for(const dup of native.querySelectorAll('.pdf-page-furniture-bottom'))
+            if(!pinnedPage || dup.dataset.pdfFurniturePage===pinnedPage) dup.remove();
+        }
+        if(native.getBoundingClientRect().height<=available+.5) parts=trimmed;
+      }
       if(native.getBoundingClientRect().height>available+.5) throw new Error('这项注释在当前页剩余空间中尚无法完整展开。');
       const text=new Map();
       for(const run of sourceRuns(native)) text.set(run.block,(text.get(run.block)||'')+run.node.textContent);
@@ -263,7 +273,7 @@ function retainedPrefixUnchanged(request) {
   return request.prefix.every(({node,rect:before})=>{
     if(!node.isConnected) return false;
     const after=node.getBoundingClientRect();
-    return ['x','y','width','height'].every(name=>after[name]===before[name]);
+    return ['x','y','width','height'].every(name=>Math.abs(after[name]-before[name])<=0.5);
   });
 }
 

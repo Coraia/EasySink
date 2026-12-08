@@ -320,10 +320,21 @@ export class Reader {
     const repack = displaced || (layout && !this.pages.annotationLayout);
     const anchor = (!displaced && repack && (refreshAnchor || this.captureView().visibleAnchor)) || position;
     const prepared = this.handoff?.pages;
-    const ready = retained ? reconcileRetainedWordLayout(this.pages, retained) : liveReflow ? this.pages.wordReflow.update().then(updated => {
-      if (!updated && !signal?.aborted && !this.scope.signal.aborted)
-        return this.pages.reflow(this.pages.position(), {reason: "annotation"});
-    }) : prepared && !this.handoff.adopted
+    const fallbackReflow = () => {
+      if (signal?.aborted || this.scope.signal.aborted) return false;
+      this.pages.annotationLayout = null;
+      return this.pages.reflow(this.pages.position(), { reason: "annotation" });
+    };
+    const ready = retained
+      ? reconcileRetainedWordLayout(this.pages, retained).then(
+          (updated) => (updated ? true : fallbackReflow()),
+          () => fallbackReflow(),
+        )
+      : liveReflow
+        ? this.pages.wordReflow.update().then((updated) =>
+            updated ? true : fallbackReflow(),
+          )
+        : prepared && !this.handoff.adopted
       ? (this.handoff.adopted = true, this.pages.adopt(prepared))
       : this.pages.reflow(anchor, {
         reason: preserveLayout ? "annotation" : "source",
