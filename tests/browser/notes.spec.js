@@ -6,6 +6,7 @@ import {
   read,
   readerDefaults,
   requireDigitalPdf,
+  tools,
 } from "./reader-helpers.js";
 
 async function notePaintState(page) {
@@ -251,4 +252,68 @@ test("PDF notes paint markers immediately across long-paragraph slices and recov
   const page2 = await notePaintState(page);
   expect(page2.hasNoteUnits).toBeGreaterThan(0);
   expect(page2.ranges).toBeGreaterThan(0);
+});
+
+test("notes on re-projected merged PDF blocks jump to converted reading text instead of opening original PDF", async ({
+  page,
+  request,
+}) => {
+  const book = await importLongParagraphPdf(request);
+  const docId = book.pdf.reading_doc_id;
+  const doc = await (await request.get(`/api/documents/${docId}`)).json();
+  const block = doc.blocks[0];
+  const words = block.text.split(/\s+/).filter(Boolean);
+  const phrase = words.slice(2, 6).join(" ");
+  const normalizedQuote = words.slice(2, 4).join(" ") + "\n" + words.slice(4, 6).join(" ");
+  const [x0, y0, x1, y1] = block.source.bbox;
+  const oldSubBox = [x0, y0, x1, y0 + (y1 - y0) * 0.45];
+
+  const created = await request.post("/api/notes", {
+    data: {
+      doc_id: docId,
+      quote: phrase,
+      body: "Re-projected merged block note",
+      anchor: {
+        version: "legacy-pdf-version-before-merge",
+        block_id: "pdf-old-unmerged-block",
+        start: Math.max(0, block.text.indexOf(phrase) - 10),
+        end: Math.max(0, block.text.indexOf(phrase) - 10) + normalizedQuote.length,
+        quote: normalizedQuote,
+        kind: "text",
+        pdf_source: {
+          ...block.source,
+          bbox: oldSubBox,
+          book_id: doc.pdf.book_id,
+          source_sha256: doc.pdf.source_sha256,
+        },
+      },
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+
+  await page.goto("/#/notes");
+  const item = page.locator("#notes-list .list-item", {
+    hasText: "Re-projected merged block note",
+  });
+  await expect(item).toBeVisible();
+  await item.locator("[data-jump-note]").click();
+
+  await expect(page).toHaveURL(new RegExp(`/read/${docId}$`));
+  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  await expect(page.locator("dialog.pdf-original-dialog")).toHaveCount(0);
+  await expect
+    .poll(async () => (await notePaintState(page)).markers)
+    .toBe(1);
+  const painted = await notePaintState(page);
+  expect(painted.hasNoteUnits).toBeGreaterThan(0);
+
+  await tools(page, "notes");
+  const noteCard = page.locator(".reader-note-item", {
+    hasText: "Re-projected merged block note",
+  });
+  await expect(noteCard).toBeVisible();
+  await expect(noteCard).not.toContainText("旧引用保留");
+  await noteCard.locator("[data-note-jump]").click();
+  await expect(page.locator("dialog.pdf-original-dialog")).toHaveCount(0);
+  await expect(page.locator("#article")).toContainText(phrase);
 });

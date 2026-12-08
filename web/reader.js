@@ -16,6 +16,53 @@ import {
   readerIcon,
   readerToolLabels,
 } from "./reader-chrome.js";
+
+function bboxOverlapArea(a, b, pad = 2) {
+  if (!Array.isArray(a) || a.length !== 4 || !a.every(Number.isFinite) ||
+      !Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite))
+    return -1;
+  if (b[2] < a[0] - pad || b[0] > a[2] + pad || b[3] < a[1] - pad || b[1] > a[3] + pad)
+    return -1;
+  const dx = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+  const dy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  return dx * dy;
+}
+
+function findQuoteRange(text, quote, hintStart = 0) {
+  if (typeof text !== "string" || typeof quote !== "string" || !quote.trim()) return null;
+  const hint = Number.isFinite(hintStart) ? hintStart : 0;
+  let best = null, bestDist = Infinity;
+  const consider = (start, end) => {
+    const dist = Math.abs(start - hint);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = { start, end };
+    }
+  };
+  for (const needle of quote === quote.trim() ? [quote] : [quote, quote.trim()]) {
+    let from = 0;
+    while (true) {
+      const idx = text.indexOf(needle, from);
+      if (idx < 0) break;
+      consider(idx, idx + needle.length);
+      from = idx + 1;
+    }
+    if (best) return best;
+  }
+  const tokens = quote.trim().split(/\s+/);
+  if (!tokens.length) return null;
+  const pattern = new RegExp(
+    tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"),
+    "g",
+  );
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    consider(match.index, match.index + match[0].length);
+    if (match[0].length === 0) pattern.lastIndex++;
+  }
+  return best;
+}
+
 export class Reader {
   constructor(ctx, scope, doc, handoff = null) {
     this.ctx = ctx;
@@ -38,6 +85,9 @@ export class Reader {
     $("#header-context").textContent = d.title;
     document.body.classList.add("paged-reading");
     this.ctx.root.innerHTML = readerShell(d, this.ctx.enabled("progress"));
+    this.events = new EventTarget();
+    this.emit = (name, detail) => this.events.dispatchEvent(new CustomEvent(name, { detail }));
+    this.on = (name, fn) => this.scope.on(this.events, name, fn);
     installReaderChrome(this);
     setupReadingInteractions(this);
     await this.ctx.run("prepare-reading", this);
@@ -489,17 +539,47 @@ export class Reader {
   isAnchorVisible(anchor) {
     return Boolean(anchor && this.visibleSource(anchor));
   }
+  pdfAnchorRange(block, anchor) {
+    return findQuoteRange(block?.text, anchor?.quote, anchor?.start);
+  }
   pdfAnchorBlock(anchor, doc = this.doc) {
     if (!doc.pdf || !anchor?.pdf_source) return doc.blocks.find(b => b.id === anchor?.block_id);
     if (anchor.segments?.length) anchor = { ...anchor, ...anchor.segments[0], segments: [] };
     const source = anchor.pdf_source;
     if (source.source_sha256 && source.source_sha256 !== doc.pdf.source_sha256) return null;
-    const matches = doc.blocks.filter(b => b.source?.page_number === source.page_number &&
-      Array.isArray(source.bbox) && Array.isArray(b.source.bbox) &&
-      source.bbox.every((n, i) => Math.abs(n - b.source.bbox[i]) <= .1) &&
-      (anchor.version === doc.version || anchor.kind === "image" || !anchor.quote ||
-        (b.text.includes(anchor.quote) && b.text.indexOf(anchor.quote) === b.text.lastIndexOf(anchor.quote))));
-    return matches.find(b => b.id === anchor.block_id) || (matches.length === 1 ? matches[0] : null);
+    const samePage = doc.blocks.filter(b => b.source?.page_number === source.page_number);
+    const exactBbox = samePage.filter(b =>
+      Array.isArray(source.bbox) && Array.isArray(b.source?.bbox) &&
+      source.bbox.length === 4 && b.source.bbox.length === 4 &&
+      source.bbox.every((n, i) => Number.isFinite(n) && Math.abs(n - b.source.bbox[i]) <= .1));
+    if (anchor.kind === "image") {
+      return exactBbox.find(b => b.id === anchor.block_id) || (exactBbox.length === 1 ? exactBbox[0] : null);
+    }
+    const quote = anchor.quote;
+    const exactMatches = exactBbox.filter(b =>
+      anchor.version === doc.version || !quote || findQuoteRange(b.text, quote, anchor.start));
+    if (exactMatches.length) {
+      return exactMatches.find(b => b.id === anchor.block_id) ||
+        (exactMatches.length === 1 ? exactMatches[0] : null);
+    }
+    const overlaps = samePage
+      .map(b => ({ b, area: bboxOverlapArea(source.bbox, b.source?.bbox, 2) }))
+      .filter(({ b, area }) => area >= 0 && (!quote || findQuoteRange(b.text, quote, anchor.start)));
+    if (overlaps.length) {
+      const byId = overlaps.find(({ b }) => b.id === anchor.block_id);
+      if (byId) return byId.b;
+      if (overlaps.length === 1) return overlaps[0].b;
+      overlaps.sort((x, y) => y.area - x.area);
+      return overlaps[0].b;
+    }
+    if (quote?.trim()) {
+      const pageMatches = samePage.filter(b => findQuoteRange(b.text, quote, anchor.start));
+      if (pageMatches.length) {
+        return pageMatches.find(b => b.id === anchor.block_id) ||
+          (pageMatches.length === 1 ? pageMatches[0] : null);
+      }
+    }
+    return null;
   }
   async restore(anchor, {automatic = false, mark = true, signal, alignStart = false} = {}) {
     if (signal?.aborted || this.scope.signal.aborted) return false;
@@ -533,11 +613,25 @@ export class Reader {
     }
     if (this.doc.pdf && anchor?.pdf_source) {
       const block = this.pdfAnchorBlock(anchor);
-      const start = anchor.version !== this.doc.version && anchor.kind !== "image" && anchor.quote
-        ? block.text.indexOf(anchor.quote) : anchor.start;
-      anchor = {...anchor, block_id: block.id, start,
-        end: typeof start === "number" && anchor.quote && anchor.kind !== "image"
-          ? start + anchor.quote.length : anchor.end};
+      if (anchor.kind !== "image" && anchor.quote) {
+        const exactSame =
+          anchor.version === this.doc.version &&
+          block.id === anchor.block_id &&
+          typeof anchor.start === "number" &&
+          typeof anchor.end === "number" &&
+          block.text.slice(anchor.start, anchor.end) === anchor.quote;
+        const range = exactSame
+          ? { start: anchor.start, end: anchor.end }
+          : this.pdfAnchorRange(block, anchor);
+        anchor = {
+          ...anchor,
+          block_id: block.id,
+          start: range ? range.start : 0,
+          end: range ? range.end : 0,
+        };
+      } else {
+        anchor = { ...anchor, block_id: block.id };
+      }
     }
     return this.pages.restore(anchor || { ratio: 0 }, mark, {signal,
       alignment: alignStart && this.pages.validAnchor(anchor) ? automatic && this.pages.count > 1 ? 'spread' : 'source' : null});

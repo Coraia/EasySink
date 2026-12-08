@@ -53,12 +53,14 @@ test("PDF footnote rule image is dropped and superscript refs jump to footnote a
   await read(page, docId);
   expect(await pageCount(page)).toBeGreaterThanOrEqual(3);
   expect(await pageIndex(page)).toBe(0);
+  await expect(page.locator("#article .paragraph-actions [data-pdf-note-link]")).toHaveCount(0);
 
   // Click inline superscript 18 on page 0 -> jumps to footnote on last page, no word card.
   const ref18 = page.locator("#article .pdf-footnote-ref", { hasText: "18" });
   await expect(ref18).toBeVisible();
   await ref18.click();
   await expect(page.locator("#article .footnote")).toBeVisible();
+  await expect(page.locator("#article .paragraph-actions [data-pdf-note-link]")).toHaveCount(0);
   await expect(page.locator("#article .pdf-object")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "注释详情" })).toHaveCount(0);
   expect(await pageIndex(page)).toBeGreaterThan(0);

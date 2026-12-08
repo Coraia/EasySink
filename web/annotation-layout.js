@@ -107,6 +107,11 @@ export function updateAnnotationLayout(layout, annotations) {
       }
       slot.classList.add("annotation-slot");
       slot.classList.toggle("annotation", Boolean(value));
+      if (!value) {
+        slot.classList.remove("reflow-annotated", "reflow-target-annotated");
+        slot.querySelectorAll(".reflow-annotated, .reflow-target-annotated")
+          .forEach(el => el.classList.remove("reflow-annotated", "reflow-target-annotated"));
+      }
       slot.style.borderColor = value ? "" : "transparent";
       for (const name of ["data-annotation", "data-target", "role", "tabindex", "aria-label"])
         slot.removeAttribute(name);
@@ -346,8 +351,10 @@ function commitRetainedSuffix(pages, request, state) {
       else targetProse.append(column.container);
       added.push(column.container);
     }
-    const binding=target.closest('[data-annotation],[data-annotation-slot]') || target;
+    const binding=target.closest('[data-annotation],[data-annotation-slot],.annotation,.annotation-slot') || target;
     save(binding);save(target);
+    target.classList.remove('reflow-annotated');
+    if(binding!==target) binding.classList.remove('reflow-annotated','reflow-target-annotated');
     target.classList.toggle('reflow-target-annotated',Boolean(state.focused) && binding===target);
     if(state.focused) {
       binding.dataset.annotation=pages.r.annotations.indexOf(state.focused);
@@ -355,7 +362,7 @@ function commitRetainedSuffix(pages, request, state) {
       binding.style.borderColor='';
     } else {
       for(const name of ['data-annotation','data-target']) binding.removeAttribute(name);
-      if(binding!==target) binding.style.borderColor='transparent';
+      binding.style.borderColor='transparent';
     }
     if(restoreFocus) target.focus({preventScroll:true});
     if(!retainedPrefixUnchanged(request)) throw new Error('原文位置发生变化，已保留原来的页面。');

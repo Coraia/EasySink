@@ -989,17 +989,8 @@ export class ReadingPages {
     if (measure) return source;
     const classify = this.r.doc.pdf && b.source?.conversion_task_id
       ? `<button type="button" data-pdf-prose-control="${e(b.id)}">正文分类</button>` : "";
-    const backRefs = b.footnote_references?.length
-      ? b.footnote_references
-      : b.footnote_reference
-        ? [b.footnote_reference]
-        : [];
-    const notes = (b.footnote_links || []).map(link =>
-      `<button type="button" data-pdf-note-link="${e(link.id)}" data-start="${link.note_start || 0}" data-pdf-note-marker="${e(link.marker)}" data-return-block="${e(b.id)}" data-return-start="${link.start ?? 0}">查看脚注 ${e(link.marker)}</button>`).join("") +
-      backRefs.map(ref =>
-        `<button type="button" data-pdf-note-link="${e(ref.id)}" data-start="${ref.start || 0}" data-pdf-note-back="true" data-pdf-note-marker="${e(ref.marker || "")}">${backRefs.length > 1 && ref.marker ? `返回注号 ${e(ref.marker)}` : "返回注号"}</button>`).join("");
     const actions = b.type === "heading" && !classify ? ""
-      : `<div class="paragraph-actions">${b.type === "heading" ? "" : `<button data-read-block="${b.id}" type="button" ${this.r.ctx.enabled("tts") ? "" : "hidden"}>听这一段</button><button data-select-block="${b.id}" type="button">选择这一段</button>`}${classify}${notes}</div>`;
+      : `<div class="paragraph-actions">${b.type === "heading" ? "" : `<button data-read-block="${b.id}" type="button" ${this.r.ctx.enabled("tts") ? "" : "hidden"}>听这一段</button><button data-select-block="${b.id}" type="button">选择这一段</button>`}${classify}</div>`;
     const wrapper = b.type === "list-item" ? "li" : "section";
     return `<${wrapper} class="source-fragment" data-fragment="${b.id}" data-fragment-start="${start}" data-fragment-end="${end}"><div class="source-row"><span class="grammar-slot" data-grammar-slot="${b.id}"></span>${source}</div>${actions}<section class="inline-grammar" data-grammar-block="${b.id}" hidden></section></${wrapper}>`;
   }

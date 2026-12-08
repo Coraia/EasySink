@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { read, tools, readerDefaults, enableAll } from "./reader-helpers.js";
+import { read, tools, readerDefaults, enableAll, goPage, pageCount } from "./reader-helpers.js";
 
 async function createBook(request) {
   const createdBook = await request.post("/api/library/books", {
@@ -112,5 +112,72 @@ test("whole-book search finds cross-chapter headings, jumps cleanly, and filters
     "data-document-id",
     String(docIds[0]),
   );
+  await expect(page.locator("#reading-return")).toBeHidden();
+});
+
+test("return pill auto-dismisses after continuing to read 3 pages or when expired", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 800, height: 560 });
+  const filler = Array.from(
+    { length: 28 },
+    (_, i) => `Paragraph ${i + 1}: Steady observation deepens our grasp of every chapter and sentence.`,
+  ).join("\n\n");
+  const doc = await (
+    await request.post("/api/documents", {
+      data: {
+        title: "Return Auto Dismiss",
+        text: `Opening page marker alpha.\n\n${filler}\n\nTarget passage omega landmark near the end.`,
+      },
+    })
+  ).json();
+
+  await read(page, doc.id);
+  expect(await pageCount(page)).toBeGreaterThanOrEqual(5);
+
+  // Jump from page 0 toward the late target via single-doc search -> shows ↩ 回到刚才.
+  await tools(page, "search");
+  await page.locator("#find-text").fill("omega");
+  await expect(page.locator("#reading-return")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#reader-chrome")).toBeHidden();
+
+  // Click ↩ 回到刚才, then search mid-book passage -> turn 3 pages forward -> auto-clears on 3rd turn.
+  await page.locator("#reading-return").click();
+  await expect(page.locator("#reading-return")).toBeHidden();
+  await goPage(page, 0);
+  await tools(page, "search");
+  await page.locator("#find-text").fill("Paragraph 4:");
+  await expect(page.locator("#reading-return")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#reader-chrome")).toBeHidden();
+
+  // 1st and 2nd page turns keep the return pill visible; 3rd turn auto-dismisses it.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#reading-return")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#reading-return")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#reading-return")).toBeHidden();
+
+  // Expired TTL entry in localStorage is cleared cleanly on reload.
+  await page.evaluate((id) => {
+    localStorage.setItem(
+      `wr2:jump-return:doc:${id}`,
+      JSON.stringify({
+        doc_id: id,
+        anchor: { block_id: "b1", start: 0 },
+        label: "回到刚才",
+        expiresAt: Date.now() - 1000,
+        turns: 0,
+        armed: true,
+      }),
+    );
+  }, doc.id);
+  await page.reload();
+  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   await expect(page.locator("#reading-return")).toBeHidden();
 });

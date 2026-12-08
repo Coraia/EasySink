@@ -1,6 +1,9 @@
 import { openReadingAI } from "./ai-setup-guard.js";
 import { $, api, e, local, toast, toastEnabled, setToastEnabled, devToolsEnabled } from "./core.js";
 
+const JUMP_RETURN_MAX_TURNS = 3;
+const JUMP_RETURN_TTL_MS = 5 * 60 * 1000;
+
 const icons = {
   outline: '<path d="M4 5h16M4 12h16M4 19h16"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -434,31 +437,81 @@ export function installReaderChrome(r) {
       ? `jump-return:book:${r.doc.chapter.book_id}`
       : `jump-return:doc:${r.doc.id}`;
   const returnBtn = $("#reading-return");
-  const syncReturnPill = () => {
+  let returnExpiryTimer = 0, returnArmTimer = 0;
+  const clearReturnTimers = () => {
+    clearTimeout(returnExpiryTimer);
+    clearTimeout(returnArmTimer);
+    returnExpiryTimer = 0;
+    returnArmTimer = 0;
+  };
+  const readJumpReturn = () => {
     const saved = local.get(returnKey);
-    if (!returnBtn) return;
-    if (saved?.doc_id && saved?.anchor) {
-      returnBtn.textContent = `↩ ${saved.label || "回到刚才"}`;
-      returnBtn.hidden = false;
+    if (
+      !saved?.doc_id ||
+      !saved?.anchor ||
+      !Number.isFinite(saved.expiresAt) ||
+      Date.now() >= saved.expiresAt
+    ) {
+      if (saved) local.remove(returnKey);
+      return null;
+    }
+    return saved;
+  };
+  const syncReturnPill = () => {
+    clearReturnTimers();
+    const saved = readJumpReturn();
+    if (saved) {
+      r.returnAnchor = saved.doc_id === r.doc.id ? { ...saved.anchor } : null;
+      if (returnBtn) {
+        returnBtn.textContent = `↩ ${saved.label || "回到刚才"}`;
+        returnBtn.hidden = false;
+      }
+      returnExpiryTimer = setTimeout(
+        () => r.clearJumpReturn(),
+        Math.max(0, saved.expiresAt - Date.now()),
+      );
+      if (!saved.armed) {
+        returnArmTimer = setTimeout(() => {
+          returnArmTimer = 0;
+          const current = readJumpReturn();
+          if (current && !current.armed) {
+            current.armed = true;
+            local.set(returnKey, current);
+          }
+        }, 500);
+      }
     } else {
-      returnBtn.hidden = true;
+      r.returnAnchor = null;
+      if (returnBtn) returnBtn.hidden = true;
     }
   };
-  r.recordJumpReturn = (label = "回到刚才") => {
-    const pos = r.position();
-    if (!pos) return;
-    r.returnAnchor = { ...pos };
-    local.set(returnKey, { doc_id: r.doc.id, anchor: pos, label });
+  r.recordJumpReturn = (label = "回到刚才", { preserveExisting = false } = {}) => {
+    const existing = preserveExisting ? readJumpReturn() : null;
+    const pos = existing ? null : r.position();
+    if (!existing && !pos) return;
+    const originDocId = existing ? existing.doc_id : r.doc.id;
+    const originAnchor = existing ? existing.anchor : pos;
+    const now = Date.now();
+    local.set(returnKey, {
+      doc_id: originDocId,
+      anchor: originAnchor,
+      label,
+      recordedAt: now,
+      expiresAt: now + JUMP_RETURN_TTL_MS,
+      turns: 0,
+      armed: false,
+    });
     syncReturnPill();
   };
   r.clearJumpReturn = () => {
+    clearReturnTimers();
     r.returnAnchor = null;
     local.remove(returnKey);
-    syncReturnPill();
+    if (returnBtn) returnBtn.hidden = true;
   };
   if (returnBtn) {
     r.scope.on(returnBtn, "click", async () => {
-      const saved = local.get(returnKey);
+      const saved = readJumpReturn();
       r.clearJumpReturn();
       if (!saved?.doc_id || !saved?.anchor) return;
       if (saved.doc_id === r.doc.id) {
@@ -467,10 +520,43 @@ export function installReaderChrome(r) {
         r.ctx.navigate(`#/read/${saved.doc_id}`);
       }
     });
+    r.on("before-page", (ev) => {
+      if (ev?.detail?.reflow) return;
+      const saved = readJumpReturn();
+      if (!saved) {
+        if (!returnBtn.hidden) r.clearJumpReturn();
+        return;
+      }
+      if (!saved.armed) return;
+      saved.turns = (saved.turns || 0) + 1;
+      if (saved.turns >= JUMP_RETURN_MAX_TURNS) r.clearJumpReturn();
+      else local.set(returnKey, saved);
+    });
+    r.on("position", () => {
+      const saved = readJumpReturn();
+      if (!saved) {
+        if (!returnBtn.hidden) r.clearJumpReturn();
+        return;
+      }
+      if (!saved.armed) {
+        clearTimeout(returnArmTimer);
+        returnArmTimer = 0;
+        saved.armed = true;
+        local.set(returnKey, saved);
+        return;
+      }
+      if (saved.doc_id === r.doc.id && r.isAnchorVisible(saved.anchor)) {
+        r.clearJumpReturn();
+      }
+    });
+    r.scope.on(document, "visibilitychange", () => {
+      if (!document.hidden) syncReturnPill();
+    });
     syncReturnPill();
   }
   close();
   r.scope.cleanup(() => {
+    clearReturnTimers();
     stopKeyboardPaging();
     stage.inert = false;
     document.body.classList.remove("paged-reading");

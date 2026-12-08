@@ -668,6 +668,8 @@ export class AnnotationReflow {
         gloss.style.pointerEvents='none';
       }
       node.style.borderColor='transparent';node.style.background='transparent';delete node.dataset.annotation;delete node.dataset.target;delete node.dataset.kind;
+      node.classList.remove('reflow-annotated','reflow-target-annotated');
+      node.querySelectorAll('.reflow-annotated,.reflow-target-annotated').forEach(el=>el.classList.remove('reflow-annotated','reflow-target-annotated'));
       if(node!==this.targetNode) {node.removeAttribute('role');node.removeAttribute('tabindex');}
     }
     for(const node of plan.words) {if(reused.has(node))continue;delete node.dataset.word;delete node.dataset.target;delete node.dataset.kind;node.removeAttribute('role');node.removeAttribute('tabindex');node.setAttribute('aria-hidden','true');node.style.pointerEvents='none';node.style.visibility='hidden';}
@@ -743,10 +745,21 @@ export class AnnotationReflow {
     });
     if(!this.targetNode.isConnected) this.targetNode=[...document.querySelectorAll("#article [data-word]")].find(n=>n.dataset.sourceBlock===this.anchor.block_id && +n.dataset.sourceStart===this.anchor.start);
     const focused=state.annotations.find(a=>a.block.id===this.anchor.block_id && a.start<=this.anchor.start && a.end>=this.anchor.end);
-    this.targetNode.classList.remove('annotation');
+    this.targetNode.classList.remove('annotation','reflow-annotated');
     this.targetNode.classList.toggle('reflow-target-annotated',Boolean(focused));
-    if(focused) {this.targetNode.dataset.annotation=this.annotationIndex(focused);this.targetNode.dataset.target=focused.target;}
-    else {delete this.targetNode.dataset.annotation;delete this.targetNode.dataset.target;}
+    const targetWrapper=this.targetNode.closest('.annotation,.annotation-slot');
+    if(focused) {
+      this.targetNode.style.borderColor='';
+      if(targetWrapper && targetWrapper!==this.targetNode) targetWrapper.style.borderColor='';
+      this.targetNode.dataset.annotation=this.annotationIndex(focused);this.targetNode.dataset.target=focused.target;
+    } else {
+      this.targetNode.style.borderColor='transparent';
+      if(targetWrapper && targetWrapper!==this.targetNode) {
+        targetWrapper.style.borderColor='transparent';
+        targetWrapper.classList.remove('reflow-annotated','reflow-target-annotated');
+      }
+      delete this.targetNode.dataset.annotation;delete this.targetNode.dataset.target;
+    }
     this.canonicalState=state;
     if(window.nativeBenchmarkOptions?.profile) {
       this.drawTrace ||= [];this.drawTrace.push({at:drawStarted,prefix:prefixReady-drawStarted,words:wordsReady-prefixReady,rest:performance.now()-wordsReady});
@@ -907,9 +920,20 @@ export class AnnotationReflow {
     const anchor=state.context.anchor;
     const target=[...leaf.querySelectorAll('[data-word]')].find(node=>node.dataset.sourceBlock===anchor.block_id && +node.dataset.sourceStart===anchor.start);
     if(target) {
-      target.classList.remove('annotation');target.classList.toggle('reflow-target-annotated',Boolean(state.focusedBinding));
-      if(state.focusedBinding) {target.dataset.annotation=state.focusedBinding.index;target.dataset.target=state.focusedBinding.target;}
-      else {delete target.dataset.annotation;delete target.dataset.target;}
+      target.classList.remove('annotation','reflow-annotated');target.classList.toggle('reflow-target-annotated',Boolean(state.focusedBinding));
+      const targetWrapper=target.closest('.annotation,.annotation-slot');
+      if(state.focusedBinding) {
+        target.style.borderColor='';
+        if(targetWrapper && targetWrapper!==target) targetWrapper.style.borderColor='';
+        target.dataset.annotation=state.focusedBinding.index;target.dataset.target=state.focusedBinding.target;
+      } else {
+        target.style.borderColor='transparent';
+        if(targetWrapper && targetWrapper!==target) {
+          targetWrapper.style.borderColor='transparent';
+          targetWrapper.classList.remove('reflow-annotated','reflow-target-annotated');
+        }
+        delete target.dataset.annotation;delete target.dataset.target;
+      }
     }
     leaf.querySelectorAll('.reflow-moving').forEach(node=>node.classList.remove('reflow-moving'));
     state.snapshotLeaves[page]=leaf;

@@ -660,3 +660,83 @@ test("when collections plugin is disabled, floating × is absent and Option+clic
   await expect(page.locator(".annotation-pop h3")).toHaveText("ubiquitous");
   await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(2);
 });
+
+test("dismissing multiple words sequentially leaves no dotted underline on either dismissed word", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/profile", {
+    data: { density: 0, vocab_size: 8000, l1_enabled: false, repeat: false },
+  });
+  const doc = await (
+    await request.post("/api/documents", {
+      data: {
+        title: "No Underline After Dismiss",
+        text: "The ubiquitous idea and a resilient method and an eloquent speaker shaped the whole debate.",
+      },
+    })
+  ).json();
+  page.__resetTasks.push(() => resetWords(request, doc, ["ubiquitous", "resilient", "eloquent"]));
+
+  await read(page, doc.id);
+  for (const target of ["ubiquitous", "resilient", "eloquent"]) {
+    await page.locator(`#article [data-word="${target}"]`).first().click();
+    await page.getByRole("button", { name: "需注释：后续该词或短语继续显示", exact: true }).click();
+    await page.getByRole("button", { name: "关闭注释", exact: true }).click();
+  }
+  await expect.poll(() => visibleGlossCount(page, "ubiquitous")).toBe(1);
+  await expect.poll(() => visibleGlossCount(page, "resilient")).toBe(1);
+  await expect.poll(() => visibleGlossCount(page, "eloquent")).toBe(1);
+
+  const underlineVisible = (word) =>
+    page.locator(`#article [data-word="${word}"]`).first().evaluate((el) => {
+      const checkNode = (node) => {
+        if (!node) return false;
+        const css = getComputedStyle(node);
+        const decoLine = css.textDecorationLine || "";
+        const decoColor = css.textDecorationColor || "";
+        const hasTextUnderline =
+          decoLine.includes("underline") &&
+          decoColor !== "rgba(0, 0, 0, 0)" &&
+          decoColor !== "transparent";
+        const borderWidth = parseFloat(css.borderBottomWidth) || 0;
+        const borderColor = css.borderBottomColor || "";
+        const hasBorderUnderline =
+          borderWidth > 0 &&
+          css.borderBottomStyle !== "none" &&
+          borderColor !== "rgba(0, 0, 0, 0)" &&
+          borderColor !== "transparent";
+        return hasTextUnderline || hasBorderUnderline;
+      };
+      return {
+        hasReflowClass:
+          el.classList.contains("reflow-annotated") ||
+          el.classList.contains("reflow-target-annotated"),
+        hasUnderline:
+          checkNode(el) || checkNode(el.closest(".annotation, .annotation-slot")),
+      };
+    });
+
+  // Dismiss first word ("resilient"), then second word ("eloquent") in the reflowed spread.
+  for (const target of ["resilient", "eloquent"]) {
+    await page.locator(`#article [data-target="${target}"]`).first().hover();
+    const badge = page.locator("[data-gloss-dismiss]");
+    await expect(badge).toBeVisible();
+    await badge.click();
+    await expect.poll(() => visibleGlossCount(page, target)).toBe(0);
+  }
+
+  await expect.poll(() => underlineVisible("resilient")).toEqual({
+    hasReflowClass: false,
+    hasUnderline: false,
+  });
+  await expect.poll(() => underlineVisible("eloquent")).toEqual({
+    hasReflowClass: false,
+    hasUnderline: false,
+  });
+  // Remaining annotated word ("ubiquitous") keeps its dotted underline.
+  await expect.poll(() => underlineVisible("ubiquitous")).toEqual({
+    hasReflowClass: true,
+    hasUnderline: true,
+  });
+});

@@ -18,13 +18,13 @@ import { offerAISetup } from "./ai-setup-guard.js";
 import { installContextPopup } from "./assist-popup.js";
 
 export function setupReadingInteractions(r) {
-  r.events = new EventTarget();
+  r.events ||= new EventTarget();
   r.selectionActions = new Map();
   r.assists = [];
   r.pending = new Map();
   const regenerateActions = new Set();
-  r.emit = (name, detail) => r.events.dispatchEvent(new CustomEvent(name, {detail}));
-  r.on = (name, fn) => r.scope.on(r.events, name, fn);
+  r.emit ||= (name, detail) => r.events.dispatchEvent(new CustomEvent(name, {detail}));
+  r.on ||= (name, fn) => r.scope.on(r.events, name, fn);
   r.status = (text, { notice = false, error = false } = {}) => {
     if (r.scope.signal.aborted) return;
     $("#reader-save").textContent = text;

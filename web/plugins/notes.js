@@ -139,9 +139,6 @@ export class ReaderNotes {
     this.ids = this.book
       ? (reader.doc.chapters || []).map((c) => c.doc_id).concat(reader.doc.id)
       : [reader.doc.id];
-    this.returnKey = this.book != null
-      ? `note-return:book:${this.book}`
-      : `note-return:document:${reader.doc.id}`;
     this.applied = new Map();
     this.blocks = new Map(reader.doc.blocks.map((b) => [b.id, b]));
     this.noteIndex = null;
@@ -154,12 +151,6 @@ export class ReaderNotes {
     r.selectionAction("notes", "记一笔", () => {
       if (r.selection) this.fresh({ ...r.selection });
     });
-    this.back = document.createElement("button");
-    this.back.className = "text-button note-return";
-    this.back.textContent = "回到刚才";
-    this.back.hidden = true;
-    $(".reader-page-caption").append(this.back);
-    r.scope.on(this.back, "click", () => this.returnToSource());
     r.scope.cleanup(noteStore.subscribe((entry) => this.changed(entry)));
     r.on("draw", () => this.paint());
     let version = r.doc.version;
@@ -182,23 +173,15 @@ export class ReaderNotes {
     });
     r.scope.cleanup(() => {
       CSS.highlights?.delete("reader-notes");
-      this.back.remove();
       if (r.notesController === this) delete r.notesController;
     });
     await this.reload();
     if (r.scope.signal.aborted) return;
     noteStore.migrate(r.doc.id, this.notes);
-    // The old global slot could point into an unrelated book. Do not migrate it.
+    // Clean up legacy note-return keys now handled by #reading-return.
     local.remove("note-return");
-    const origin = local.get(this.returnKey);
-    if (this.ownsReturn(origin)) {
-      this.origin = origin;
-      this.back.hidden = false;
-    } else if (origin) local.remove(this.returnKey);
+    local.remove(this.book != null ? `note-return:book:${this.book}` : `note-return:document:${r.doc.id}`);
     this.badge();
-  }
-  ownsReturn(origin) {
-    return !!origin?.anchor && this.ids.some(id => String(id) === String(origin.doc_id));
   }
   async reload() {
     this.notes = await api(
@@ -336,9 +319,29 @@ export class ReaderNotes {
     if (n.anchor?.segments?.length) {
       const parts = n.anchor.segments.map(part => this.resolved({ ...n, quote: part.quote,
         anchor: { ...n.anchor, ...part, segments: [] } }));
-      if (parts.some(part => !part)) return null;
+      if (parts.some(part => !part)) {
+        if (this.r.doc.pdf && n.quote) {
+          return this.resolved({
+            ...n,
+            anchor: { ...n.anchor, ...n.anchor.segments[0], quote: n.quote, segments: [] },
+          });
+        }
+        return null;
+      }
       const indexes = parts.map(part => this.r.doc.blocks.findIndex(b => b.id === part.block_id));
-      if (indexes.some((index, i) => i && index !== indexes[i - 1] + 1)) return null;
+      if (indexes.some((index, i) => index < 0 || (i && index !== indexes[i - 1] && index !== indexes[i - 1] + 1)))
+        return null;
+      if (new Set(indexes).size === 1) {
+        return {
+          ...n.anchor,
+          block_id: parts[0].block_id,
+          version: this.r.doc.version,
+          start: Math.min(...parts.map(part => part.start)),
+          end: Math.max(...parts.map(part => part.end)),
+          quote: n.quote,
+          segments: [],
+        };
+      }
       return combineSelection(parts, { ...n.anchor, version: this.r.doc.version });
     }
     const image = imageReference(n);
@@ -398,33 +401,25 @@ export class ReaderNotes {
     }
     if (!n.quote) return null;
     if (this.r.doc.pdf) {
-      const source = n.anchor?.pdf_source;
-      if (
-        !source ||
-        (source.source_sha256 &&
-          source.source_sha256 !== this.r.doc.pdf.source_sha256)
-      )
-        return null;
-      const matches = this.r.doc.blocks.filter(
-        (block) =>
-          block.source?.page_number === source.page_number &&
-          Array.isArray(source.bbox) &&
-          source.bbox.length === 4 &&
-          Array.isArray(block.source.bbox) &&
-          source.bbox.every(
-            (number, i) =>
-              Number.isFinite(number) &&
-              Math.abs(number - block.source.bbox[i]) <= 0.1,
-          ),
-      );
-      if (matches.length !== 1) return null;
-      const block = this.r.pdfAnchorBlock?.(n.anchor) || matches[0];
-      if (block.id !== matches[0].id) return null;
+      const block = this.r.pdfAnchorBlock?.({
+        ...n.anchor,
+        quote: n.anchor?.quote || n.quote,
+      });
+      if (!block) return null;
       const start = n.anchor?.start || 0,
         end = n.anchor?.end || start + n.quote.length;
-      const range = this.resolveQuoteRange(block, start, end, n.quote);
+      const range =
+        (block.id === n.anchor?.block_id &&
+          this.resolveQuoteRange(block, start, end, n.quote)) ||
+        this.r.pdfAnchorRange?.(block, { ...n.anchor, quote: n.quote });
       if (!range) return null;
-      return { ...n.anchor, block_id: block.id, ...range, quote: n.quote };
+      return {
+        ...n.anchor,
+        block_id: block.id,
+        version: this.r.doc.version,
+        ...range,
+        quote: n.quote,
+      };
     }
     let block = this.r.doc.blocks.find((b) => b.id === n.anchor?.block_id);
     let start = n.anchor?.start || 0,
@@ -870,27 +865,10 @@ export class ReaderNotes {
       return;
     }
     const anchor = this.resolved(note) || note.anchor || { quote: note.quote };
-    this.origin ||= { doc_id: this.r.doc.id, anchor: this.r.position() };
-    this.r.returnAnchor =
-      this.origin.doc_id === this.r.doc.id ? this.origin.anchor : null;
-    local.set(this.returnKey, this.origin);
+    this.r.recordJumpReturn?.("回到刚才", { preserveExisting: true });
     this.r.focus.close();
     this.r.selection = null;
     if (note.doc_id !== this.r.doc.id) this.r.ctx.jump(note.doc_id, anchor);
-    else {
-      await this.r.restore(anchor);
-      this.back.hidden = false;
-    }
-  }
-  async returnToSource() {
-    const origin = this.origin;
-    this.origin = null;
-    local.remove(this.returnKey);
-    this.back.hidden = true;
-    this.r.returnAnchor = null;
-    if (!this.ownsReturn(origin)) return;
-    if (origin.doc_id !== this.r.doc.id)
-      this.r.ctx.jump(origin.doc_id, origin.anchor);
-    else await this.r.restore(origin.anchor);
+    else await this.r.restore(anchor);
   }
 }
