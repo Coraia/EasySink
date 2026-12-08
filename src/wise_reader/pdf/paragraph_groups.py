@@ -60,6 +60,13 @@ def _page_body_sups(boxes, target_obj, target_top):
     return markers
 
 
+def _is_footnote_rule(obj, box):
+    if obj.get('type') != 'image_fallback' or obj.get('text', '').strip():
+        return False
+    w, h = box[2] - box[0], box[3] - box[1]
+    return h <= 6 and w >= max(24, h * 6)
+
+
 def _margin_objects(page):
     height = page.get('height', 0)
     if not height or not page.get('width'):
@@ -117,7 +124,10 @@ def _margin_objects(page):
         clearance = min(size, line_size) * .65
         if side and all(max(box[1] - other[3], other[1] - box[3]) >= clearance
                         for item, other in neighbours
-                        if item is not obj and not (sup_footnote and id(item) in sup_footnotes)):
+                        if item is not obj
+                        and not (sup_footnote and id(item) in sup_footnotes)
+                        and not (side == 'footnote' and _is_footnote_rule(item, other)
+                                 and 0 <= box[1] - other[3] <= 24)):
             result.append((obj, side, text, box, body_size))
     return result
 
@@ -165,12 +175,9 @@ def _furniture(pages):
                          and (box := _box(obj))]
         if footnote_tops:
             for obj in page['blocks']:
-                if id(obj) in result or obj.get('type') != 'image_fallback':
+                if id(obj) in result or not (box := _box(obj)) or not _is_footnote_rule(obj, box):
                     continue
-                if obj.get('text', '').strip() or not (box := _box(obj)):
-                    continue
-                w, h = box[2] - box[0], box[3] - box[1]
-                if h <= 6 and w >= max(24, h * 6) and any(0 <= top - box[3] <= 24 for top in footnote_tops):
+                if any(0 <= top - box[3] <= 24 for top in footnote_tops):
                     result[id(obj)] = ('footnote-separator', 'detached-footnote-rule')
     return result
 

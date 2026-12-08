@@ -683,3 +683,68 @@ def test_numbered_caps_runin_heading_splits_and_merges_with_following_paragraph(
         ("heading", "2. THE EXALTATION OF CHRIST BOTH SCRIPTURAL AND REASONABLE."),
         ("paragraph", "There is abundant"),
     ]
+
+
+def test_indented_first_line_merges_into_paragraph_and_roman_runin_splits():
+    # Note #24: a 20pt first-line indent (x0=92 vs body x0=72, 12pt height) used
+    # to split off the opening line into its own 1-line block.
+    line1 = "The doctrine of the application of the merits of Christ naturally leads on to the"
+    line2 = "doctrine of the Church, for the Church consists of those who are partakers of Christ."
+    page = source_page(612, "Header", "Footer", ((line1,), 372), ((line2,), 389))
+    b1, b2 = page["blocks"][1], page["blocks"][2]
+    b1["source"]["bbox"] = [92.0, 372.0, 506.0, 384.0]
+    b2["source"]["bbox"] = [72.0, 389.0, 536.0, 420.0]
+    b2["inline_styles"] = [{"start": 0, "end": 8, "kind": "italic"}]
+
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    merged = blocks[1]
+    assert merged["type"] == "paragraph"
+    assert merged["text"] == f"{line1} {line2}"
+    assert [(s["kind"], merged["text"][s["start"]:s["end"]]) for s in merged["inline_styles"]] == [
+        ("italic", "doctrine")
+    ]
+
+    # Roman-numeral indented run-in heading splits and joins onto the unindented body line.
+    r_head = "I. IN THE OLD TESTAMENT. The Old Testament employs two words to designate the"
+    r_body = "Church, namely qahal and edhah."
+    p2 = source_page(614, "Header", "Footer", ((r_head,), 204), ((r_body,), 221))
+    p2["blocks"][1]["source"]["bbox"] = [92.0, 204.0, 525.0, 216.0]
+    p2["blocks"][2]["source"]["bbox"] = [72.0, 221.0, 538.0, 260.0]
+    _, p2_blocks, _ = build_representation([p2], 1, "fixture")
+    assert (p2_blocks[1]["type"], p2_blocks[1]["text"]) == ("heading", "I. IN THE OLD TESTAMENT.")
+    assert (p2_blocks[2]["type"], p2_blocks[2]["text"]) == (
+        "paragraph",
+        "The Old Testament employs two words to designate the Church, namely qahal and edhah.",
+    )
+
+
+def test_footnote_separator_rule_does_not_block_superscript_footnote_detection():
+    # Note #28: a 2pt footnote separator image_fallback ~8pt above a merged
+    # superscript footnote block must not fail the footnote's clearance check.
+    body = "First claim1 and second claim2 appear in the body paragraph."
+    note_text = "1 First source, p. 95. 2 Second source, p. 10."
+    page = source_page(613, "Header", note_text, ((body,), 76))
+    body_block, note_block = page["blocks"][1], page["blocks"][2]
+    body_block["source"]["bbox"] = [72.0, 76.0, 538.0, 387.0]
+    body_block["inline_styles"] = [
+        {"start": body.index("1"), "end": body.index("1") + 1, "kind": "sup"},
+        {"start": body.index("2"), "end": body.index("2") + 1, "kind": "sup"},
+    ]
+    note_block["source"]["bbox"] = [72.0, 618.37, 535.38, 719.95]
+    note_block["inline_styles"] = [
+        {"start": 0, "end": 1, "kind": "sup"},
+        {"start": note_text.index("2"), "end": note_text.index("2") + 1, "kind": "sup"},
+    ]
+    rule = {
+        "id": "613-sep",
+        "type": "image_fallback",
+        "text": "",
+        "asset_url": "/api/pdf/assets/sep.png",
+        "source": {"page_number": 613, "bbox": [71.0, 608.0, 173.0, 610.0]},
+    }
+    page["blocks"].insert(2, rule)
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    assert all(b["id"] != "pdf-613-sep" for b in blocks)
+    fn = blocks[-1]
+    assert fn["type"] == fn["pdf_role"] == "footnote"
+    assert len(fn.get("footnote_references") or []) == 2

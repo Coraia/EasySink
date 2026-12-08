@@ -37,7 +37,8 @@ def _can_join_runin_body(orig_block, next_block):
     return (
         next_box[1] >= orig_box[1]
         and next_box[1] - orig_box[3] <= line_h * 1.5
-        and abs(next_box[0] - orig_box[0]) <= line_h * 1.5
+        and (abs(next_box[0] - orig_box[0]) <= line_h * 1.5
+             or 0 < orig_box[0] - next_box[0] <= line_h * 2.5)
     )
 
 
@@ -158,6 +159,82 @@ def _split_runin_headings(page_blocks):
     return out
 
 
+def _can_merge_indented_first_line(cur, nxt):
+    if (
+        cur.get("type") != "paragraph"
+        or nxt.get("type") != "paragraph"
+        or cur.get("asset")
+        or cur.get("asset_url")
+        or nxt.get("asset")
+        or nxt.get("asset_url")
+        or cur.get("inline_objects")
+    ):
+        return False
+    raw = cur.get("raw_text") or cur.get("text") or ""
+    if "\n" in raw or not raw.strip():
+        return False
+    cb = cur.get("source", {}).get("bbox")
+    nb = nxt.get("source", {}).get("bbox")
+    if not (isinstance(cb, list) and len(cb) == 4 and isinstance(nb, list) and len(nb) == 4):
+        return False
+    line_h = cb[3] - cb[1]
+    if not (6.0 <= line_h <= 24.0):
+        return False
+    gap = nb[1] - cb[3]
+    indent = cb[0] - nb[0]
+    next_width = nb[2] - nb[0]
+    if next_width <= 0:
+        return False
+    return (
+        -line_h * 0.3 <= gap <= line_h * 0.9
+        and line_h * 0.8 <= indent <= line_h * 2.5
+        and cb[2] >= nb[0] + next_width * 0.70
+    )
+
+
+def _merge_indented_first_lines(page_blocks):
+    out = []
+    i = 0
+    while i < len(page_blocks):
+        cur = page_blocks[i]
+        if i + 1 < len(page_blocks) and _can_merge_indented_first_line(cur, page_blocks[i + 1]):
+            nxt = page_blocks[i + 1]
+            prefix_len = len(cur["text"]) + 1
+            cur_source = cur.get("source", {})
+            nxt_source = nxt.get("source", {})
+            merged_source = {**cur_source}
+            if cur_source.get("bbox") and nxt_source.get("bbox"):
+                merged_source["bbox"] = _union_boxes([cur_source["bbox"], nxt_source["bbox"]])
+            if cur_source.get("glyphs") and nxt_source.get("glyphs"):
+                merged_source["glyphs"] = [*cur_source["glyphs"], *nxt_source["glyphs"]]
+            else:
+                merged_source.pop("glyphs", None)
+            merged = {
+                **cur,
+                "text": cur["text"] + " " + nxt["text"],
+                "raw_text": (cur.get("raw_text") or cur["text"]) + "\n" + (nxt.get("raw_text") or nxt["text"]),
+                "source": merged_source,
+            }
+            cur_styles = list(cur.get("inline_styles") or [])
+            nxt_styles = [
+                {**s, "start": s["start"] + prefix_len, "end": s["end"] + prefix_len}
+                for s in (nxt.get("inline_styles") or [])
+            ]
+            if cur_styles or nxt_styles:
+                merged["inline_styles"] = [*cur_styles, *nxt_styles]
+            if nxt.get("inline_objects"):
+                merged["inline_objects"] = [
+                    {**o, "start": o["start"] + prefix_len, "end": o["end"] + prefix_len}
+                    for o in nxt["inline_objects"]
+                ]
+            out.append(merged)
+            i += 2
+            continue
+        out.append(cur)
+        i += 1
+    return out
+
+
 def _utf16(text, pos):
     return len(text[:pos].encode('utf-16-le')) // 2
 
@@ -261,7 +338,11 @@ def build_representation(pages, book_id, source_sha256, scope=None, page_count=N
     overrides = overrides or {}
     classified = []
     for raw_page in pages:
-        page = {**raw_page, 'blocks': _split_runin_headings(list(raw_page['blocks'])), 'non_content_objects': []}
+        page = {
+            **raw_page,
+            'blocks': _merge_indented_first_lines(_split_runin_headings(list(raw_page['blocks']))),
+            'non_content_objects': [],
+        }
         for index, original in enumerate(raw_page.get('non_content_objects', [])):
             key = original.get('id', f"p{page['page_number']:06d}-margin-{index}")
             item = {**original, 'id': key}

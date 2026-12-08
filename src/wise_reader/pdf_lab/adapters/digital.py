@@ -13,14 +13,14 @@ from pathlib import Path
 from statistics import median
 
 _NUMBERED_CAPS_RUNIN = re.compile(
-    r"^(\d+(?:\.\d+)*\.\s+"
+    r"^((?:\d+(?:\.\d+)*|[IVXLCDM]+)\.\s+"
     r"[A-Z][A-Z0-9'’\"“”(),;:/&\-–—.]*"
     r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+?[.?!:])"
     r"\s+(.+)$",
     re.DOTALL,
 )
 _NUMBERED_CAPS_SOLO = re.compile(
-    r"^(\d+(?:\.\d+)*\.\s+"
+    r"^((?:\d+(?:\.\d+)*|[IVXLCDM]+)\.\s+"
     r"[A-Z][A-Z0-9'’\"“”(),;:/&\-–—.]*"
     r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+[.?!:]?)$"
 )
@@ -28,7 +28,7 @@ _CAPS_WORD = re.compile(r"[A-Z]{2,}")
 
 
 def _valid_caps_heading(heading):
-    rest = re.sub(r"^\d+(?:\.\d+)*\.\s+", "", heading)
+    rest = re.sub(r"^(?:\d+(?:\.\d+)*|[IVXLCDM]+)\.\s+", "", heading)
     return (
         not any(ch.islower() for ch in rest)
         and sum(ch.isupper() for ch in rest) >= 6
@@ -564,7 +564,11 @@ class DigitalAdapter:
             previous_text_box=previous.get('text_bbox',previous['source']['bbox']) if previous else None
             if (kind == 'paragraph' and previous and previous['type'] in ['paragraph','list'] and page.rotation == 0
                 and previous_baseline is not None and 0<baseline(line)-previous_baseline<=join_leading
-                and -base_size*.3 <= bbox[1]-previous_text_box[3] and abs(bbox[0]-previous_text_box[0]) <= base_size*1.5):
+                and -base_size*.3 <= bbox[1]-previous_text_box[3]
+                and (abs(bbox[0]-previous_text_box[0]) <= base_size*1.5
+                     or ('\n' not in previous['raw_text']
+                         and 0 < previous_text_box[0]-bbox[0] <= base_size*2.5
+                         and previous_text_box[2] >= bbox[0] + (bbox[2]-bbox[0])*.70))):
                 offset=len(previous['text'])+1
                 if inline_styles:
                     previous.setdefault('inline_styles',[]).extend({**s,'start':s['start']+offset,'end':s['end']+offset} for s in inline_styles)
