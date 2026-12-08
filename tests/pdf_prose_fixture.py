@@ -74,6 +74,64 @@ def pdf_fixture(case):
             (300, 24, 9, "375"),
         ])
         pages.append(rows)
+    elif case == "cross-page-selection":
+        p1_sentences = [
+            f"Page one section {i:02d} examines how historical theology traces continuity across chapters."
+            for i in range(1, 5)
+        ]
+        p1_lines = wrap(" ".join(p1_sentences) + " Opening cites Calvin18. The opening clause continues", width=86)
+        rows1 = [(56, 758, 9, "SYSTEMATIC THEOLOGY")]
+        for idx, text in enumerate(p1_lines):
+            y = 710 - idx * 14
+            if "Calvin18." in text:
+                before, after = text.split("18", 1)
+                x18 = 56 + len(before) * 5.0
+                rows1.append((56, y, 11, before))
+                rows1.append((x18, y + 4, 7, "18"))
+                rows1.append((x18 + 9, y, 11, after))
+            else:
+                rows1.append((56, y, 11, text))
+        rows1.extend([
+            (56, 86, 7, "18"),
+            (66, 82, 11, " Inst. Bk. II, XVI, 8."),
+            (300, 24, 9, "380"),
+        ])
+        pages.append(rows1)
+
+        p2_sentences = [
+            f"across page two section {i:02d} with clear analytical prose for reading."
+            if i == 1
+            else f"Page two section {i:02d} elaborates the argument with careful textual precision."
+            for i in range(1, 8)
+        ]
+        p2_lines = wrap(" ".join(p2_sentences) + " Closing cites Bavinck19. The closing clause ends", width=86)
+        rows2 = [(56, 758, 9, "SYSTEMATIC THEOLOGY")]
+        for idx, text in enumerate(p2_lines):
+            y = 710 - idx * 14
+            if "Bavinck19." in text:
+                before, after = text.split("19", 1)
+                x19 = 56 + len(before) * 5.0
+                rows2.append((56, y, 11, before))
+                rows2.append((x19, y + 4, 7, "19"))
+                rows2.append((x19 + 9, y, 11, after))
+            else:
+                rows2.append((56, y, 11, text))
+        rows2.extend([
+            (56, 86, 7, "19"),
+            (66, 82, 11, " Geref. Dogm. III, p. 547."),
+            (300, 24, 9, "381"),
+        ])
+        pages.append(rows2)
+
+        p3_sentences = [
+            f"Page three section {i:02d} carries the final discussion forward into the concluding spread."
+            for i in range(1, 8)
+        ]
+        p3_lines = wrap(" ".join(p3_sentences), width=86)
+        rows3 = [(56, 758, 9, "SYSTEMATIC THEOLOGY")]
+        rows3.extend((56, 710 - idx * 14, 11, text) for idx, text in enumerate(p3_lines))
+        rows3.append((300, 24, 9, "382"))
+        pages.append(rows3)
     elif case == "long-paragraph":
         sentences = [
             f"Sentence {i:02d} records how the union of the Logos with human nature remained intact across the passage of the treatise."
@@ -108,8 +166,8 @@ def pdf_fixture(case):
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
     word_spacing = "-1.4 Tw " if case == "literal-spaces" else ""
-    for rows in pages:
-        extra = "56 104 m 200 104 l S\n" if case == "footnote-jump" else ""
+    for page_idx, rows in enumerate(pages):
+        extra = "56 104 m 200 104 l S\n" if (case == "footnote-jump" or (case == "cross-page-selection" and page_idx < 2)) else ""
         stream = (extra + "\n".join(f"BT /F1 {size} Tf {word_spacing}1 0 0 1 {x} {y} Tm ({s}) Tj ET" for x, y, size, s in rows)).encode()
         index = len(objects) + 1
         kids.append(f"{index} 0 R")

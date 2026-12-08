@@ -1,3 +1,5 @@
+import { isNonBodyBlock } from "./selection-range.js";
+
 // A logical paragraph keeps its original single-page source blocks and offsets.
 export function paragraphAnchor(reader, id) {
   const blocks = reader.doc.blocks, current = blocks.find(b => b.id === id);
@@ -6,10 +8,15 @@ export function paragraphAnchor(reader, id) {
   const group = current.paragraph_group;
   if (!reader.doc.pdf || !group || !Array.isArray(group.blocks) ||
       group.blocks.length < 2 || group.blocks.length > 256 || !group.blocks.includes(id)) return single();
-  const first = blocks.findIndex(b => b.id === group.blocks[0]);
-  const members = blocks.slice(first, first + group.blocks.length);
-  if (first < 0 || members.length !== group.blocks.length || members.some((b, i) =>
-    b.id !== group.blocks[i] || b.type !== "paragraph" || b.asset_url || b.inline_objects?.length ||
+  const positions = group.blocks.map(bid => blocks.findIndex(b => b.id === bid));
+  if (positions.some((pos, i) => pos < 0 || (i > 0 && pos <= positions[i - 1]))) return single();
+  const memberSet = new Set(group.blocks);
+  for (let i = positions[0]; i <= positions.at(-1); i++) {
+    if (!memberSet.has(blocks[i].id) && !isNonBodyBlock(blocks[i])) return single();
+  }
+  const members = positions.map(pos => blocks[pos]);
+  if (members.some(b =>
+    b.type !== "paragraph" || b.asset_url || b.inline_objects?.length ||
     b.paragraph_group?.id !== group.id || JSON.stringify(b.paragraph_group.blocks) !== JSON.stringify(group.blocks) ||
     b.source?.book_id !== reader.doc.pdf.book_id || b.source?.source_sha256 !== reader.doc.pdf.source_sha256 ||
     b.source?.revision !== reader.doc.version || !b.source?.conversion_task_id ||

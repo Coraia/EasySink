@@ -1,5 +1,5 @@
 import { anchorSegments, sameSelection } from "./source-selection.js";
-import { rangeAnchorFromPoints, sourcePointAt } from "./selection-range.js";
+import { edgeDirectionAt, isNonBodyBlock, rangeAnchorFromPoints, sourcePointAt, spreadBoundaryPoint } from "./selection-range.js";
 
 export function installSelectionHandles(r) {
   const layer = document.createElement("div");
@@ -30,6 +30,7 @@ export function installSelectionHandles(r) {
       !r.aiSetupOpen && !r.grammarInspecting && !r.focus.isOpen() && !r.panelId && !r.pages?.animating;
     for (const button of handles) {
       const rect = show && endpointRect(button.dataset.selectionEdge);
+      if (drag && button === drag.button && !rect) continue;
       button.hidden = !rect;
       if (!rect) continue;
       button.style.left = rect.x + 'px';
@@ -37,11 +38,8 @@ export function installSelectionHandles(r) {
       button.style.setProperty('--selection-line-height', rect.height + 'px');
     }
   };
-  const update = () => {
-    frame = 0;
-    if (!drag || !lastPoint) return;
-    const point = sourcePointAt(lastPoint.x - drag.dx, lastPoint.y - drag.dy);
-    if (!point) return;
+  const applyPoint = (point) => {
+    if (!drag || !point) return;
     try {
       const anchor = rangeAnchorFromPoints(r, drag.fixed, point);
       if (!anchor?.quote.trim() || sameSelection(anchor, r.selection)) return;
@@ -64,9 +62,57 @@ export function installSelectionHandles(r) {
       drag.error = error.message;
     }
   };
+  const autoTurn = async (dir) => {
+    const g = drag;
+    if (!g || g.controller.signal.aborted || g.turning) return;
+    const target = r.pages?.nextSpreadIndex(dir);
+    if (target === null || target === undefined) return;
+    g.turning = true;
+    g.turnTimer = 0;
+    const turned = await r.pages.turn(target, false, 'selection-extend', { keepSelection: true });
+    if (drag !== g || g.controller.signal.aborted) return;
+    g.turning = false;
+    if (!turned) return;
+    let point = null;
+    if (lastPoint && edgeDirectionAt(lastPoint.x, lastPoint.y) === dir) {
+      g.landedInEdge = true;
+      point = spreadBoundaryPoint(r, dir, { skipNonBody: g.skipNonBody });
+      if (r.pages.nextSpreadIndex(dir) !== null && !g.controller.signal.aborted)
+        g.turnTimer = setTimeout(() => autoTurn(dir), 550);
+    } else if (lastPoint) {
+      g.landedInEdge = false;
+      g.edgeDirection = 0;
+      point = sourcePointAt(lastPoint.x - g.dx, lastPoint.y - g.dy, { skipNonBody: g.skipNonBody, reader: r });
+    }
+    if (point) applyPoint(point);
+    r.positionSelectionHandles();
+  };
+  const update = () => {
+    frame = 0;
+    if (!drag || !lastPoint) return;
+    const dir = edgeDirectionAt(lastPoint.x, lastPoint.y);
+    if (dir !== 0 && r.pages?.nextSpreadIndex(dir) !== null) {
+      if (drag.edgeDirection !== dir && !drag.turning && !drag.controller.signal.aborted) {
+        clearTimeout(drag.turnTimer);
+        drag.edgeDirection = dir;
+        drag.turnTimer = setTimeout(() => autoTurn(dir), 320);
+      }
+    } else {
+      clearTimeout(drag.turnTimer);
+      drag.turnTimer = 0;
+      drag.edgeDirection = 0;
+      drag.landedInEdge = false;
+    }
+    if (drag.turning || drag.landedInEdge) return;
+    const point = sourcePointAt(lastPoint.x - drag.dx, lastPoint.y - drag.dy, { skipNonBody: drag.skipNonBody, reader: r });
+    applyPoint(point);
+  };
   const finish = () => {
     if (!drag) return;
-    cancelAnimationFrame(frame); update();
+    cancelAnimationFrame(frame);
+    clearTimeout(drag.turnTimer);
+    drag.controller.abort();
+    if (!drag.turning && !drag.landedInEdge) update();
     const old = drag;
     drag = null; lastPoint = null;
     r.adjustingSelection = false;
@@ -83,7 +129,10 @@ export function installSelectionHandles(r) {
     const edge = button.dataset.selectionEdge, rect = endpointRect(edge);
     if (!rect) return;
     const parts = anchorSegments(r.selection), fixed = edge === 'start' ? parts.at(-1) : parts[0];
+    const fixedBlock = r.doc.blocks.find(b => b.id === fixed.block_id);
     drag = { id: ev.pointerId, button, fixed: {block_id: fixed.block_id, offset: edge === 'start' ? fixed.end : fixed.start},
+      skipNonBody: !isNonBodyBlock(fixedBlock),
+      controller: new AbortController(), turnTimer: 0, turning: false, edgeDirection: 0, landedInEdge: false,
       dx: ev.clientX - rect.x, dy: ev.clientY - (rect.top + rect.height / 2) };
     r.adjustingSelection = true;
     document.querySelector('.reader')?.setAttribute('data-adjusting-selection', 'true');
@@ -132,5 +181,13 @@ export function installSelectionHandles(r) {
       }
     } catch (error) { r.status(error.message, { error: true }); }
   });
-  r.scope.cleanup(() => { cancelAnimationFrame(frame); drag = null; r.adjustingSelection = false; layer.remove(); });
+  r.scope.cleanup(() => {
+    cancelAnimationFrame(frame);
+    clearTimeout(drag?.turnTimer);
+    drag?.controller.abort();
+    drag = null;
+    r.adjustingSelection = false;
+    document.querySelector('.reader')?.removeAttribute('data-adjusting-selection');
+    layer.remove();
+  });
 }

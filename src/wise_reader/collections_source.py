@@ -7,6 +7,7 @@ import sqlite3
 
 from fastapi import HTTPException
 
+from wise_reader.assist_context import body_blocks, is_non_body
 from wise_reader.content import Anchor, AnchorSegment, PDFSource, blocks_from_text
 
 MAX_QUOTE = 8000
@@ -84,23 +85,38 @@ def identity(store, doc, version):
     }, book_id
 
 
+def is_body_anchor(blocks, anchor):
+    by_id = {b["id"]: b for b in blocks}
+    parts = anchor.segments if isinstance(anchor, Anchor) else anchor.get("segments")
+    parts = parts or [anchor]
+    for part in parts:
+        block_id = part.block_id if hasattr(part, "block_id") else part.get("block_id")
+        block = by_id.get(block_id)
+        if block and is_non_body(block):
+            return False
+    return True
+
+
 def validate(store, doc_id, anchor):
     """Same continuous UTF-16 range rules as reading_assist.selected; no writes."""
-    doc, version, blocks = content(store, doc_id, anchor.version)
+    doc, version, raw_blocks = content(store, doc_id, anchor.version)
     parts = anchor.segments or [anchor]
     if anchor.segments and (len(parts) < 2 or any(getattr(anchor, k) != getattr(parts[0], k) for k in ("block_id", "start", "end"))):
         raise HTTPException(400, "选区起点不一致")
     positions, cursor = {}, 0
-    for number, block in enumerate(blocks):
+    for number, block in enumerate(raw_blocks):
         positions[block["id"]] = (number, cursor)
         cursor += utf16(block["text"]) + 2
+    flow = body_blocks(raw_blocks, parts)
+    flow_index = {block["id"]: i for i, block in enumerate(flow)}
     resolved, previous, bounds = [], None, []
     for number, part in enumerate(parts):
         pos = positions.get(part.block_id)
-        if pos is None or (previous is not None and pos[0] != previous + 1):
+        flow_pos = flow_index.get(part.block_id)
+        if pos is None or flow_pos is None or (previous is not None and flow_pos != previous + 1):
             raise HTTPException(400, "请选择连续的原文")
-        previous = pos[0]
-        block = blocks[pos[0]]
+        previous = flow_pos
+        block = raw_blocks[pos[0]]
         if part.kind != "text" or (block.get("asset_url") and block.get("type") in {"image", "image_fallback", "formula", "table"}):
             raise HTTPException(422, "收藏文字需要已识别的原文选区")
         text = block["text"]
@@ -126,11 +142,11 @@ def validate(store, doc_id, anchor):
     out = Anchor(**{**resolved[0].model_dump(), "version": version, "quote": quote,
         "segments": resolved if len(resolved) > 1 else []})
     # Snapshot context never includes personal records or a whole long chapter.
-    first, last = positions[parts[0].block_id][0], positions[parts[-1].block_id][0]
-    before = blocks[first]["text"][:index(blocks[first]["text"], parts[0].start)]
-    after = blocks[last]["text"][index(blocks[last]["text"], parts[-1].end):]
-    before = ((blocks[first - 1]["text"] + "\n\n") if first else "") + before
-    after += ("\n\n" + blocks[last + 1]["text"]) if last + 1 < len(blocks) else ""
+    first, last = flow_index[parts[0].block_id], flow_index[parts[-1].block_id]
+    before = flow[first]["text"][:index(flow[first]["text"], parts[0].start)]
+    after = flow[last]["text"][index(flow[last]["text"], parts[-1].end):]
+    before = ((flow[first - 1]["text"] + "\n\n") if first else "") + before
+    after += ("\n\n" + flow[last + 1]["text"]) if last + 1 < len(flow) else ""
     raw_context = before + quote + after
     budget = max(0, (MAX_CONTEXT - utf16(quote)) // 2)
     def clip(text, size, tail=False):
@@ -144,13 +160,13 @@ def validate(store, doc_id, anchor):
         "source_identity": source, "start_pos": bounds[0][0], "end_pos": bounds[-1][1]}
 
 
-def union_anchor(store, doc_id, version, start, end):
+def union_anchor(store, doc_id, version, start, end, *, skip_non_body=False):
     _, _, blocks = content(store, doc_id, version)
     cursor, parts = 0, []
     for block in blocks:
         length = utf16(block["text"])
         lo, hi = max(0, start - cursor), min(length, end - cursor)
-        if lo < hi:
+        if lo < hi and not (skip_non_body and is_non_body(block)):
             parts.append(AnchorSegment(block_id=block["id"], start=lo, end=hi))
         cursor += length + 2
     if not parts or len(parts) > 256:

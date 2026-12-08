@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from wise_reader.assist_context import public_payload
-from wise_reader.collections_source import anchor_key, digest, exists, index, packed, resolve, union_anchor, validate
+from wise_reader.collections_source import anchor_key, content, digest, exists, index, is_body_anchor, packed, resolve, union_anchor, validate
 from wise_reader.content import Anchor
 
 MAX_ROWS = 2000
@@ -199,19 +199,22 @@ class Collections:
                 return {"item": item(old), "merged_ids": [], "undo_token": None}
             exp = self.explanation(explanation, snap)
             overlap, lo, hi = {}, snap["start_pos"], snap["end_pos"]
+            body_only = False
             if kind == "excerpt":
+                _, _, raw_blocks = content(self.store, doc_id, snap["anchor"]["version"])
+                body_only = is_body_anchor(raw_blocks, snap["anchor"])
                 while True:
                     rows = self.store.query("SELECT * FROM wr_collection WHERE doc_id=? AND version=? AND deleted=0 AND kind='excerpt' AND start_pos<? AND end_pos>? ORDER BY id LIMIT ?", (doc_id, snap["anchor"]["version"], hi, lo, MAX_ROWS + 1))
                     if len(rows) > MAX_ROWS:
                         raise HTTPException(413, "重叠记录过多，请分批整理")
-                    unseen = [r for r in rows if r["id"] not in overlap]
+                    unseen = [r for r in rows if r["id"] not in overlap and is_body_anchor(raw_blocks, json.loads(r["data"])["anchor"]) == body_only]
                     if not unseen:
                         break
                     overlap.update({r["id"]: r for r in unseen})
                     lo, hi = min(lo, *(r["start_pos"] for r in unseen)), max(hi, *(r["end_pos"] for r in unseen))
             original = snap
             if overlap:
-                snap = validate(self.store, doc_id, union_anchor(self.store, doc_id, snap["anchor"]["version"], lo, hi))
+                snap = validate(self.store, doc_id, union_anchor(self.store, doc_id, snap["anchor"]["version"], lo, hi, skip_non_body=body_only))
             data = {**snap, "explanation": exp if not overlap else None, "explanation_history": [], "my_meaning": "",
                     "subranges": [self._subrange(original, exp)]}
             before, changed = {}, []

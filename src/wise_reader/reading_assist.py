@@ -96,8 +96,7 @@ def source_content(ctx, doc_id, anchor):
 def selected(ctx, doc_id, anchor, sentence=False):
     version, blocks = source_content(ctx, doc_id, anchor)
     parts = anchor.segments or [anchor]
-    if sentence:
-        blocks = assist_context.body_blocks(blocks, parts)
+    blocks = assist_context.body_blocks(blocks, parts)
     if anchor.segments and (len(parts) < 2 or any(
         getattr(anchor, field) != getattr(parts[0], field)
         for field in ("block_id", "start", "end")
@@ -241,7 +240,7 @@ def source_ranges(anchor, start, end):
     return result
 
 
-def translated_segments(target, items, limit=32):
+def translated_segments(target, items, limit=128):
     text = target.quote
     segments, cursor = [], 0
     if not isinstance(items, list) or not 1 <= len(items) <= limit:

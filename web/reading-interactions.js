@@ -2,6 +2,16 @@ import { actionIcon, setReadingAction } from "./reading-action-icons.js";
 import { installSelectionHandles } from "./selection-handles.js";
 import { paragraphAnchor } from "./pdf-paragraph-groups.js";
 import { installSelectionDragRecovery } from "./selection-drag.js";
+import {
+  edgeDirectionAt,
+  hasSelectableTextAfter,
+  isNonBodyBlock,
+  liveSelectionRanges,
+  nextSelectableFragmentAfter,
+  rangeAnchorFromPoints,
+  sourcePointAt,
+  spreadBoundaryPoint,
+} from "./selection-range.js";
 import { anchorSegments, linkedRanges } from "./source-selection.js";
 import { $, $$, e, api, toast, sourceTextNodes } from "./core.js";
 import { offerAISetup } from "./ai-setup-guard.js";
@@ -56,12 +66,14 @@ export function setupReadingInteractions(r) {
     $(".reader").classList.toggle("precise-selection", precise);
     $("#article").classList.toggle("has-reader-selection", Boolean(anchor && anchor.kind !== "image"));
     globalThis.CSS?.highlights?.delete("reader-selection");
-    if (r.selecting && precise) {
+    if (r.selecting && precise && !r.wordGesture?.crossSpread) {
       const selection = getSelection();
       if (selection.rangeCount && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
-        if (range.intersectsNode($("#article")))
-          CSS.highlights.set("reader-selection", new Highlight(range.cloneRange()));
+        if (range.intersectsNode($("#article"))) {
+          const live = liveSelectionRanges(r, range);
+          if (live.length) CSS.highlights.set("reader-selection", new Highlight(...live));
+        }
       }
       return;
     }
@@ -217,19 +229,21 @@ export function setupReadingInteractions(r) {
         quoteText.length > 90 ||
         quoteText.split(/\s+/).filter(Boolean).length > 12 ||
         /[.!?]\s+\S/.test(quoteText);
+      const canExtend = !image && Boolean(r.pages && r.pages.nextSpreadIndex(1) !== null && hasSelectableTextAfter(r, r.selection));
       const actions = [...r.selectionActions].filter(([id]) => {
         if (image) return ["notes", "bookmarks", "pdf-source"].includes(id);
         if (id === "lookup" && longSelection) return false;
+        if (id === "extend-next" && !canExtend) return false;
         return true;
       });
-      const primaryIds = ["lookup", "copy", "collections-highlight", "notes", "translation", "speech", "grammar"];
+      const primaryIds = ["lookup", "copy", "collections-highlight", "notes", "translation", "speech", "grammar", "extend-next"];
       const ordered = [
         ...primaryIds.flatMap(id => actions.filter(([key]) => key === id)),
         ...actions.filter(([id]) => !primaryIds.includes(id)),
       ];
       const button = ([id, { label }]) => {
-        const name = { lookup: "查词", notes: "笔记", translation: "翻译", speech: "朗读", grammar: "语法", "collections-highlight": "划线", bookmarks: "书签", "pdf-source": "原版" }[id] || label;
-        const glyph = { lookup: "lookup", "collections-highlight": "highlight", speech: "sound", bookmarks: "bookmark", "pdf-source": "source" }[id] || id;
+        const name = { lookup: "查词", notes: "笔记", translation: "翻译", speech: "朗读", grammar: "语法", "collections-highlight": "划线", bookmarks: "书签", "pdf-source": "原版", "extend-next": "延展" }[id] || label;
+        const glyph = { lookup: "lookup", "collections-highlight": "highlight", speech: "sound", bookmarks: "bookmark", "pdf-source": "source", "extend-next": "extend" }[id] || id;
         const pending = r.pending.has(id);
         return `<button type="button" data-selection-action="${e(id)}" aria-label="${e(pending ? "取消" + label : label)}" title="${e(label)}">${actionIcon(pending ? "stop" : glyph)}<span class="reading-action-label">${e(pending ? "取消" : name)}</span></button>` +
           (!pending && regenerateActions.has(id)
@@ -246,7 +260,22 @@ export function setupReadingInteractions(r) {
     r.positionSelection();
   };
   const syncNativeSelection = () => {
-    const ranges = r.selectedTextRanges.map(run => run.range).filter(range =>
+    if (!r.selection || r.selection.kind === "image") return false;
+    const parts = anchorSegments(r.selection);
+    const firstPart = parts[0], lastPart = parts.at(-1);
+    const firstIdx = r.doc.blocks.findIndex(b => b.id === firstPart.block_id);
+    const lastIdx = r.doc.blocks.findIndex(b => b.id === lastPart.block_id);
+    const selected = r.selectedTextRanges || [];
+    const covers = (blockId, offset) =>
+      selected.some(run => run.block.dataset.block === blockId && run.start <= offset && run.end >= offset);
+    const contiguous = firstIdx >= 0 && lastIdx >= firstIdx &&
+      lastIdx - firstIdx + 1 === parts.length &&
+      covers(firstPart.block_id, firstPart.start) && covers(lastPart.block_id, lastPart.end);
+    if (!contiguous) {
+      getSelection()?.removeAllRanges();
+      return false;
+    }
+    const ranges = selected.map(run => run.range).filter(range =>
       getComputedStyle(range.startContainer.parentElement).visibility !== "hidden");
     if (!ranges.length) return false;
     const first = ranges[0], last = ranges.at(-1);
@@ -459,31 +488,126 @@ export function setupReadingInteractions(r) {
     r.selectionDismissedByPointer = true;
     r.clearSelection();
   }, { capture: true });
+  const liveAutoTurn = async (gesture, dir) => {
+    if (r.wordGesture !== gesture || gesture.controller.signal.aborted || gesture.turning) return;
+    const target = r.pages?.nextSpreadIndex(dir);
+    if (target === null || target === undefined) return;
+    if (!gesture.crossSpread) {
+      const fixed = gesture.originPoint;
+      if (!fixed) return;
+      const fixedBlock = r.doc.blocks.find((b) => b.id === fixed.block_id);
+      gesture.crossSpread = { fixed, skipNonBody: !isNonBodyBlock(fixedBlock), landedInEdge: false };
+    }
+    gesture.turning = true;
+    gesture.turnTimer = 0;
+    const turned = await r.pages.turn(target, false, "selection-extend", { keepSelection: true });
+    if (r.wordGesture !== gesture || gesture.controller.signal.aborted) return;
+    gesture.turning = false;
+    if (!turned) return;
+    const lp = gesture.lastPoint;
+    const cs = gesture.crossSpread;
+    let point = null;
+    if (lp && edgeDirectionAt(lp.x, lp.y) === dir) {
+      cs.landedInEdge = true;
+      point = spreadBoundaryPoint(r, dir, { skipNonBody: cs.skipNonBody });
+      if (r.pages.nextSpreadIndex(dir) !== null && !gesture.controller.signal.aborted)
+        gesture.turnTimer = setTimeout(() => liveAutoTurn(gesture, dir), 550);
+    } else if (lp) {
+      cs.landedInEdge = false;
+      gesture.edgeDirection = 0;
+      point = sourcePointAt(lp.x, lp.y, { skipNonBody: cs.skipNonBody, reader: r });
+    }
+    if (point) {
+      try {
+        const anchor = rangeAnchorFromPoints(r, cs.fixed, point);
+        if (anchor?.quote.trim()) {
+          r.selection = anchor;
+          r.selectionPlacement = { block_id: point.block_id, offset: point.offset, trigger: "range" };
+          r.paintSelection();
+        }
+      } catch (error) {
+        r.status(error.message, { error: true });
+      }
+    }
+  };
   r.scope.on($("#article"), "pointerdown", (ev) => {
     if (ev.button !== 0 || (ev.target.closest("button,a,input,textarea,select") && !ev.target.closest(".source-unit"))) return;
     r.suppressWordClick = false;
     r.interaction.cancelLookup();
-    r.wordGesture = { x: ev.clientX, y: ev.clientY, moved: false };
+    r.wordGesture = {
+      x: ev.clientX,
+      y: ev.clientY,
+      moved: false,
+      originPoint: sourcePointAt(ev.clientX, ev.clientY),
+      controller: new AbortController(),
+      turnTimer: 0,
+      turning: false,
+      edgeDirection: 0,
+      crossSpread: null,
+      lastPoint: { x: ev.clientX, y: ev.clientY },
+    };
     r.selecting = true;
     r.positionSelection();
   });
   r.scope.on(document, "pointermove", ev => {
-    if (r.wordGesture && Math.hypot(ev.clientX - r.wordGesture.x, ev.clientY - r.wordGesture.y) > 4) {
-      r.wordGesture.moved = true;
+    const g = r.wordGesture;
+    if (!g) return;
+    g.lastPoint = { x: ev.clientX, y: ev.clientY };
+    if (Math.hypot(ev.clientX - g.x, ev.clientY - g.y) > 4) {
+      g.moved = true;
       r.suppressWordClick = true;
       r.closePop();
+    }
+    if (!r.selecting || !g.moved || !g.originPoint) return;
+    const dir = edgeDirectionAt(ev.clientX, ev.clientY);
+    if (dir !== 0 && r.pages?.nextSpreadIndex(dir) !== null) {
+      if (g.edgeDirection !== dir && !g.turning && !g.controller.signal.aborted) {
+        clearTimeout(g.turnTimer);
+        g.edgeDirection = dir;
+        g.turnTimer = setTimeout(() => liveAutoTurn(g, dir), g.crossSpread ? 550 : 360);
+      }
+    } else {
+      clearTimeout(g.turnTimer);
+      g.turnTimer = 0;
+      g.edgeDirection = 0;
+      if (g.crossSpread) g.crossSpread.landedInEdge = false;
+    }
+    if (g.crossSpread && !g.turning && !g.crossSpread.landedInEdge) {
+      const point = sourcePointAt(ev.clientX, ev.clientY, { skipNonBody: g.crossSpread.skipNonBody, reader: r });
+      if (point) {
+        try {
+          const anchor = rangeAnchorFromPoints(r, g.crossSpread.fixed, point);
+          if (anchor?.quote.trim()) {
+            r.selection = anchor;
+            r.selectionPlacement = { block_id: point.block_id, offset: point.offset, trigger: "range" };
+            r.paintSelection();
+          }
+        } catch (error) {
+          r.status(error.message, { error: true });
+        }
+      }
     }
   });
   let selectionFrame;
   installSelectionDragRecovery(r);
   const endSelectionGesture = (ev) => {
     if (!r.selecting) return;
-    r.suppressWordClick = Boolean(r.wordGesture?.moved || ev.type === "pointercancel" || getSelection()?.toString());
+    const gesture = r.wordGesture;
+    clearTimeout(gesture?.turnTimer);
+    gesture?.controller.abort();
+    const crossAnchor = gesture?.crossSpread && r.selection?.quote?.trim() ? r.selection : null;
+    const crossPlacement = crossAnchor ? r.selectionPlacement : null;
+    r.suppressWordClick = Boolean(gesture?.moved || ev.type === "pointercancel" || getSelection()?.toString() || crossAnchor);
     r.wordGesture = null;
     r.selecting = false;
     cancelAnimationFrame(selectionFrame);
     selectionFrame = requestAnimationFrame(() => {
-      r.captureSelection();
+      if (crossAnchor) {
+        r.choose(crossAnchor);
+        if (crossPlacement) r.selectionPlacement = crossPlacement;
+      } else {
+        r.captureSelection();
+      }
       r.positionSelection();
     });
   };
@@ -500,10 +624,20 @@ export function setupReadingInteractions(r) {
   const menuResize = new ResizeObserver(schedulePosition);
   menuResize.observe($("#reading-selection"));
   r.scope.cleanup(() => {
+    clearTimeout(r.wordGesture?.turnTimer);
+    r.wordGesture?.controller.abort();
+    r.wordGesture = null;
     cancelAnimationFrame(positionFrame);
     cancelAnimationFrame(selectionFrame);
     menuResize.disconnect();
     r.selectedTextRanges = [];
+  });
+  r.scope.on(document, "copy", (ev) => {
+    if (!r.selection || r.selection.kind === "image" ||
+        document.activeElement?.closest('input,textarea,select,[contenteditable="true"]')) return;
+    if (!ev.clipboardData) return;
+    ev.clipboardData.setData("text/plain", r.selection.quote);
+    ev.preventDefault();
   });
   r.scope.on(document, "keydown", (ev) => {
     if (
@@ -532,9 +666,63 @@ export function setupReadingInteractions(r) {
     r.suppressWordClick = false;
     r.lookup(anchor.quote, trigger, anchor);
   });
-  r.selectionAction("copy", "复制", () => {
-    if (syncNativeSelection() && document.execCommand("copy")) toast("已复制");
+  r.selectionAction("copy", "复制", async () => {
+    if (syncNativeSelection() && document.execCommand("copy")) {
+      toast("已复制");
+      return;
+    }
+    if (!r.selection || r.selection.kind === "image") {
+      r.status("未能复制选区，请使用系统复制快捷键。", { error: true });
+      return;
+    }
+    const prevFocus = document.activeElement;
+    const area = document.createElement("textarea");
+    area.readOnly = true;
+    area.value = r.selection.quote;
+    area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none";
+    document.body.append(area);
+    let copied = false;
+    try {
+      area.focus({ preventScroll: true });
+      area.select();
+      copied = document.execCommand("copy");
+    } finally {
+      area.remove();
+      if (prevFocus instanceof HTMLElement && prevFocus !== document.body && prevFocus.isConnected)
+        prevFocus.focus({ preventScroll: true });
+    }
+    if (!copied && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(r.selection.quote);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) toast("已复制");
     else r.status("未能复制选区，请使用系统复制快捷键。", { error: true });
+  });
+  r.selectionAction("extend-next", "延展到下一页", async (anchor) => {
+    const target = r.pages?.nextSpreadIndex(1);
+    if (target === null || target === undefined) {
+      r.status("已到本篇末尾，无法继续向后延展。", { notice: true });
+      return;
+    }
+    const turned = await r.pages.turn(target, false, "selection-extend", { keepSelection: true });
+    if (!turned || r.scope.signal.aborted) return;
+    const nextEnd = nextSelectableFragmentAfter(r, anchor);
+    if (!nextEnd) {
+      r.status("下一页没有可延展的正文文字。", { notice: true });
+      r.renderSelection();
+      return;
+    }
+    const first = anchorSegments(anchor)[0];
+    const extended = rangeAnchorFromPoints(r, { block_id: first.block_id, offset: first.start }, nextEnd);
+    if (extended?.quote.trim()) {
+      r.choose(extended);
+      r.selectionPlacement = { block_id: nextEnd.block_id, offset: nextEnd.offset, trigger: "range" };
+      r.positionSelection();
+    }
   });
   installSelectionHandles(r);
   r.enhancePop = async (pop, item, anchor, scope) => {

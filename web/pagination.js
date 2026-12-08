@@ -315,11 +315,11 @@ export class ReadingPages {
     this.presentedView=null;this.viewTrail=null;this.viewTrailIndex=0;this.viewIdentity=null;
     this.presentationPrefetch=new Map();
   }
-  leavePresentation(stale) {
+  leavePresentation(stale, { keepSelection = false } = {}) {
     this.r.closePop();
     this.r.cancelHighlight?.();
     if(stale())return false;
-    this.r.selection = null;
+    if (!keepSelection) this.r.selection = null;
     getSelection()?.removeAllRanges();
     return !stale();
   }
@@ -497,7 +497,7 @@ export class ReadingPages {
       generation:this.presentationTextureGeneration(view),complete:true,view,intent});
     return packet;
   }
-  commitPresentation(packet) {
+  commitPresentation(packet, { keepSelection = false } = {}) {
     const navigation=this.navigation;
     const stale=()=>this.r.scope.signal.aborted || navigation!==this.navigation || packet.view.identity!==this.presentationIdentity();
     if(stale())return false;
@@ -508,7 +508,7 @@ export class ReadingPages {
     if(stale())return false;
     this.r.emit('before-page');
     if(stale())return false;
-    if(!this.leavePresentation(stale))return false;
+    if(!this.leavePresentation(stale, { keepSelection }))return false;
     // Keep the dismissed word pinned on this spread (#51); rebuild its face
     // without the old gloss space only after a committed departure (#142).
     if($("#article .page-leaf .annotation-gloss-space"))
@@ -1436,7 +1436,7 @@ export class ReadingPages {
       });
     }
   }
-  commitPage(index) {
+  commitPage(index, { keepSelection = false } = {}) {
     const navigation=this.navigation,generation=this.generation;
     const stale=()=>this.r.scope.signal.aborted || navigation!==this.navigation || generation!==this.generation;
     if(stale())return false;
@@ -1447,7 +1447,7 @@ export class ReadingPages {
     this.clearPresentation();
     this.wordReflow.dispose();
     this.annotationLayout = null;
-    if(!this.leavePresentation(stale))return false;
+    if(!this.leavePresentation(stale, { keepSelection }))return false;
     this.index = index;
     this.anchor = this.firstAnchor();
     this.render();
@@ -1874,19 +1874,33 @@ export class ReadingPages {
     } else prepare(this, target);
     return session;
   }
-  async turn(index, animate = false, reason = "tap", { allowOpenCard = false } = {}) {
-    if (!allowOpenCard && this.r.popElement) return;
+  nextSpreadIndex(direction) {
+    if (!direction) return null;
+    const presented = this.presentationOutside(direction);
+    if (presented === true) return null;
+    const target = presented !== null
+      ? this.index + direction * this.count
+      : this.index > 0
+        ? Math.max(0, this.index + direction * this.count)
+        : this.index + direction * this.count;
+    if (presented === null && (target < 0 || (this.complete && target >= this.pages.length)))
+      return null;
+    const clamped = Math.max(0, target);
+    return presented !== null || clamped !== this.index ? clamped : null;
+  }
+  async turn(index, animate = false, reason = "tap", { allowOpenCard = false, keepSelection = false } = {}) {
+    if (!allowOpenCard && this.r.popElement) return false;
     if (allowOpenCard && this.r.popElement) this.r.closePop();
     const intent=this.navigation;
     if (this.wordReflow.pendingLayout || this.wordReflow.flushing) await this.wordReflow.flush();
-    if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement) || intent !== this.navigation) return;
+    if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement) || intent !== this.navigation) return false;
     if (
       this.displayPending ||
       this.animating ||
       (index < 0 && !this.annotationLayout && !this.presentedView) ||
       index === this.index
     )
-      return;
+      return false;
     const navigation = ++this.navigation,
       generation = this.generation;
     while (!this.complete && index + this.count > this.pages.length) {
@@ -1897,9 +1911,9 @@ export class ReadingPages {
         (!allowOpenCard && this.r.popElement) ||
         this.r.scope.signal.aborted
       )
-        return;
+        return false;
     }
-    if ((index >= this.pages.length && !this.annotationLayout && !this.presentedView) || (!allowOpenCard && this.r.popElement) || this.r.scope.signal.aborted) return;
+    if ((index >= this.pages.length && !this.annotationLayout && !this.presentedView) || (!allowOpenCard && this.r.popElement) || this.r.scope.signal.aborted) return false;
     if (
       animate &&
       Math.abs(index - this.index) === this.count &&
@@ -1914,11 +1928,15 @@ export class ReadingPages {
         );
       if (reason.startsWith("keyboard-")) session?.prefetchNext();
       session?.release(true, reason);
+      return Boolean(session);
     } else {
       if(this.annotationLayout || this.presentedView) {
         const source=await this.preparePresentation(Math.sign(index-this.index));
-        if(source && navigation===this.navigation && generation===this.generation && (allowOpenCard || !this.r.popElement) && !this.r.scope.signal.aborted)this.commitPresentation(source);
-      }else this.commitPage(index);
+        if(source && navigation===this.navigation && generation===this.generation && (allowOpenCard || !this.r.popElement) && !this.r.scope.signal.aborted)
+          return this.commitPresentation(source, { keepSelection });
+        return false;
+      }
+      return this.commitPage(index, { keepSelection });
     }
   }
   async restore(anchor, mark = true, {reflow = false, alignment = null, keepVisible = null, signal} = {}) {

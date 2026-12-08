@@ -22,6 +22,7 @@ const paths = {
   reset: '<path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/>',
   explain: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
+  extend: '<path d="M5 12h11M12 7l5 5-5 5M20 5v14"/>',
 };
 export const actionIcon = id => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[id] || paths.more}</svg>`;
 const renderedActions = new WeakMap();

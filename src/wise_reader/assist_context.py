@@ -24,9 +24,13 @@ def text_block(block):
     )
 
 
+def is_non_body(block):
+    return bool(block.get("pdf_role") or block.get("type") == "footnote")
+
+
 def body_blocks(blocks, parts):
     selected = {part.block_id for part in parts}
-    return [b for b in blocks if not b.get("pdf_role") or b["id"] in selected]
+    return [b for b in blocks if not is_non_body(b) or b["id"] in selected]
 
 
 def paragraph_bounds(blocks, indexes, first, last):
