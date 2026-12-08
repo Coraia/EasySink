@@ -5,7 +5,11 @@ import json
 import math
 import re
 
-from wise_reader.pdf_lab.adapters.digital import split_glyphs_by_text, split_numbered_caps_heading
+from wise_reader.pdf_lab.adapters.digital import (
+    is_wrapped_numbered_continuation,
+    split_glyphs_by_text,
+    split_numbered_caps_heading,
+)
 
 from .text_normalization import normalize_block
 from .paragraph_groups import NOTE_MARKER, apply_paragraph_groups, paragraph_projection
@@ -192,46 +196,92 @@ def _can_merge_indented_first_line(cur, nxt):
     )
 
 
+def _join_adjacent_blocks(cur, nxt):
+    """Merge an adjacent continuation block into cur, shifting styles and objects."""
+    prefix_len = len(cur["text"]) + 1
+    cur_source = cur.get("source", {})
+    nxt_source = nxt.get("source", {})
+    merged_source = {**cur_source}
+    if cur_source.get("bbox") and nxt_source.get("bbox"):
+        merged_source["bbox"] = _union_boxes([cur_source["bbox"], nxt_source["bbox"]])
+    if cur_source.get("glyphs") and nxt_source.get("glyphs"):
+        merged_source["glyphs"] = [*cur_source["glyphs"], *nxt_source["glyphs"]]
+    else:
+        merged_source.pop("glyphs", None)
+    merged = {
+        **cur,
+        "text": cur["text"] + " " + nxt["text"],
+        "raw_text": (cur.get("raw_text") or cur["text"]) + "\n" + (nxt.get("raw_text") or nxt["text"]),
+        "source": merged_source,
+    }
+    cur_styles = list(cur.get("inline_styles") or [])
+    nxt_styles = [
+        {**s, "start": s["start"] + prefix_len, "end": s["end"] + prefix_len}
+        for s in (nxt.get("inline_styles") or [])
+    ]
+    if cur_styles or nxt_styles:
+        merged["inline_styles"] = [*cur_styles, *nxt_styles]
+    if nxt.get("inline_objects"):
+        merged["inline_objects"] = [
+            {**o, "start": o["start"] + prefix_len, "end": o["end"] + prefix_len}
+            for o in nxt["inline_objects"]
+        ]
+    return merged
+
+
 def _merge_indented_first_lines(page_blocks):
     out = []
     i = 0
     while i < len(page_blocks):
         cur = page_blocks[i]
         if i + 1 < len(page_blocks) and _can_merge_indented_first_line(cur, page_blocks[i + 1]):
-            nxt = page_blocks[i + 1]
-            prefix_len = len(cur["text"]) + 1
-            cur_source = cur.get("source", {})
-            nxt_source = nxt.get("source", {})
-            merged_source = {**cur_source}
-            if cur_source.get("bbox") and nxt_source.get("bbox"):
-                merged_source["bbox"] = _union_boxes([cur_source["bbox"], nxt_source["bbox"]])
-            if cur_source.get("glyphs") and nxt_source.get("glyphs"):
-                merged_source["glyphs"] = [*cur_source["glyphs"], *nxt_source["glyphs"]]
-            else:
-                merged_source.pop("glyphs", None)
-            merged = {
-                **cur,
-                "text": cur["text"] + " " + nxt["text"],
-                "raw_text": (cur.get("raw_text") or cur["text"]) + "\n" + (nxt.get("raw_text") or nxt["text"]),
-                "source": merged_source,
-            }
-            cur_styles = list(cur.get("inline_styles") or [])
-            nxt_styles = [
-                {**s, "start": s["start"] + prefix_len, "end": s["end"] + prefix_len}
-                for s in (nxt.get("inline_styles") or [])
-            ]
-            if cur_styles or nxt_styles:
-                merged["inline_styles"] = [*cur_styles, *nxt_styles]
-            if nxt.get("inline_objects"):
-                merged["inline_objects"] = [
-                    {**o, "start": o["start"] + prefix_len, "end": o["end"] + prefix_len}
-                    for o in nxt["inline_objects"]
-                ]
-            out.append(merged)
+            out.append(_join_adjacent_blocks(cur, page_blocks[i + 1]))
             i += 2
             continue
         out.append(cur)
         i += 1
+    return out
+
+
+def _can_merge_wrapped_numbered_list(cur, nxt):
+    if (
+        cur.get("type") not in {"paragraph", "list"}
+        or nxt.get("type") not in {"list", "list-item"}
+        or nxt.get("marker")
+        or cur.get("asset")
+        or cur.get("asset_url")
+        or nxt.get("asset")
+        or nxt.get("asset_url")
+        or cur.get("inline_objects")
+        or nxt.get("inline_objects")
+    ):
+        return False
+    if not is_wrapped_numbered_continuation(cur.get("text", ""), nxt.get("text", "")):
+        return False
+    cb = cur.get("source", {}).get("bbox")
+    nb = nxt.get("source", {}).get("bbox")
+    if not (isinstance(cb, list) and len(cb) == 4 and isinstance(nb, list) and len(nb) == 4):
+        return False
+    raw = cur.get("raw_text") or cur.get("text") or ""
+    lines = max(1, raw.count("\n") + 1)
+    line_h = max(8.0, min(24.0, (cb[3] - cb[1]) / lines))
+    gap = nb[1] - cb[3]
+    return (
+        -line_h * 0.3 <= gap <= line_h * 0.9
+        and (
+            abs(nb[0] - cb[0]) <= line_h * 1.5
+            or ("\n" not in raw and 0 < cb[0] - nb[0] <= line_h * 2.5)
+        )
+    )
+
+
+def _merge_wrapped_numbered_continuations(page_blocks):
+    out = []
+    for blk in page_blocks:
+        if out and _can_merge_wrapped_numbered_list(out[-1], blk):
+            out[-1] = _join_adjacent_blocks(out[-1], blk)
+        else:
+            out.append(blk)
     return out
 
 
@@ -340,7 +390,9 @@ def build_representation(pages, book_id, source_sha256, scope=None, page_count=N
     for raw_page in pages:
         page = {
             **raw_page,
-            'blocks': _merge_indented_first_lines(_split_runin_headings(list(raw_page['blocks']))),
+            'blocks': _merge_wrapped_numbered_continuations(
+                _merge_indented_first_lines(_split_runin_headings(list(raw_page['blocks'])))
+            ),
             'non_content_objects': [],
         }
         for index, original in enumerate(raw_page.get('non_content_objects', [])):

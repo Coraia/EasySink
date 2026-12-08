@@ -25,6 +25,15 @@ _NUMBERED_CAPS_SOLO = re.compile(
     r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+[.?!:]?)$"
 )
 _CAPS_WORD = re.compile(r"[A-Z]{2,}")
+_SENTENCE_OR_INTRO_END = re.compile(r'[.!?:]["”’\')\]]*$')
+_NUMBERED_LINE = re.compile(r"^\d+[.)]\s")
+
+
+def is_wrapped_numbered_continuation(prev_text: str, next_text: str) -> bool:
+    """Return True when a line starting with e.g. '10.' continues an unfinished line."""
+    prev = (prev_text or "").rstrip()
+    nxt = (next_text or "").lstrip()
+    return bool(prev and _NUMBERED_LINE.match(nxt) and not _SENTENCE_OR_INTRO_END.search(prev))
 
 
 def _valid_caps_heading(heading):
@@ -516,6 +525,19 @@ class DigitalAdapter:
                                for s in inline_styles if s['end']>removed]
             size = median(c['size'] for c in chars)
             runin_body = None
+            previous = blocks[-1] if blocks else None
+            previous_text_box = previous.get('text_bbox', previous['source']['bbox']) if previous else None
+            wrapped_numbered = (
+                bool(re.match(r'^\d+[.)]\s', content))
+                and previous is not None
+                and previous['type'] in ('paragraph', 'list')
+                and page.rotation == 0
+                and previous_baseline is not None
+                and 0 < baseline(line) - previous_baseline <= join_leading
+                and -base_size * .3 <= bbox[1] - previous_text_box[3]
+                and abs(bbox[0] - previous_text_box[0]) <= base_size * 1.5
+                and is_wrapped_numbered_continuation(previous['text'], content)
+            )
             if marker:
                 kind='list'
             elif re.fullmatch(r'(?:\*\s*){3,}',content):
@@ -528,7 +550,7 @@ class DigitalAdapter:
             elif size > base_size*1.25 or (re.match(r'^\d+(?:\.\d+)*\.?\s+[A-Za-z]',content)
                 and sum('bold' in c['fontname'].lower() or 'bx' in c['fontname'].lower() for c in chars)>len(chars)*.65):
                 kind='heading'
-            elif re.match(r'^(?:\d+[.)]|[*-])\s',content):
+            elif re.match(r'^(?:\d+[.)]|[*-])\s',content) and not wrapped_numbered:
                 kind='list'
             elif 'courier' in fonts or 'mono' in fonts:
                 kind='code'
@@ -560,8 +582,6 @@ class DigitalAdapter:
                 previous_baseline = baseline(line)
                 continue
             # Join nearby prose lines; preserve raw line/glyph source mapping.
-            previous = blocks[-1] if blocks else None
-            previous_text_box=previous.get('text_bbox',previous['source']['bbox']) if previous else None
             if (kind == 'paragraph' and previous and previous['type'] in ['paragraph','list'] and page.rotation == 0
                 and previous_baseline is not None and 0<baseline(line)-previous_baseline<=join_leading
                 and -base_size*.3 <= bbox[1]-previous_text_box[3]

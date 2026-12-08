@@ -748,3 +748,45 @@ def test_footnote_separator_rule_does_not_block_superscript_footnote_detection()
     fn = blocks[-1]
     assert fn["type"] == fn["pdf_role"] == "footnote"
     assert len(fn.get("footnote_references") or []) == 2
+
+
+def test_wrapped_numbered_citation_merges_into_paragraph_while_real_lists_stay_lists():
+    # Notes #38/#39 (#170): doc 115 p.617 wrapped "10." onto a new line mid-citation
+    # after "cf. the verses 9 and", causing a split into a list-item block.
+    line1 = "c. The Jerusalem that is above, cf. the verses 9 and"
+    line2 = "10. In the Old Testament Jerusalem represents the heavenly sphere."
+    page = source_page(617, "Header", "Footer", ((line1,), 222.3), ((line2,), 258.3))
+    b1, b2 = page["blocks"][1], page["blocks"][2]
+    b1["source"]["bbox"] = [72.0, 222.3, 536.9, 252.3]
+    b1["raw_text"] = "c. The Jerusalem that is above,\ncf. the verses 9 and"
+    b2["type"] = "list"
+    b2["source"]["bbox"] = [72.0, 258.3, 539.5, 375.3]
+    b2["raw_text"] = line2
+    b2["inline_styles"] = [
+        {"start": line2.index("Old"), "end": line2.index("Old") + 3, "kind": "italic"}
+    ]
+
+    _, blocks, _ = build_representation([page], 1, "fixture")
+    merged = blocks[1]
+    assert merged["type"] == "paragraph"
+    assert merged["text"] == f"{line1} {line2}"
+    assert [(s["kind"], merged["text"][s["start"]:s["end"]]) for s in merged["inline_styles"]] == [
+        ("italic", "Old")
+    ]
+
+    # Genuine numbered lists stay list-item.
+    intro_page = source_page(
+        618,
+        "Header",
+        "Footer",
+        (("The reasons are:",), 100.0),
+        (("1. First item.",), 120.0),
+        (("2. Second item.",), 140.0),
+    )
+    intro_page["blocks"][1]["source"]["bbox"] = [72.0, 100.0, 220.0, 112.0]
+    intro_page["blocks"][2]["type"] = "list"
+    intro_page["blocks"][2]["source"]["bbox"] = [72.0, 120.0, 220.0, 132.0]
+    intro_page["blocks"][3]["type"] = "list"
+    intro_page["blocks"][3]["source"]["bbox"] = [72.0, 140.0, 220.0, 152.0]
+    _, list_blocks, _ = build_representation([intro_page], 1, "fixture")
+    assert [b["type"] for b in list_blocks[1:4]] == ["paragraph", "list-item", "list-item"]
