@@ -102,6 +102,9 @@ GLOSSES = {
     "foedus": "盟约 / 圣约",
     "testamentum": "约 / 遗约",
     "consummatio saeculi": "世代的终结",
+    # Citation / comparison abbreviations
+    "comp": "参见 / 比较（compare 缩写）",
+    "cp": "参见 / 比较（compare 缩写）",
 }
 SOURCE = "curated-term"
 
@@ -111,6 +114,8 @@ SOURCE = "curated-term"
 # for "Logos") so ordinary non-theological books are never mis-glossed.
 ITALIC_ONLY = frozenset({"logos"})
 CONTEXT_GATED = frozenset({"logos", "hades", "credo", "nous"})
+ABBREV_CITE_ONLY = frozenset({"comp", "cp"})
+_ABBREV_CITE = re.compile(r"^\.\s*(?:\d|also\b|pp?\.|vol\.|chap\.|[A-Z])")
 _THEOLOGY_SIGNALS = frozenset({
     "christ", "scripture", "scriptural", "theology", "theological", "dogmatics",
     "dogmatic", "trinity", "triune", "salvation", "redemption", "covenant",
@@ -304,6 +309,9 @@ def annotations(doc, blocks, urls):
                     any(s["start"] <= t.start - offset and t.end - offset <= s["end"] for s in italic)
                     for t in tokens[first:last + 1]
                 )
+                if term in ABBREV_CITE_ONLY:
+                    if not _ABBREV_CITE.match(doc.text[end : min(block["end"], end + 24)]):
+                        continue
                 if not _admits_term(term, head.text, key, italic_match, theology_doc):
                     continue
                 kind = Kind.WORD if first == last else Kind.PHRASE

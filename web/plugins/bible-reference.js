@@ -100,10 +100,18 @@ const bookPattern = new RegExp(
     .join("|")})(?=\s*\d)`,
   "giu",
 );
+const nextBookPattern = new RegExp(bookPattern.source, "iyu");
 const chapterPattern = /\s*(?:(\d{1,3})\s*:\s*|([ivxlcdm]+)\.\s+)/iy;
 const versePattern =
   /\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?(?![A-Za-z\d\-–—]|\.\d|\/\d|\s*[-–—]|\s*:\s*\d)/y;
-const separator = /\s*([;,])\s*/y;
+const separator = /\s*([;,])\s*(?:(?:(?:comp|cf|cp)\.(?:\s+also)?|also)\s+)?/iy;
+const SINGLE_CHAPTER_MAX_VERSE = new Map([
+  ["Obad", 21],
+  ["Phlm", 25],
+  ["2John", 13],
+  ["3John", 14],
+  ["Jude", 25],
+]);
 
 function at(pattern, text, index) {
   pattern.lastIndex = index;
@@ -130,18 +138,23 @@ export function bibleReferences(source) {
   for (const book of text.matchAll(bookPattern)) {
     if (book.index < (references.at(-1)?.end ?? 0)) continue;
     const id = aliases.get(book[0].replace(/[.\s]/g, "").toLowerCase());
+    const singleMax = SINGLE_CHAPTER_MAX_VERSE.get(id) || 0;
     const passages = [];
     let start = book.index;
     let location = book.index + book[0].length;
     let inherited = 0;
     while (true) {
+      if (passages.length) {
+        const offset = text.slice(location).search(/\S|$/);
+        if (at(nextBookPattern, text, location + offset)) break;
+      }
       const chapterToken = at(chapterPattern, text, location);
       const chapter = chapterToken
         ? chapterToken[1]
           ? Number(chapterToken[1])
           : roman(chapterToken[2])
-        : inherited;
-      if (!chapter || chapter > 150) break;
+        : inherited || (singleMax ? 1 : 0);
+      if (!chapter || chapter > 150 || (singleMax && chapter !== 1)) break;
       const verse = at(
         versePattern,
         text,
@@ -150,7 +163,7 @@ export function bibleReferences(source) {
       if (!verse) break;
       const first = Number(verse[1]),
         last = Number(verse[2] ?? verse[1]);
-      if (first < 1 || last < first || last > 176) break;
+      if (first < 1 || last < first || last > (singleMax || 176)) break;
       const end = verse.index + verse[0].length;
       passages.push({ start, end, book: id, chapter, first, last });
       const next = at(separator, text, end);
@@ -170,9 +183,9 @@ export function bibleReferences(source) {
 
 const PROSE_BLOCK_TYPES = new Set(["paragraph", "list-item", "blockquote"]);
 const SKIP_BRIDGE_TYPES = new Set(["footnote"]);
-const CHAPTER_HEAD = /^\s*(?:\d{1,3}\s*[:：]|[ivxlcdm]+\.\s+\d)/i;
-const VERSE_HEAD = /^\s*\d{1,3}\b/;
-const TRAILING_SEP = /^\s*([;,])\s*$/;
+const CHAPTER_HEAD = /^\s*(?:(?:(?:comp|cf|cp)\.(?:\s+also)?|also)\s+)?(?:\d{1,3}\s*[:：]|[ivxlcdm]+\.\s+\d)/i;
+const VERSE_HEAD = /^\s*(?:(?:(?:comp|cf|cp)\.(?:\s+also)?|also)\s+)?\d{1,3}\b/i;
+const TRAILING_SEP = /^\s*([;,])(?:\s*(?:(?:comp|cf|cp)\.(?:\s+also)?|also))?\s*$/i;
 
 export function bibleReferencesAcrossBlocks(blocks) {
   const byBlock = new Map();

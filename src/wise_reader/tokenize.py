@@ -15,7 +15,7 @@ _GENERAL_ABBREV = frozenset(
     """mr mrs ms dr prof sr jr st vs etc al inc ltd co corp dept est fig
     no vol pp approx jan feb mar apr jun jul aug sep sept oct nov dec
     mon tue wed thu fri sat sun ave blvd rd apt univ
-    ch chap v vv cf ibid ff""".split()
+    ch chap v vv cf comp cp ibid ff""".split()
 )
 _BIBLE_BOOKS = frozenset(
     """gen ge gn ex exod lev lv num nm deut dt josh jos judg jdg ruth ru

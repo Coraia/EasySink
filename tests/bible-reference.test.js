@@ -168,3 +168,63 @@ test("bridges Bible references split across adjacent prose blocks and skips inte
   assert.deepEqual(normal.get("a"), []);
   assert.deepEqual(normal.get("b"), []);
 });
+
+test("continues book context across comparative connectors such as comp. (#166)", () => {
+  assert.deepEqual(
+    compact("Deut. 4:10; 18:16, comp. 5:22,23; I Kings 8:1,2,3,5;"),
+    [
+      ["Deut. 4:10", "Deut", 4, 10, 10],
+      ["18:16", "Deut", 18, 16, 16],
+      ["5:22", "Deut", 5, 22, 22],
+      ["23", "Deut", 5, 23, 23],
+      ["I Kings 8:1", "1Kgs", 8, 1, 1],
+      ["2", "1Kgs", 8, 2, 2],
+      ["3", "1Kgs", 8, 3, 3],
+      ["5", "1Kgs", 8, 5, 5],
+    ],
+  );
+  assert.deepEqual(compact("Deut. 4:10; comp. Exod. 19:5"), [
+    ["Deut. 4:10", "Deut", 4, 10, 10],
+    ["Exod. 19:5", "Exod", 19, 5, 5],
+  ]);
+  assert.deepEqual(compact("Deut. 4:10, comp. Exod. 19:5"), [
+    ["Deut. 4:10", "Deut", 4, 10, 10],
+    ["Exod. 19:5", "Exod", 19, 5, 5],
+  ]);
+
+  const byBlock = bibleReferencesAcrossBlocks([
+    { id: "p1", type: "paragraph", text: "Deut. 4:10, comp." },
+    { id: "p2", type: "paragraph", text: "5:22,23." },
+  ]);
+  assert.deepEqual(
+    byBlock.get("p1")[0].passages.map(({ book, chapter, first, last }) => [book, chapter, first, last]),
+    [
+      ["Deut", 4, 10, 10],
+      ["Deut", 5, 22, 22],
+      ["Deut", 5, 23, 23],
+    ],
+  );
+  assert.equal(byBlock.get("p1")[0].group, byBlock.get("p2")[0].group);
+});
+
+test("recognizes single-chapter books without explicit chapter numbers (#167)", () => {
+  assert.deepEqual(
+    compact("Philemon 2. Philem. 2, 6; Philemon 1:2; Jude 14-15; Jude 3; 14-15; Obad. 10; 2 John 7; 3 Jn. 4; 犹 14."),
+    [
+      ["Philemon 2", "Phlm", 1, 2, 2],
+      ["Philem. 2", "Phlm", 1, 2, 2],
+      ["6", "Phlm", 1, 6, 6],
+      ["Philemon 1:2", "Phlm", 1, 2, 2],
+      ["Jude 14-15", "Jude", 1, 14, 15],
+      ["Jude 3", "Jude", 1, 3, 3],
+      ["14-15", "Jude", 1, 14, 15],
+      ["Obad. 10", "Obad", 1, 10, 10],
+      ["2 John 7", "2John", 1, 7, 7],
+      ["3 Jn. 4", "3John", 1, 4, 4],
+      ["犹 14", "Jude", 1, 14, 14],
+    ],
+  );
+  for (const bad of ["Jude 1998", "Jude 2:1", "Philemon 2a"]) {
+    assert.deepEqual(compact(bad), [], bad);
+  }
+});

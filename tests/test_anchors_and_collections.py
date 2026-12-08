@@ -479,3 +479,14 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         ("opera ad intra", "向内的作为 / 三一神内在的工作", berkhof.index("opera ad intra"),
          berkhof.index("opera ad intra") + len("opera ad intra")),
     ]
+
+    # Comparative abbreviations (comp., cp.) get citation gloss only when introducing a reference (#166).
+    cite_text = "Deut. 4:10; 18:16, comp. 5:22,23; cp. Rom. 8:28, not a comp ticket or bare comp."
+    cite_parsed = parse(cite_text)
+    cite_annos = curated_terms.annotations(
+        cite_parsed, [{"start": 0, "end": len(cite_text), "inline_styles": None}], []
+    )
+    assert [(a.surface, a.note, cite_parsed.tokens[a.first_token].start) for a in cite_annos] == [
+        ("comp", "参见 / 比较（compare 缩写）", cite_text.index("comp.")),
+        ("cp", "参见 / 比较（compare 缩写）", cite_text.index("cp.")),
+    ]
