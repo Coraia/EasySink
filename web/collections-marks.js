@@ -81,6 +81,7 @@ export function createMarkPainter(reader) {
             span.className = `collections-mark collections-mark-${excerpt ? "excerpt" : "word"}`;
             span.style.textDecoration = `underline ${excerpt ? "solid #a88044" : "dotted #6f8d69"} 1.5px`;
             span.style.textUnderlineOffset = "0.22em";
+            span.style.textDecorationSkipInk = "none";
             span.textContent = text;
             fragment.append(span);
           }

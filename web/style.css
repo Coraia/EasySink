@@ -3501,11 +3501,17 @@ dialog.reader-ending {
   text-decoration-color: #78958388;
   text-decoration-thickness: 1px;
   text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
 }
 .source-unit.has-note {
   text-decoration: underline;
   text-decoration-color: #78958388;
+  text-decoration-thickness: 1px;
   text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.precise-selection .source-unit.has-note {
+  text-decoration: none;
 }
 .page-leaf .source-row {
   position: relative;

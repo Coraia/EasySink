@@ -373,17 +373,14 @@ function commitRetainedSuffix(pages, request, state) {
 export async function reconcileRetainedWordLayout(pages, request) {
   const serial=pages.retainedLayoutSerial=(pages.retainedLayoutSerial||0)+1;
   pages.retainedLayoutPending=request;
-  const a=request.anchor;let generation;
+  const a=request.anchor;
   const valid=()=>pages.retainedLayoutSerial===serial && pages.retainedLayoutPending===request &&
-    pages.generation===generation &&
     pages===request.r.pages && !request.r.scope.signal.aborted && request.r.doc.version===a.version &&
     (request.r.popElement===request.pop || !request.r.popElement) && request.target.isConnected &&
     pages.sourceIdentity===request.sourceIdentity && pages.geometryEpoch===request.geometryEpoch &&
     pages.navigation===request.navigation && request.leaves.every(leaf=>leaf.isConnected);
   try {
-    const started=pages.reflow(request.position,{keepDOM:true,reason:'annotation'}),flow=pages.flowReady;
-    generation=pages.generation;
-    if(!await started || !await flow || !valid()) return false;
+    if(!valid()) return false;
     if(annotationIdentity(pages.activeAnnotations.filter(request.before))!==request.beforeIdentity)
       throw new Error('前方注释也发生了变化，当前混排页面尚无法完整原位展开。');
     if(annotationIdentity(pages.activeAnnotations)===request.annotationIdentity) {
@@ -403,6 +400,10 @@ export async function reconcileRetainedWordLayout(pages, request) {
     await pages.r.ctx.run('draw',pages.r);
     pages.r.emit('draw');
     if(valid()) pages.annotationLayout=captureAnnotationLayout(pages) || pages.annotationLayout;
+    // Rebuild canonical pages cooperatively in the background without blocking
+    // the visible spread commit (same principle as AnnotationReflow.adopt).
+    pages.canonicalDirty=true;
+    void pages.reflow(request.position,{keepDOM:true,reason:'annotation'});
     return true;
   } finally {
     if(pages.retainedLayoutPending===request) pages.retainedLayoutPending=null;
