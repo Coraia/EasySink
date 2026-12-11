@@ -169,13 +169,25 @@ test("an inherited Bible citation replaces the xi vocabulary gloss with one scri
       )
       .toEqual([citation]);
     const xi = await page.evaluate(() => {
-      const [range] = CSS.highlights.get("bible-reference");
-      const start = range.startOffset + range.toString().indexOf("xi");
-      const token = document.createRange();
-      token.setStart(range.startContainer, start);
-      token.setEnd(range.startContainer, start + 2);
-      const box = token.getBoundingClientRect();
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      // The citation text may be fragmented across several text nodes
+      // (whitespace lives in its own inline .source-fill spans since #182),
+      // but letter runs stay contiguous inside one node, so the node whose
+      // text contains "xi" is the one to measure.
+      const walker = document.createTreeWalker(
+        document.querySelector("#article"),
+        NodeFilter.SHOW_TEXT,
+      );
+      let node;
+      while ((node = walker.nextNode())) {
+        const idx = node.textContent.indexOf("xi");
+        if (idx < 0) continue;
+        const token = document.createRange();
+        token.setStart(node, idx);
+        token.setEnd(node, idx + 2);
+        const box = token.getBoundingClientRect();
+        if (box.width) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }
+      return null;
     });
     await page.mouse.click(xi.x, xi.y);
     const scripture = page.getByRole("dialog", { name: "圣经经文" });

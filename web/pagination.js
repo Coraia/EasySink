@@ -879,20 +879,28 @@ export class ReadingPages {
       .map((part) => {
         if (part.url)
           return `<span class="source-unit source-url" data-source-url data-source-start="${part.start}" data-source-end="${part.end}" data-source-block="${e(block)}">${this.r.highlight(part.text)}</span>`;
+        // Every non-word fragment is wrapped in a plain inline span so no text
+        // node hangs directly off the block-level paragraph container: WebKit
+        // positions ::highlight() text decoration from the originating element's
+        // box, and mixing inline spans with bare block-level text produces
+        // uneven underline offsets in the same line (#182).
+        const fill = (html) =>
+          html ? `<span class="source-fill">${html}</span>` : "";
         return [...part.text.matchAll(/\S+\s*|\s+/g)]
           .map((m) => {
             const value = m[0],
               word = value.match(
                 /[A-Za-z\uFB00-\uFB06]+(?:['’-][A-Za-z\uFB00-\uFB06]+)*/,
               );
-            if (!word) return this.r.highlight(value);
+            if (!word) return fill(this.r.highlight(value));
             const start = part.start + m.index + word.index,
               end = start + word[0].length;
-            if (overlapsPlainSource(plainRanges, start, end)) return this.r.highlight(value);
+            if (overlapsPlainSource(plainRanges, start, end))
+              return fill(this.r.highlight(value));
             return (
-              this.r.highlight(value.slice(0, word.index)) +
+              fill(this.r.highlight(value.slice(0, word.index))) +
               `<span class="source-unit" role="button" tabindex="0" data-word="${e(word[0])}" data-source-start="${start}" data-source-end="${end}" data-source-block="${e(block)}" aria-label="查阅 ${e(word[0])}">${this.r.highlight(word[0])}</span>` +
-              this.r.highlight(value.slice(word.index + word[0].length))
+              fill(this.r.highlight(value.slice(word.index + word[0].length)))
             );
           })
           .join("");
