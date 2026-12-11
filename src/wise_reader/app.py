@@ -26,6 +26,7 @@ from wise_reader.profile import DOMAINS, EXAM_VOCAB
 from wise_reader.picturebook import register_picturebook
 from wise_reader.picturebook_edition import children_document_ids
 from wise_reader.reading_assist import close_assistance, register as register_reading_assist
+from wise_reader.reading_state import compute_reading_states
 from wise_reader.settings import ROOT, Settings
 from wise_reader.store import Store, _now
 from wise_reader.url_commit import URLCommitter
@@ -234,11 +235,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_documents():
         archived = {r["doc_id"] for r in store.query("SELECT doc_id FROM wr_archive")}
         children = children_document_ids(store)
+        states = compute_reading_states(store)
         result = []
         committer = getattr(app.state, "url_committer", None)
         for row in URLCommitter.list_documents(store, committer):
-            result.append({**row, 'archived': row['id'] in archived,
-                           'reading_space': 'children' if row['id'] in children else 'standard'})
+            result.append({
+                **row,
+                "archived": row["id"] in archived,
+                "reading_space": "children" if row["id"] in children else "standard",
+                **states.for_document(row["id"]).as_dict(),
+            })
         return result
 
     @app.get("/api/documents/{doc_id}")

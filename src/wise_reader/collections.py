@@ -490,7 +490,27 @@ class Collections:
         where = " AND ".join(conditions)
         total = self.store.query_one("SELECT COUNT(*) AS n FROM wr_collection WHERE " + where, tuple(params))["n"]
         rows = self.store.query("SELECT * FROM wr_collection WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?", (*params, limit, offset))
-        return {"items": [item(r) for r in rows], "total": total}
+        items = [item(r) for r in rows]
+        if kind != "word":
+            return {"items": items, "total": total}
+        if items:
+            dedupes = [key(entry, "feedback") for entry in items]
+            placeholders = ",".join("?" for _ in dedupes)
+            fb_rows = self.store.query(
+                f"SELECT dedupe, data FROM wr_collection_feedback WHERE deleted=0 AND dedupe IN ({placeholders})",
+                tuple(dedupes),
+            )
+            understood_by_dedupe = {
+                r["dedupe"]: json.loads(r["data"]).get("understood") for r in fb_rows
+            }
+            for entry, dedupe in zip(items, dedupes):
+                entry["understood"] = understood_by_dedupe.get(dedupe)
+        since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="microseconds")
+        week_new = self.store.query_one(
+            "SELECT COUNT(*) AS n FROM wr_collection WHERE deleted=0 AND kind='word' AND created_at>=?",
+            (since,),
+        )
+        return {"items": items, "total": total, "week_new_count": int(week_new["n"]) if week_new else 0}
 
     def state(self, doc_id):
         collections = self.store.query("SELECT * FROM wr_collection WHERE doc_id=? AND deleted=0 ORDER BY id LIMIT ?", (doc_id, MAX_ROWS + 1))

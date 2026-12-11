@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from wise_reader.content import add_book, add_chapter
 from wise_reader.content import migrate as migrate
 from wise_reader.plugins.runtime import PluginContext, require_plugin
+from wise_reader.reading_state import compute_reading_states
 
 PLUGIN_ID = "library"
 
@@ -25,18 +26,31 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
     @router.get("/api/library/books")
     def list_books():
         books = ctx.store.query("SELECT * FROM wr_book ORDER BY id DESC")
-        out = []
-        for b in books:
-            pdf = getattr(app.state, "pdf", None)
-            if b["source"] == "pdf" and pdf is not None and not pdf.visible(b["id"]):
-                continue
-            ch = ctx.store.query(
+        pdf = getattr(app.state, "pdf", None)
+        visible_books = [
+            b
+            for b in books
+            if not (b["source"] == "pdf" and pdf is not None and not pdf.visible(b["id"]))
+        ]
+        chapters_by_book: dict[int, list[dict]] = {}
+        if visible_books:
+            all_chapters = ctx.store.query(
                 "SELECT c.*, d.word_count FROM wr_chapter c"
                 " JOIN document d ON d.id = c.doc_id"
-                " WHERE c.book_id = ? ORDER BY c.idx",
-                (b["id"],),
+                " ORDER BY c.book_id, c.idx"
             )
-            payload = {**b, "chapters": ch, "chapter_count": len(ch)}
+            for row in all_chapters:
+                chapters_by_book.setdefault(row["book_id"], []).append(row)
+        states = compute_reading_states(ctx.store)
+        out = []
+        for b in visible_books:
+            ch = chapters_by_book.get(b["id"], [])
+            payload = {
+                **b,
+                "chapters": ch,
+                "chapter_count": len(ch),
+                **states.for_book(b["id"]).as_dict(),
+            }
             out.append(pdf.decorate_book(payload) if pdf is not None else payload)
         return out
 
