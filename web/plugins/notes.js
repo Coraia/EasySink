@@ -174,6 +174,8 @@ export class ReaderNotes {
     });
     r.scope.cleanup(() => {
       CSS.highlights?.delete("reader-notes");
+      this.lineLayer?.remove();
+      this.lineLayer = null;
       if (r.notesController === this) delete r.notesController;
     });
     await this.reload();
@@ -509,6 +511,58 @@ export class ReaderNotes {
     });
     if (CSS.highlights && globalThis.Highlight)
       CSS.highlights.set("reader-notes", new Highlight(...ranges));
+    this.paintLines(ranges);
+  }
+
+  // Note underlines are drawn as absolutely positioned line fragments computed
+  // from the ranges' client rects, not via ::highlight() text-decoration:
+  // WebKit decorates each highlight fragment from its own inline box, which
+  // renders word fragments and whitespace fragments at different vertical
+  // positions and with different dash patterns on the same line (#182).
+  // Geometry is deterministic and identical across engines.
+  paintLines(ranges) {
+    if (!this.lineLayer) {
+      this.lineLayer = document.createElement("div");
+      this.lineLayer.className = "note-lines";
+      this.lineLayer.setAttribute("aria-hidden", "true");
+      document.body.append(this.lineLayer);
+    }
+    this.lineLayer.replaceChildren();
+    // Merge adjacent fragments sharing a line into continuous segments.
+    const rows = new Map();
+    for (const range of ranges) {
+      for (const rect of range.getClientRects()) {
+        if (!rect.width) continue;
+        const key = Math.round(rect.top / 4);
+        let row = rows.get(key);
+        if (!row) rows.set(key, (row = { top: rect.top, bottom: rect.bottom, segments: [] }));
+        row.top = Math.min(row.top, rect.top);
+        row.bottom = Math.max(row.bottom, rect.bottom);
+        row.segments.push([rect.left, rect.right]);
+      }
+    }
+    const scrollX = window.scrollX, scrollY = window.scrollY;
+    for (const row of rows.values()) {
+      row.segments.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const [left, right] of row.segments) {
+        const last = merged.at(-1);
+        // Whitespace fragments sit exactly adjacent to word fragments; a few
+        // px of slack also bridges letter-spacing gaps without joining lines
+        // that are genuinely separate notes.
+        if (last && left - last[1] < 8) last[1] = Math.max(last[1], right);
+        else merged.push([left, right]);
+      }
+      const y = row.bottom + scrollY + 3;
+      for (const [left, right] of merged) {
+        const line = document.createElement("i");
+        line.className = "note-line";
+        line.style.left = left + scrollX + "px";
+        line.style.top = y + "px";
+        line.style.width = right - left + "px";
+        this.lineLayer.append(line);
+      }
+    }
   }
   location(n) {
     if (imageReference(n)) return imageReference(n).label;

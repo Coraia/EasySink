@@ -3496,22 +3496,26 @@ dialog.reader-ending {
 #toast {
   z-index: 240;
 }
-::highlight(reader-notes) {
-  text-decoration: underline;
-  text-decoration-color: #78958388;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
-  text-decoration-skip-ink: none;
+/* Note underlines are geometric overlay lines (web/plugins/notes.js
+   paintLines()), never text-decoration: WebKit decorates each ::highlight()
+   fragment from its own inline box, so word and whitespace fragments render
+   at different vertical positions on the same line (#182). The reader-notes
+   highlight itself carries no visible style - it exists for hit-testing and
+   range bookkeeping only. */
+.note-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.note-line {
+  position: absolute;
+  display: block;
+  height: 1px;
+  background: #78958388;
 }
 .source-unit.has-note {
-  text-decoration: underline;
-  text-decoration-color: #78958388;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
-  text-decoration-skip-ink: none;
-}
-.precise-selection .source-unit.has-note {
-  text-decoration: none;
+  border-radius: 2px;
 }
 .page-leaf .source-row {
   position: relative;

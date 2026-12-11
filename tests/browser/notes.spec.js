@@ -426,6 +426,46 @@ test("cross-page PDF note spanning an intervening footnote paints markers and hi
   expect(immediate.paintedText).toContain("precision");
   expect(immediate.paintedText).not.toContain("Inst. Bk. II");
 
+  // #182: note underline is a geometric overlay, not text-decoration.
+  // Fragments on the same visual row must share one y within a pixel, and
+  // their merged horizontal coverage must have no interior gap wider than
+  // the inter-word slack paintLines() bridges.
+  const lines = await page.evaluate(() =>
+    [...document.querySelectorAll(".note-line")].map((el) => ({
+      top: parseFloat(el.style.top),
+      left: parseFloat(el.style.left),
+      width: parseFloat(el.style.width),
+    })),
+  );
+  expect(lines.length).toBeGreaterThan(0);
+  const rows = new Map();
+  for (const line of lines) {
+    const key = Math.round(line.top);
+    rows.set(key, [...(rows.get(key) || []), line]);
+  }
+  for (const [top, row] of rows) {
+    for (const line of row) expect(Math.abs(line.top - row[0].top)).toBeLessThan(1);
+    row.sort((a, b) => a.left - b.left);
+    for (let i = 1; i < row.length; i++) {
+      const prevEnd = row[i - 1].left + row[i - 1].width;
+      expect(row[i].left - prevEnd).toBeLessThan(8);
+    }
+  }
+  // No decoration-based underline may compete with the overlay.
+  const highlightDecoration = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.textContent = "probe";
+    document.documentElement.append(probe);
+    const rule = [...document.styleSheets]
+      .flatMap((sheet) => {
+        try { return [...sheet.cssRules]; } catch { return []; }
+      })
+      .find((rule) => rule.selectorText === "::highlight(reader-notes)");
+    probe.remove();
+    return rule ? rule.style.textDecoration || null : null;
+  });
+  expect(highlightDecoration).toBeFalsy();
+
   // Reload and verify both body segments still paint without marking the footnote.
   await page.reload();
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
