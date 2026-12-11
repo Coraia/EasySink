@@ -5,11 +5,15 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
-from wise_reader.content import Anchor, save_anchor, with_anchor
+from wise_reader.content import Anchor, get_content, save_anchor, with_anchor
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 from wise_reader.store import Store
+from wise_reader.url_commit import URLCommitter
+from wise_reader.url_transport import ImportFailure
 
 PLUGIN_ID = "progress"
+# Enough source for one printed page on the home screen, never the whole chapter.
+EXCERPT_CHARS = 1200
 
 
 class ProgressIn(BaseModel):
@@ -33,6 +37,33 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _excerpt(blocks: list[dict], version: str, anchor: dict | None, ratio: float) -> dict:
+    """Blocks from the resume position onward; approximate by ratio when the anchor is stale."""
+    if anchor and anchor.get("segments"):
+        anchor = {**anchor, **anchor["segments"][0]}
+    ids = [b["id"] for b in blocks]
+    if anchor and anchor.get("version") == version and anchor.get("block_id") in ids:
+        first = ids.index(anchor["block_id"])
+        resume = {"block_id": anchor["block_id"], "start": anchor["start"]}
+    else:
+        target = ratio * sum(len(b["text"]) for b in blocks)
+        seen = 0
+        first = len(blocks) - 1
+        for i, b in enumerate(blocks):
+            seen += len(b["text"])
+            if seen >= target:
+                first = i
+                break
+        resume = None
+    page, size = [], 0
+    for b in blocks[first:]:
+        page.append({"id": b["id"], "type": b["type"], "text": b["text"]})
+        size += len(b["text"])
+        if size >= EXCERPT_CHARS:
+            break
+    return {"resume": resume, "blocks": page}
+
+
 def register(app: FastAPI, ctx: PluginContext) -> None:
     router = APIRouter(dependencies=[Depends(require_plugin(PLUGIN_ID))])
 
@@ -46,6 +77,10 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
 
         return [with_anchor(ctx.store, "progress", r) for r in rows]
 
+    @router.get("/api/progress/positions")
+    def positions():
+        return ctx.store.query("SELECT doc_id, scroll_ratio FROM wr_progress")
+
     @router.get("/api/documents/{doc_id}/progress")
     def get_one(doc_id: int):
         row = ctx.store.query_one(
@@ -55,6 +90,36 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
             "doc_id": doc_id,
             "scroll_ratio": 0,
             "updated_at": None,
+        }
+
+    @router.get("/api/documents/{doc_id}/progress/excerpt")
+    def excerpt(doc_id: int):
+        try:
+            with URLCommitter.document_access(
+                ctx.store, doc_id, getattr(app.state, "url_committer", None)
+            ) as info:
+                if info is not None and info["availability"] != "ready":
+                    state = info["availability"]
+                    raise HTTPException(
+                        {"source_removed": 410, "unavailable": 409}.get(state, 503), state
+                    )
+                doc = ctx.store.get_document(doc_id)
+                row = ctx.store.query_one(
+                    "SELECT * FROM wr_progress WHERE doc_id = ?", (doc_id,)
+                )
+                if doc is None or row is None:
+                    raise HTTPException(404, "no resume position")
+                version, blocks = get_content(ctx.store, doc)
+        except ImportFailure:
+            raise HTTPException(503, "URL document state unknown")
+        position = with_anchor(ctx.store, "progress", row)
+        return {
+            "doc_id": doc_id,
+            "title": doc["title"],
+            "version": version,
+            "scroll_ratio": row["scroll_ratio"],
+            "updated_at": row["updated_at"],
+            **_excerpt(blocks, version, position["anchor"], row["scroll_ratio"]),
         }
 
     @router.put("/api/documents/{doc_id}/progress")

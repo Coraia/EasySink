@@ -198,6 +198,7 @@ def test_progress_bookmarks_export_stats(tmp_path, monkeypatch):
     assert c.put(f"/api/documents/{doc['id']}/progress", json={"scroll_ratio": 0.4}).status_code == 200
     latest = c.get("/api/progress").json()
     assert latest[0]["doc_id"] == doc["id"]
+    assert c.get("/api/progress/positions").json() == [{"doc_id": doc["id"], "scroll_ratio": 0.4}]
     bm = c.post("/api/bookmarks", json={"doc_id": doc["id"], "label": "mid", "scroll_ratio": 0.4}).json()
     assert bm["id"]
     assert c.get("/api/bookmarks").json()[0]["label"] == "mid"
@@ -243,3 +244,30 @@ def test_frontend_plugin_files(tmp_path, monkeypatch):
         assert js.is_file(), spec.id
         assert c.get(f"{prefix}/plugins/{spec.id}.js").status_code == 200
         assert c.get(f"/static/plugins/{spec.id}.js").status_code == 200
+
+
+def test_progress_excerpt_starts_at_resume_position(tmp_path, monkeypatch):
+    c = client(tmp_path, monkeypatch)
+    text = "\n\n".join(f"Paragraph {i:02d} " + "word " * 80 for i in range(12))
+    doc = c.post("/api/documents", json={"text": text, "title": "Long chapter"}).json()
+    blocks = doc["blocks"]
+    resume = blocks[3]
+    anchor = {"version": doc["version"], "block_id": resume["id"], "start": 5, "end": 5, "ratio": 0.25}
+    c.put(f"/api/documents/{doc['id']}/progress", json={"scroll_ratio": 0.25, "anchor": anchor})
+
+    excerpt = c.get(f"/api/documents/{doc['id']}/progress/excerpt").json()
+    assert excerpt["title"] == "Long chapter"
+    assert excerpt["resume"] == {"block_id": resume["id"], "start": 5}
+    ids = [b["id"] for b in excerpt["blocks"]]
+    assert ids == [b["id"] for b in blocks[3:3 + len(ids)]]
+    assert 1 < len(ids) < len(blocks) - 3
+    assert excerpt["blocks"][0]["text"] == resume["text"]
+
+    stale = {**anchor, "version": "an-older-revision"}
+    c.put(f"/api/documents/{doc['id']}/progress", json={"scroll_ratio": 0.5, "anchor": stale})
+    approximate = c.get(f"/api/documents/{doc['id']}/progress/excerpt").json()
+    assert approximate["resume"] is None
+    assert approximate["blocks"][0]["id"] in {blocks[5]["id"], blocks[6]["id"]}
+
+    unread = c.post("/api/documents", json={"text": "Not opened yet.", "title": "y"}).json()
+    assert c.get(f"/api/documents/{unread['id']}/progress/excerpt").status_code == 404
