@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { enableAll } from "./reader-helpers.js";
 
 async function setPlugin(request, id, enabled) {
@@ -122,7 +123,7 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
       "The second essay explores memory and disciplined attention.\n\nEach sentence builds on the last.",
     );
 
-    // 1) Upgraded #185 contract via route interception
+    // 1) Upgraded #185 contract via route interception (includes zero-based book chapter_index)
     await page.route("**/api/progress/reading-now*", async (route) => {
       await route.fulfill({
         status: 200,
@@ -130,32 +131,32 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
         body: JSON.stringify({
           items: [
             {
-              item_type: "article",
-              book_id: null,
+              item_type: "book",
+              book_id: 77,
               doc_id: doc1.id,
               title: doc1.title,
               author: "Author One",
-              source: "text",
-              chapter_index: null,
-              chapter_count: null,
+              source: "epub",
+              chapter_index: 0,
+              chapter_count: 4,
               chapter_title: "",
               scroll_ratio: 0.42,
-              book_percent: 42,
+              book_percent: 11,
               snippet: "The first essay opens with clarity",
               updated_at: "2026-12-11T04:00:00Z",
             },
             {
-              item_type: "article",
-              book_id: null,
+              item_type: "book",
+              book_id: 78,
               doc_id: doc2.id,
               title: doc2.title,
               author: "Author Two",
-              source: "text",
-              chapter_index: null,
-              chapter_count: null,
-              chapter_title: "",
+              source: "epub",
+              chapter_index: 2,
+              chapter_count: 4,
+              chapter_title: "Part Three",
               scroll_ratio: 0.15,
-              book_percent: 15,
+              book_percent: 54,
               snippet: "The second essay explores memory",
               updated_at: "2026-12-11T03:00:00Z",
             },
@@ -167,13 +168,49 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
 
     await page.goto("/#/");
     await expect(page.locator("#now-reading-list .now-row")).toHaveCount(2);
-    await expect(page.locator(".study-page-left")).toContainText(doc1.title);
+    // Zero-based chapter_index: 0 renders as 1-based Chapter 1 / 第 1 / 4 章, and 2 renders as 第 3 / 4 章
+    await expect(page.locator(".study-page-left")).toContainText(
+      `${doc1.title} · Chapter 1`,
+    );
+    await expect(
+      page.locator(`.now-row[data-preview-doc="${doc1.id}"] .now-row-meta`),
+    ).toContainText("第 1 / 4 章");
+    await expect(
+      page.locator(`.now-row[data-preview-doc="${doc2.id}"] .now-row-meta`),
+    ).toContainText("第 3 / 4 章");
 
     // Clicking second row updates left-page preview
     await page.locator(`.now-row[data-preview-doc="${doc2.id}"]`).click();
     await expect(page.locator(".study-page-left")).toContainText(doc2.title);
 
     // 2) Old backend (404 on /api/progress/reading-now) degrades honestly using old APIs
+    // Import a real multi-chapter EPUB and set progress on a real chapter to verify zero-based idx -> 1-based display
+    const epubBuffer = execFileSync(".venv/bin/python", [
+      "tests/browser/epub_fixtures.py",
+      "timeline-plain",
+    ]);
+    const importRes = await request.post("/api/import", {
+      multipart: {
+        file: {
+          name: "study-chapters.epub",
+          mimeType: "application/epub+zip",
+          buffer: epubBuffer,
+        },
+      },
+    });
+    expect(importRes.ok()).toBeTruthy();
+    const importedBook = await importRes.json();
+    const bookDetail = await (
+      await request.get(`/api/library/books/${importedBook.book_id}`)
+    ).json();
+    const targetChapter =
+      bookDetail.chapters[2] || bookDetail.chapters[0];
+    const chapProg = await request.put(
+      `/api/documents/${targetChapter.doc_id}/progress`,
+      { data: { scroll_ratio: 0.4 } },
+    );
+    expect(chapProg.ok()).toBeTruthy();
+
     await page.unroute("**/api/progress/reading-now*");
     await page.route("**/api/progress/reading-now*", async (route) => {
       await route.fulfill({
@@ -184,7 +221,11 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     });
     await page.reload();
     await expect(page.locator(".study-book")).toBeVisible();
-    await expect(page.locator(".now-row").first()).toBeVisible();
+    await expect(
+      page.locator(`.now-row[data-preview-doc="${targetChapter.doc_id}"] .now-row-meta`),
+    ).toContainText(
+      `第 ${(targetChapter.idx ?? 0) + 1} / ${bookDetail.chapters.length} 章`,
+    );
 
     // 3) 500 error MUST fail visibly (never silently swallowed)
     await page.unroute("**/api/progress/reading-now*");
@@ -339,7 +380,25 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     });
     expect(patchRes.ok()).toBeTruthy();
 
-    // 1) Old backend (no understood / week_new_count fields) -> explicit "待后端升级"
+    // 1) Old backend (explicitly strip #185 additive fields understood / week_new_count) -> explicit "待后端升级"
+    await page.route("**/api/collections?*", async (route) => {
+      if (!route.request().url().includes("kind=word")) {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const body = await response.json();
+      delete body.week_new_count;
+      if (Array.isArray(body.items)) {
+        body.items = body.items.map(({ understood: _u, ...rest }) => rest);
+      }
+      await route.fulfill({
+        response,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+    });
+
     await page.goto("/#/vocabulary");
     await expect(page.locator(".vocab-word").first()).toContainText(
       "Serendipity",
@@ -355,6 +414,7 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     );
 
     // 2) Upgraded #185 contract via route interception
+    await page.unroute("**/api/collections?*");
     const feedbackPayloads = [];
     await page.route("**/api/collections?*", async (route) => {
       if (route.request().url().includes("kind=word")) {

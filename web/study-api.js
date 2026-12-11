@@ -172,7 +172,7 @@ export async function fetchReadingNow(ctx, { limit = 5, signal } = {}) {
       title: b.title,
       author: b.author || "",
       source: b.source || "epub",
-      chapter_index: (bestChapter.idx ?? 0) + 1,
+      chapter_index: bestChapter.idx ?? 0,
       chapter_count: b.chapter_count || chs.length,
       chapter_title: bestChapter.title || "",
       scroll_ratio: ratio,

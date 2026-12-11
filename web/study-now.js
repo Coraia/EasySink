@@ -36,8 +36,8 @@ function renderExcerptHtml(item, excerpt) {
   const resume = excerpt?.resume || null;
   const subtitle = item.chapter_title
     ? `${item.title} · ${item.chapter_title}`
-    : item.chapter_index
-      ? `${item.title} · Chapter ${item.chapter_index}`
+    : item.chapter_index != null
+      ? `${item.title} · Chapter ${item.chapter_index + 1}`
       : item.title;
 
   const paragraphs = blocks.length
@@ -154,8 +154,8 @@ function renderEmptyFrontispiece(ctx, scope, docs) {
 }
 
 function rowProgressLabel(item) {
-  if (item.item_type === "book" && item.chapter_index && item.chapter_count) {
-    return `第 ${item.chapter_index} / ${item.chapter_count} 章`;
+  if (item.item_type === "book" && item.chapter_index != null && item.chapter_count) {
+    return `第 ${item.chapter_index + 1} / ${item.chapter_count} 章`;
   }
   if (typeof item.book_percent === "number" && item.book_percent > 0) {
     return `${item.book_percent}%`;
@@ -280,7 +280,7 @@ export async function renderStudyNow(ctx, scope) {
           title: x.title,
           author: x.author || "",
           source: x.source || "text",
-          chapter_index: x.item_type === "book" ? 1 : null,
+          chapter_index: x.item_type === "book" ? (x.chapters?.[0]?.idx ?? 0) : null,
           chapter_count: x.chapter_count ?? x.chapters?.length ?? null,
           chapter_title: x.chapters?.[0]?.title || "",
           scroll_ratio: 0,
