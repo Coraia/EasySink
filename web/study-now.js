@@ -328,38 +328,38 @@ export async function renderStudyNow(ctx, scope) {
     return fetchProgressExcerpt(item.doc_id, { signal });
   };
 
-  let initialExcerpt = null;
-  let initialExcerptError = null;
-  let singleBookDetail = null;
-  let singleNotes = [];
-  let singleSideError = null;
-
-  try {
-    initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
-    if (scope.signal.aborted) return;
-  } catch (err) {
-    if (scope.signal.aborted || err?.name === "AbortError") return;
-    initialExcerptError = err;
-  }
-
-  if (items.length === 1 && !isFallbackUnread) {
-    try {
-      const [bookDetail, notesList] = await Promise.all([
+  const singleMode = items.length === 1 && !isFallbackUnread;
+  const excerptRequest = loadExcerpt(selectedItem, scope.signal);
+  // Start side requests alongside the excerpt; their failure stays in the right page.
+  const sideRequest = singleMode
+    ? Promise.all([
         selectedItem.item_type === "book" && selectedItem.book_id && ctx.enabled("library")
           ? optionalApi(`/library/books/${selectedItem.book_id}`, { signal: scope.signal }, null)
           : Promise.resolve(null),
         ctx.enabled("notes")
           ? optionalApi(`/notes?doc_id=${selectedItem.doc_id}`, { signal: scope.signal }, [])
           : Promise.resolve([]),
-      ]);
-      if (scope.signal.aborted) return;
-      singleBookDetail = bookDetail;
-      singleNotes = Array.isArray(notesList) ? notesList.slice(0, 3) : [];
-    } catch (err) {
-      if (scope.signal.aborted || err?.name === "AbortError") return;
-      singleSideError = err;
-    }
+      ]).then(
+        ([bookDetail, notesList]) => ({ bookDetail, notesList, error: null }),
+        (error) => ({ bookDetail: null, notesList: [], error }),
+      )
+    : Promise.resolve({ bookDetail: null, notesList: [], error: null });
+
+  let initialExcerpt = null;
+  let initialExcerptError = null;
+  try {
+    initialExcerpt = await excerptRequest;
+    if (scope.signal.aborted) return;
+  } catch (err) {
+    if (scope.signal.aborted || err?.name === "AbortError") return;
+    initialExcerptError = err;
   }
+
+  const side = await sideRequest;
+  if (scope.signal.aborted) return;
+  const singleBookDetail = side.bookDetail;
+  const singleNotes = Array.isArray(side.notesList) ? side.notesList.slice(0, 3) : [];
+  const singleSideError = side.error;
 
   const renderRight = () => {
     const resurfaceHtml = renderResurfaceHtml(resurface, resurfaceError);
