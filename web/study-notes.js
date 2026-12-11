@@ -3,7 +3,6 @@ import { sourceExcerpt } from "./source-selection.js";
 import {
   collectionSource,
   createCollectionsStore,
-  childScope,
 } from "./collections-store.js";
 import { manageCollections } from "./collections-dialogs.js";
 import { mountStudyBook, renderPluginDisabledSpread } from "./study-book-shell.js";
@@ -239,6 +238,9 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
 
   draw();
 
+  let collectionsStore = null;
+  scope.cleanup(() => collectionsStore?.dispose());
+
   scope.on(shell.book, "click", async (ev) => {
     const fBtn = ev.target.closest("[data-notes-filter]");
     if (fBtn) {
@@ -255,10 +257,8 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     }
     const manageBtn = ev.target.closest("[data-notes-manage]");
     if (manageBtn) {
-      const store = createCollectionsStore();
-      const dialogScope = childScope(store.scope, scope);
-      scope.cleanup(() => store.dispose());
-      manageCollections(ctx, store, dialogScope);
+      collectionsStore ??= createCollectionsStore();
+      manageCollections(collectionsStore, scope, { selected: [] });
       return;
     }
     const bmBtn = ev.target.closest("[data-bm]");

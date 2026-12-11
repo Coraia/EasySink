@@ -106,7 +106,7 @@
 
 ### 4.4 A3 · 批注 & A4 · 词汇
 - **A3 批注**：左侧筛选 `全部 / 摘录划线 / 笔记 / 书签`，只消费 `GET /api/collections?kind=excerpt`、`/api/notes`、`/api/bookmarks`，零词语重复；保留导出、资料管理 `⋯`、AI 回顾。
-- **A4 词汇**：消费 `GET /api/collections?kind=word`，顶部展示 `全部 {total} · 本周新增 {week_new_count}`；每条释义按 **`my_meaning` → `explanation`（`kind==="context"`） → `explanation`（`dictionary`/`gloss`）** 展示并轻标来源；行尾按 `understood` 显示 **`✓ 此处已理解`**（`true`）或 **`○ 待巩固`**（`false`/`null`），点击在二态间切换（`待巩固 → 此处已理解 → 待巩固`，调用 `POST /api/collections/feedback` 只写 `true` 或 `false`，不回退到 `null`）；`A–Z` 索引位于**右页外侧靠近右侧书口**。
+- **A4 词汇**：消费 `GET /api/collections?kind=word`，顶部展示 `全部 {total} · 本周新增 {week_new_count}`；每条释义按 **`my_meaning` → `explanation`（`kind==="context"`） → `explanation`（`dictionary`/`gloss`）** 展示并轻标来源；行尾按 `understood` 显示 **`✓ 已掌握`**（`true`）、**`○ 待巩固`**（`false`）或 **`○ 未反馈`**（`null`），点击在「已掌握 / 待巩固」间切换（未反馈时首次点击写 `true`，调用 `POST /api/collections/feedback` 只写 `true` 或 `false`，不回退到 `null`）；`A–Z` 索引位于**右页外侧靠近右侧书口**。
 
 ### 4.5 A5 · 书目 & A6 · 绘本
 - **A5 书目**：左页调用 `GET /api/stats/summary?days=7&space=standard&tz_offset_minutes=${-new Date().getTimezoneOffset()}` 渲染本周总时长、七日静态柱图、按整书归并的 `用时最长`（有 `quote` 时在书名下方展示一行摘录；无则不占位）；右页一期安静版权页式留白预告。
@@ -132,7 +132,7 @@
      - 5+1 书口标签一律横排，书页背景色与阅读页 `.page-leaf` 0 色差；
      - A1「在读」按书去重、排除读完与归档，切换左页预览与入阅 `≤ 1px` 衔接；
      - A2 三部互斥且各自从 `1.` 编号、4 列翻页无纵滚、960px 退化为 2 列；
-     - A3 仅含摘录划线/笔记/书签；A4 仅含词语收藏、展示 `my_meaning`/`explanation` 与 `此处已理解 / 待巩固`、`A–Z` 在右页外侧；
+     - A3 仅含摘录划线/笔记/书签；A4 仅含词语收藏、展示 `my_meaning`/`explanation` 与 `已掌握 / 待巩固 / 未反馈`、`A–Z` 在右页外侧；
      - A6 绘本隐藏 5 个成人书口标签，进入绘本阅读器产生心跳后返回 A6 显示今日共读时长，长按「家长」确认返回成人书房；
      - 插件关闭降级：`progress` 关闭时 A1 正常展示开篇摘录、`stats` 关闭时 A6 隐藏时长徽标、`theme` 关闭时隐藏台灯、`collections` 关闭时标签降灰且有开启引导；
      - **静止 0% CPU/GPU**：`#/` 与 `#/library` 静止 2 秒后 `running animations === 0` 且 1 秒内 `rAF === 0`。
