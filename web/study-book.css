@@ -1019,7 +1019,13 @@
   color: var(--book-muted);
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 8px;
+}
+
+.notes-quote-source .text-button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .notes-margin {

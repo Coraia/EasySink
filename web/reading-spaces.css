@@ -275,6 +275,17 @@ body.children-space #app {
   font-family: var(--study-serif, Georgia, serif);
 }
 
+:root[data-theme="night"] .cs-empty-slot {
+  border-color: #463c2f;
+  background: linear-gradient(180deg, #2d261e 0%, #241f18 100%);
+}
+
+:root[data-theme="night"] .cs-wooden-plaque {
+  background: #352d23;
+  border-color: #544737;
+  color: #d9cbb6;
+}
+
 .children-parent-exit {
   padding: 14px 16px;
   border-radius: 8px;

@@ -210,6 +210,11 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
       { data: { scroll_ratio: 0.4 } },
     );
     expect(chapProg.ok()).toBeTruthy();
+    // Ensure a second item also has progress so A1 renders the multi-book list even when this spec runs standalone
+    const doc1Prog = await request.put(`/api/documents/${doc1.id}/progress`, {
+      data: { scroll_ratio: 0.25 },
+    });
+    expect(doc1Prog.ok()).toBeTruthy();
 
     await page.unroute("**/api/progress/reading-now*");
     await page.route("**/api/progress/reading-now*", async (route) => {
