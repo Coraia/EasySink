@@ -1,6 +1,6 @@
 # EasySink 1.0「书中之书」前端与交互实施方案
 
-> **受众**：前端工程师（可与后端工程师基于 [plan-backend.md](./plan-backend.md) 第 2 节接口契约并行开发；在后端一期接口合入前可先用薄适配层降级运行）。
+> **受众**：前端工程师（与后端工程师基于 [plan-backend.md](./plan-backend.md) 第 2 节冻结契约双分支并行开发；后端未合入前通过集中式薄适配层诚实降级，严禁伪造不可推导的数据）。
 > **前置必读**：`AGENTS.md`、`GLOSSARY.md`、[A-spec.md](./A-spec.md)、[`final/A1-now.jpg` – `final/A6-children.jpg`](./final/)。
 > **技术栈红线**：纯原生 ES Modules + CSS（`web/` 下零框架、零第三方 UI/3D 库）；全部新增模块须被 `tests/test_web_module_graph.py` 解析通过。
 
@@ -23,6 +23,17 @@
 - 同步更新受侧边栏移除影响的既有浏览器测试断言：
   - `tests/browser/ux-separation.spec.js`：将 `aside.sidebar a[href="#/labs"]` / `aside.sidebar a[href="#/evidence"]` 迁移到顶栏/设置侧栏对应的 `[data-dev-only]` 契约（顶栏与阅读器 `#tool-panel` 仍保持 `#/labs` 默认隐藏、`#dev-tools-enabled` 开启后可见；设置双页左侧对普通用户展示「插件与功能」）；同时按新首页（A1 此刻 / A2 目录）更新 `#article-grid` 位置断言。
   - `tests/browser/feedback.spec.js:660`：侧边栏移除后，从 `#/labs` 跳往 `#/ai` 的链接位于设置双页左侧目录栏（`AI 与语音`），同步更新对应选择器。
+
+### 1.2 并行开发边界、薄适配模块与诚实降级
+- **改动边界**：前端分支只改 `web/**`、`tests/browser/**` 与模块图测试（若需），不补后端接口；契约只认 [plan-backend.md](./plan-backend.md) 第 2 节。
+- **集中式薄适配模块（`web/study-api.js`）**：将全部一期新接口与新字段访问集中到单一适配模块，禁止在各视图散落降级判断：
+  - 新接口 `200` 且字段完整 → 走真实数据；
+  - `404` 或新字段缺省 → 走**诚实降级**；
+  - `5xx`、网络异常、数据矛盾 → **显式报错**，严禁静默降级或吞异常。
+- **诚实降级规则（不承诺与新后端“完全一致”）**：
+  - **A1 / A2 阅读状态与在读列表**：可由旧 `/api/progress`、`/api/documents`、`/api/library/books`、`/api/reading-log` 推导；
+  - **A5 / A6 按天、按空间、按整书统计**：旧 `GET /api/stats` 无 `doc_id`、无时间戳、无空间维，不可准确推导——旧后端下显示「后端升级后可用」或隐藏 A6 共读时长徽标，**绝不显示假的 `0`**；
+  - **A4 `understood`（与 `week_new_count` 缺省时）**：旧 `GET /api/collections?kind=word` 不关联 `wr_collection_feedback`（`POST /feedback` 为写接口），前端无法读出已有掌握态——旧后端下显式标记「待后端升级」或隐藏该项，**绝不伪造 `null`/`false` 状态**。
 
 ---
 
@@ -57,6 +68,7 @@
 |---|---|
 | `web/study-book.css`（新增） | 「书中之书」双页容器、三纸色 token（直接消费 `var(--paper)` / `var(--bg)`）、中缝柔影、右侧 5+1 横排书口标签、A1–A6 与设置双页排版、响应式断点（≥1200 / 960–1199 / <960） |
 | `web/study-book-shell.js`（新增） | 统一双页书壳、5+1 横排书口索引、插件关闭降级页渲染、页内翻页控件 |
+| `web/study-api.js`（新增） | 集中式薄适配模块：统一封装一期新接口（`/api/progress/reading-now`、`/api/stats/summary`、`reading_state`、`understood`/`week_new_count`），严格区分 `200` 真实数据 / `404` 缺省诚实降级 / `5xx` 显式报错 |
 | `web/mini-cover.js`（新增） | 纯函数 `bookStyle(item)` 与极简布面缩略封面（12 色精选布面色板，仅用于 A1 右页 4 枚小封面，零图片依赖） |
 | `web/study-now.js`（新增） | A1 此刻（对接 `/api/progress/reading-now` + `/api/documents/{id}/progress/excerpt` + `/api/collections/resurface`；含 `progress` 关闭降级路径、0 本空扉页、1 本轻态） |
 | `web/study-catalog.js`（新增） | A2 目录（方案 1 状态互斥三部，每部从 `1.` 独立编号；计数筛选、排序、检索、左缘 A–Z、宽屏 4 列 / 窄屏 2 列页内翻页、归档与外部书单） |
@@ -110,7 +122,11 @@
 1. **模块图与后端回归**：
    - `.venv/bin/python -m pytest tests/test_web_module_graph.py -q`
    - `.venv/bin/python scripts/regression.py --backend-only`
-2. **Playwright 浏览器测试（仅连 `scripts/test_server.py` 隔离服务）**：
+2. **Playwright 浏览器测试（仅连 `scripts/test_server.py` 隔离服务，分两层验收）**：
+   - **独立 PR 阶段（后端一期尚未合入 `main` 时）**：
+     - 用 Playwright `page.route` fixture 按 [plan-backend.md](./plan-backend.md) 第 2 节冻结契约模拟新接口，验证完整 A1–A6 交互与 UI 断言；
+     - 同时对未升级的真实旧后端验证**诚实降级**（A1/A2 可推导降级正常；A5/A6 不显示假 `0`；A4 不伪造 `understood` 状态；5xx 显式报错）。
+   - **后端合入后的集成复验阶段**：rebase 到包含后端一期的最新 `main`，去掉新接口 mock 对真实后端重跑完整 `study-book.spec.js` 与既有套件（UI 断言不区分数据来自适配层还是原生接口）。
    - 既有套件全绿：`ux-separation.spec.js`、`importer.spec.js`、`feedback.spec.js`、`p1-repairs.spec.js`、`reader.spec.js`；
    - 新增 `tests/browser/study-book.spec.js` 覆盖：
      - 5+1 书口标签一律横排，书页背景色与阅读页 `.page-leaf` 0 色差；
