@@ -67,7 +67,16 @@ function renderExcerptHtml(item, excerpt) {
     </div>`;
 }
 
-function renderResurfaceHtml(resurface) {
+function renderResurfaceHtml(resurface, error = null) {
+  if (error) {
+    return `
+    <section class="now-resurface" aria-label="再次遇见">
+      <div class="now-resurface-head">
+        <span>再次遇见</span>
+      </div>
+      ${errorBox(error)}
+    </section>`;
+  }
   if (!resurface?.enabled || !resurface?.item) return "";
   const item = resurface.item;
   const source = [item.book_title, item.title]
@@ -169,6 +178,18 @@ async function optionalApi(path, { signal }, fallbackValue) {
   return res.status === 404 ? fallbackValue : res.data;
 }
 
+async function loadResurface(signal) {
+  try {
+    return {
+      value: await optionalApi("/collections/resurface", { signal }, null),
+      error: null,
+    };
+  } catch (err) {
+    if (err?.name === "AbortError" || signal.aborted) throw err;
+    return { value: null, error: err };
+  }
+}
+
 function renderReadingRow(item, selectedDocId) {
   const active = item.doc_id === selectedDocId;
   return `
@@ -191,6 +212,7 @@ export async function renderStudyNow(ctx, scope) {
 
   let items = [];
   let resurface = null;
+  let resurfaceError = null;
   let allDocs = [];
   let isFallbackUnread = false;
 
@@ -236,18 +258,21 @@ export async function renderStudyNow(ctx, scope) {
     }));
     isFallbackUnread = true;
     if (collectionsEnabled) {
-      resurface = await optionalApi("/collections/resurface", { signal: scope.signal }, null);
+      const result = await loadResurface(scope.signal);
+      resurface = result.value;
+      resurfaceError = result.error;
     }
   } else {
     const [readingNowResult, resurfaceResult] = await Promise.all([
       fetchReadingNow(ctx, { limit: 5, signal: scope.signal }),
       collectionsEnabled
-        ? optionalApi("/collections/resurface", { signal: scope.signal }, null)
-        : Promise.resolve(null),
+        ? loadResurface(scope.signal)
+        : Promise.resolve({ value: null, error: null }),
     ]);
     if (scope.signal.aborted) return;
     items = readingNowResult.items;
-    resurface = resurfaceResult;
+    resurface = resurfaceResult.value;
+    resurfaceError = resurfaceResult.error;
 
     if (!items.length) {
       const catalog = await fetchCatalog(ctx, { signal: scope.signal });
@@ -307,10 +332,19 @@ export async function renderStudyNow(ctx, scope) {
   let initialExcerptError = null;
   let singleBookDetail = null;
   let singleNotes = [];
+  let singleSideError = null;
+
   try {
-    if (items.length === 1 && !isFallbackUnread) {
-      const [ex, bookDetail, notesList] = await Promise.all([
-        loadExcerpt(selectedItem, scope.signal),
+    initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
+    if (scope.signal.aborted) return;
+  } catch (err) {
+    if (scope.signal.aborted || err?.name === "AbortError") return;
+    initialExcerptError = err;
+  }
+
+  if (items.length === 1 && !isFallbackUnread) {
+    try {
+      const [bookDetail, notesList] = await Promise.all([
         selectedItem.item_type === "book" && selectedItem.book_id && ctx.enabled("library")
           ? optionalApi(`/library/books/${selectedItem.book_id}`, { signal: scope.signal }, null)
           : Promise.resolve(null),
@@ -319,23 +353,23 @@ export async function renderStudyNow(ctx, scope) {
           : Promise.resolve([]),
       ]);
       if (scope.signal.aborted) return;
-      initialExcerpt = ex;
       singleBookDetail = bookDetail;
       singleNotes = Array.isArray(notesList) ? notesList.slice(0, 3) : [];
-    } else {
-      initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
-      if (scope.signal.aborted) return;
+    } catch (err) {
+      if (scope.signal.aborted || err?.name === "AbortError") return;
+      singleSideError = err;
     }
-  } catch (err) {
-    if (scope.signal.aborted || err?.name === "AbortError") return;
-    initialExcerptError = err;
   }
 
   const renderRight = () => {
-    const resurfaceHtml = renderResurfaceHtml(resurface);
+    const resurfaceHtml = renderResurfaceHtml(resurface, resurfaceError);
     if (items.length === 1 && !isFallbackUnread) {
       let secondaryHtml = "";
-      if (singleBookDetail?.chapters?.length) {
+      if (singleSideError) {
+        secondaryHtml = `
+          <div class="study-page-kicker">本书信息</div>
+          ${errorBox(singleSideError)}`;
+      } else if (singleBookDetail?.chapters?.length) {
         secondaryHtml = `
           <div class="study-page-kicker">章节简目</div>
           <div class="now-single-outline">

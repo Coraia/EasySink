@@ -259,6 +259,80 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(page.locator(".study-tabs")).toBeVisible();
     await expect(page.locator(".study-page-left .notice.error")).toBeVisible();
     await page.unroute("**/api/documents/*/progress/excerpt");
+
+    // 5) A failing optional resurface stays inside its own card
+    await page.route("**/api/collections/resurface*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "resurface unavailable" }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator(".study-book")).toBeVisible();
+    await expect(page.locator(".now-resurface .notice.error")).toBeVisible();
+    await page.unroute("**/api/collections/resurface*");
+  });
+
+  test("A1 single-book side request failure stays in the right page", async ({
+    request,
+    page,
+  }) => {
+    const doc = await createDoc(
+      request,
+      "Single Side Failure",
+      "The excerpt must survive a failing notes request.",
+    );
+    await page.route("**/api/progress/reading-now*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              item_type: "article",
+              book_id: null,
+              doc_id: doc.id,
+              title: doc.title,
+              author: "",
+              source: "text",
+              chapter_index: null,
+              chapter_count: null,
+              chapter_title: "",
+              scroll_ratio: 0,
+              book_percent: 0,
+              snippet: "",
+              updated_at: "2026-12-11T05:00:00Z",
+            },
+          ],
+          total_reading: 1,
+        }),
+      });
+    });
+    await page.route("**/api/documents/*/progress/excerpt", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          blocks: [{ id: "b1", text: "Excerpt survives side failure." }],
+          resume: null,
+        }),
+      });
+    });
+    await page.route("**/api/notes?doc_id=*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "notes unavailable" }),
+      });
+    });
+
+    await page.goto("/#/");
+    await expect(page.locator(".study-page-left")).toContainText(
+      "Excerpt survives side failure.",
+    );
+    await expect(page.locator(".study-page-right .notice.error")).toBeVisible();
+    await expect(page.locator(".study-tabs")).toBeVisible();
   });
 
   test("A2 catalog has mutually exclusive sections, independent numbering, search, and no whole-page scroll", async ({
@@ -321,6 +395,22 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
       page.locator(`a.catalog-entry[href="#/read/${readingDoc.id}"]`),
     ).toHaveCount(0);
     await page.locator("#shelf-search").fill("");
+
+    // Chromium commits IME text via compositionend with no final input event.
+    await page.locator("#catalog-search").click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", {
+      text: "Alpha",
+      selectionStart: 5,
+      selectionEnd: 5,
+    });
+    await cdp.send("Input.insertText", { text: "Alpha" });
+    await expect(
+      page.locator(`a.catalog-entry[href="#/read/${unreadDoc.id}"]`),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(`a.catalog-entry[href="#/read/${readingDoc.id}"]`),
+    ).toHaveCount(0);
 
     // Desktop rest viewport: no whole-page vertical overflow
     const overflow = await page.evaluate(

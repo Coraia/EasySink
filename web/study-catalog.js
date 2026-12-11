@@ -313,11 +313,9 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
 
     const searchInput = $("#catalog-search", shell.right);
     if (searchInput) {
-      searchInput.oninput = (ev) => {
-        // Redrawing replaces this input; wait until IME composition commits so
-        // pinyin candidates are not interrupted.
-        if (ev.isComposing) return;
-        query = ev.target.value;
+      const applySearch = (value) => {
+        if (value === query) return;
+        query = value;
         pageIndex = 0;
         if (topSearch && topSearch.value !== query) topSearch.value = query;
         draw();
@@ -325,6 +323,15 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
         restored?.focus();
         restored?.setSelectionRange(query.length, query.length);
       };
+      searchInput.oninput = (ev) => {
+        // Chromium ends composition with compositionend and no final
+        // isComposing=false input, so the commit is handled below.
+        if (ev.isComposing) return;
+        applySearch(ev.target.value);
+      };
+      searchInput.addEventListener("compositionend", (ev) => {
+        applySearch(ev.target.value);
+      });
     }
   };
 
