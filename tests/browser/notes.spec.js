@@ -317,3 +317,132 @@ test("notes on re-projected merged PDF blocks jump to converted reading text ins
   await expect(page.locator("dialog.pdf-original-dialog")).toHaveCount(0);
   await expect(page.locator("#article")).toContainText(phrase);
 });
+
+async function importCrossPagePdf(request) {
+  await requireDigitalPdf(request);
+  const buffer = execFileSync(".venv/bin/python", [
+    "-c",
+    "import sys; sys.path.insert(0, 'tests'); from pdf_prose_fixture import pdf_fixture; sys.stdout.buffer.write(pdf_fixture('cross-page-selection'))",
+  ]);
+  const response = await request.post("/api/pdf/imports", {
+    multipart: {
+      engine: "digital",
+      file: {
+        name: "cross-page-selection.pdf",
+        mimeType: "application/pdf",
+        buffer,
+      },
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { book_id } = await response.json();
+  const book = async () =>
+    (await request.get(`/api/pdf/books/${book_id}`)).json();
+  await expect.poll(async () => (await book()).pdf.ready_pages).toBe(3);
+  return book();
+}
+
+async function wordPoint(page, locator, atEnd = false) {
+  return locator.evaluate((node, end) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode();
+    const range = document.createRange();
+    range.setStart(text, end ? text.length - 1 : 0);
+    range.setEnd(text, end ? text.length : 1);
+    const box = range.getBoundingClientRect();
+    return {
+      x: end ? box.right - 0.5 : box.left + 0.5,
+      y: box.top + box.height / 2,
+    };
+  }, atEnd);
+}
+
+test("cross-page PDF note spanning an intervening footnote paints markers and highlights on body blocks only (#173)", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("wr2:page-layout", JSON.stringify("double"));
+  });
+  await page.setViewportSize({ width: 1280, height: 650 });
+
+  const book = await importCrossPagePdf(request);
+  const docId = book.pdf.reading_doc_id;
+  await read(page, docId);
+  await expect(page.locator("#article")).toHaveAttribute("data-layout", "double");
+
+  const leaves = page.locator("#article > .page-leaf");
+  await expect(leaves).toHaveCount(2);
+  await expect(page.locator("#article .footnote").first()).toContainText("Inst. Bk. II");
+
+  const startWord = leaves.nth(0).locator('p:not(.footnote) [data-word="continues"]').last();
+  const endWord = leaves.nth(1).locator('p:not(.footnote) [data-word="precision"]').first();
+  await expect(startWord).toBeVisible();
+  await expect(endWord).toBeVisible();
+
+  const start = await wordPoint(page, startWord, false);
+  const end = await wordPoint(page, endWord, true);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 20 });
+  await page.mouse.up();
+  await expect(page.locator("#reading-selection")).toBeVisible();
+
+  await page.locator('[data-selection-action="notes"]').click();
+  await page.locator("#note-body").fill("Cross-page note over skipped footnote");
+  await page.locator("#note-done").click();
+  await expect(page.locator("#tool-panel")).toBeHidden();
+
+  const inspectCrossPagePaint = async () =>
+    page.evaluate(() => {
+      const footnoteBlocks = [...document.querySelectorAll("#article .footnote")];
+      const footnoteIds = new Set(footnoteBlocks.map((el) => el.dataset.block));
+      const markerBlocks = [...document.querySelectorAll("#article .note-marker")].map(
+        (el) => el.dataset.openNoteBlock,
+      );
+      const paintedText = [...(CSS.highlights?.get("reader-notes") || [])]
+        .map((r) => r.toString())
+        .join(" ");
+      const footnoteHasNote = footnoteBlocks.some((el) =>
+        Boolean(el.querySelector(".source-unit.has-note")),
+      );
+      return {
+        markerCount: markerBlocks.length,
+        markerHitsFootnote: markerBlocks.some((id) => footnoteIds.has(id)),
+        hasNoteUnits: document.querySelectorAll("#article .source-unit.has-note").length,
+        footnoteHasNote,
+        paintedText,
+      };
+    });
+
+  await expect
+    .poll(async () => (await inspectCrossPagePaint()).markerCount)
+    .toBe(2);
+  const immediate = await inspectCrossPagePaint();
+  expect(immediate.markerHitsFootnote).toBe(false);
+  expect(immediate.footnoteHasNote).toBe(false);
+  expect(immediate.hasNoteUnits).toBeGreaterThan(0);
+  expect(immediate.paintedText).toContain("continues");
+  expect(immediate.paintedText).toContain("precision");
+  expect(immediate.paintedText).not.toContain("Inst. Bk. II");
+
+  // Reload and verify both body segments still paint without marking the footnote.
+  await page.reload();
+  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  await expect
+    .poll(async () => (await inspectCrossPagePaint()).markerCount)
+    .toBe(2);
+  const reloaded = await inspectCrossPagePaint();
+  expect(reloaded.markerHitsFootnote).toBe(false);
+  expect(reloaded.footnoteHasNote).toBe(false);
+  expect(reloaded.paintedText).toContain("continues");
+  expect(reloaded.paintedText).toContain("precision");
+  expect(reloaded.paintedText).not.toContain("Inst. Bk. II");
+
+  await tools(page, "notes");
+  const noteCard = page.locator(".reader-note-item", {
+    hasText: "Cross-page note over skipped footnote",
+  });
+  await expect(noteCard).toBeVisible();
+  await expect(noteCard).not.toContainText("旧引用保留");
+});

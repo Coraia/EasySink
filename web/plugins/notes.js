@@ -1,4 +1,5 @@
 import { anchorSegments, combineSelection, sourceExcerpt, sameSelection } from "../source-selection.js";
+import { isNonBodyBlock } from "../selection-range.js";
 import { $, $$, e, api, local, date, toast, Scope, sourceTextNodes } from "../core.js";
 import { noteStore, imageReference } from "./notes-store.js";
 const pencil =
@@ -328,8 +329,18 @@ export class ReaderNotes {
         }
         return null;
       }
-      const indexes = parts.map(part => this.r.doc.blocks.findIndex(b => b.id === part.block_id));
-      if (indexes.some((index, i) => index < 0 || (i && index !== indexes[i - 1] && index !== indexes[i - 1] + 1)))
+      const blocks = this.r.doc.blocks;
+      const indexes = parts.map(part => blocks.findIndex(b => b.id === part.block_id));
+      const contiguous = (prev, curr) => {
+        if (curr === prev || curr === prev + 1) return true;
+        if (curr < prev) return false;
+        if (isNonBodyBlock(blocks[prev]) || isNonBodyBlock(blocks[curr])) return false;
+        for (let j = prev + 1; j < curr; j++) {
+          if (!isNonBodyBlock(blocks[j])) return false;
+        }
+        return true;
+      };
+      if (indexes.some((index, i) => index < 0 || (i && !contiguous(indexes[i - 1], index))))
         return null;
       if (new Set(indexes).size === 1) {
         return {
