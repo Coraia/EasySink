@@ -490,3 +490,22 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         ("comp", "参见 / 比较（compare 缩写）", cite_text.index("comp.")),
         ("cp", "参见 / 比较（compare 缩写）", cite_text.index("cp.")),
     ]
+
+    # Exact Berkhof p642 sentence (#176): multi-word Latin term coetus fidelium with italic span.
+    p642 = (
+        "In this system the coetus fidelium or community of believers "
+        "has absolutely no share in the government of the Church."
+    )
+    p642_start = p642.index("coetus fidelium")
+    p642_end = p642_start + len("coetus fidelium")
+    p642_parsed = parse(p642)
+    p642_annos = curated_terms.annotations(
+        p642_parsed,
+        [{"start": 0, "end": len(p642), "inline_styles": [{"start": p642_start, "end": p642_end, "kind": "italic"}]}],
+        [],
+    )
+    assert [(a.surface, a.note, a.kind.value, a.lemma,
+             p642_parsed.tokens[a.first_token].start, p642_parsed.tokens[a.last_token].end)
+            for a in p642_annos] == [
+        ("coetus fidelium", "信徒的聚会 / 群体", "phrase", "coetus fidelium", p642_start, p642_end),
+    ]
