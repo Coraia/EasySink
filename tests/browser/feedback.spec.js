@@ -432,7 +432,7 @@ test("natural speech preview, selected English source, cache, local stop and can
     "loading",
   );
   await home(page);
-  await expect(page.locator(".welcome")).toBeVisible();
+  await expect(page.locator(".study-book")).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(page.locator("audio")).toHaveCount(0);
   const observed = await (await request.get(provider + "/observed")).json();
@@ -632,7 +632,7 @@ test("entry, styles and dynamically imported plugins share a cache-busting sourc
   // Warm the historical path; the current shell must not load it as its entry.
   await page.goto("/static/app.js");
   await page.goto("/");
-  await expect(page.locator(".welcome")).toBeVisible();
+  await expect(page.locator(".study-book")).toBeVisible();
   const entry = await page.locator('script[type="module"]').getAttribute("src");
   expect(entry).toMatch(/^\/assets\/[a-f0-9]{16}\/app\.js(?:\?.*)?$/);
   const prefix = entry.split("app.js")[0];
@@ -648,7 +648,7 @@ test("entry, styles and dynamically imported plugins share a cache-busting sourc
       imported.push(new URL(req.url()).pathname);
   });
   await page.reload();
-  await expect(page.locator(".welcome")).toBeVisible();
+  await expect(page.locator(".study-book")).toBeVisible();
   // Disabled/enabled transitions should reinstall under the current version too.
   await page.goto("/#/labs");
   await page.locator('[data-plugin="tts"]').uncheck();
@@ -657,7 +657,8 @@ test("entry, styles and dynamically imported plugins share a cache-busting sourc
   await expect(page.locator("#plugin-save")).toContainText("已保存并生效");
   expect(imported.length).toBeGreaterThan(0);
   expect(imported.every((path) => path.startsWith(prefix))).toBeTruthy();
-  await page.getByRole("link", { name: "AI 与语音 ↗", exact: true }).click();
+  await page.locator('header.top a[href="#/profile"]').click();
+  await page.locator('.study-settings-nav a[href="#/ai"]').click();
   await expect(page.locator("#ai-text-form")).toBeVisible();
   const headers = await request.get("/");
   expect(headers.headers()["cache-control"]).toContain("no-store");

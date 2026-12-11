@@ -418,7 +418,9 @@ test("speech consumes only English and is stopped on leaving; finish/archive rem
   await page.locator("#archive-reading").click();
   await expect(page.locator("#archive-reading")).toHaveText("移回书架");
   await page.goto("/#/stats");
-  await expect(page.locator(".stats-grid")).toContainText("标记读完");
+  await expect(page.locator(".study-book")).toBeVisible();
+  const readingLog = await (await request.get("/api/reading-log")).json();
+  expect(readingLog.some((entry) => entry.doc_id === d.id)).toBe(true);
   await read(page, d.id);
   await tools(page, "more");
   await page.locator("#archive-reading").click();
@@ -436,7 +438,7 @@ test("local auth protects data, rejects wrong login and unlocks with saved crede
   await page.locator("#auth-user").fill("acceptance");
   await page.locator("#auth-password").fill("test-only-password");
   await page.getByRole("button", { name: "设置访问锁", exact: true }).click();
-  await expect(page.locator(".welcome")).toBeVisible();
+  await expect(page.locator(".study-book")).toBeVisible();
   await page.goto("/#/profile");
   await page.locator("#logout-local").click();
   await expect(page.locator("#auth-user")).toBeVisible();
@@ -447,7 +449,7 @@ test("local auth protects data, rejects wrong login and unlocks with saved crede
   await expect(page.locator("#auth-error")).toContainText("用户名或密码不正确");
   await page.locator("#auth-password").fill("test-only-password");
   await page.getByRole("button", { name: "解锁阅读空间" }).click();
-  await expect(page.locator(".welcome")).toBeVisible();
+  await expect(page.locator(".study-book")).toBeVisible();
   // The shared server is disposable. Keep later fixtures unlocked without touching production data.
   await page.evaluate(() =>
     fetch("/api/plugins/auth", {

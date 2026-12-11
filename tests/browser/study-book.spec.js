@@ -1,0 +1,600 @@
+import { test, expect } from "@playwright/test";
+import { enableAll } from "./reader-helpers.js";
+
+async function setPlugin(request, id, enabled) {
+  const res = await request.patch(`/api/plugins/${id}`, {
+    data: { enabled },
+  });
+  expect(res.ok()).toBeTruthy();
+}
+
+async function createDoc(request, title, text) {
+  const res = await request.post("/api/documents", {
+    data: { title, text },
+  });
+  expect(res.ok()).toBeTruthy();
+  const created = await res.json();
+  const full = await (
+    await request.get(`/api/documents/${created.id}?compact=true`)
+  ).json();
+  return full;
+}
+
+async function saveCollection(request, doc, kind, quote, explanationText = "") {
+  const block = doc.blocks[0];
+  const start = block.text.indexOf(quote);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const res = await request.post("/api/collections", {
+    data: {
+      doc_id: doc.id,
+      kind,
+      anchor: {
+        version: doc.content_version,
+        block_id: block.id,
+        start,
+        end: start + quote.length,
+        quote,
+      },
+      explanation: explanationText
+        ? { text: explanationText, source: "dictionary", kind: "dictionary" }
+        : undefined,
+    },
+  });
+  expect(res.ok()).toBeTruthy();
+  return await res.json();
+}
+
+test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
+  test.beforeEach(async ({ request }) => {
+    await enableAll(request);
+  });
+
+  test("double-page shell, 5+1 horizontal tabs, theme cycle, and zero idle animations", async ({
+    request,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await createDoc(
+      request,
+      "Quiet Reading Study",
+      "Reading slowly lets ideas settle into memory without haste.\n\nA quiet room turns a single paragraph into an afternoon.",
+    );
+
+    await page.goto("/#/");
+    await expect(page.locator("aside.sidebar")).toHaveCount(0);
+    await expect(page.locator(".study-book")).toBeVisible();
+    await expect(page.locator(".study-page-left")).toBeVisible();
+    await expect(page.locator(".study-page-right")).toBeVisible();
+
+    // Static rest: zero running animations before interaction
+    const runningAnims = await page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter((a) => a.playState === "running").length,
+    );
+    expect(runningAnims).toBe(0);
+
+    // 5 adult tabs + 1 children tab, all horizontal writing mode
+    const tabs = page.locator(".study-tabs .study-tab");
+    await expect(tabs).toHaveCount(6);
+    const tabInfo = await tabs.evaluateAll((els) =>
+      els.map((el) => ({
+        text: el.textContent.trim(),
+        href: el.getAttribute("href"),
+        writingMode: getComputedStyle(el).writingMode,
+      })),
+    );
+    expect(tabInfo.map((t) => t.text)).toEqual([
+      "此刻",
+      "目录",
+      "批注",
+      "词汇",
+      "书目",
+      "绘本",
+    ]);
+    for (const t of tabInfo) {
+      expect(t.writingMode).toBe("horizontal-tb");
+    }
+
+    // Theme cycle: paper -> sepia -> night -> paper
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "paper");
+    await page.locator("#study-theme-cycle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "sepia");
+    await page.locator("#study-theme-cycle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+    await page.locator("#study-theme-cycle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "paper");
+  });
+
+  test("A1 reading-now works with #185 contract, old-backend 404 fallback, and surfaces 500 visibly", async ({
+    request,
+    page,
+  }) => {
+    const doc1 = await createDoc(
+      request,
+      "First Study Essay",
+      "The first essay opens with clarity and measured cadence.\n\nSecond paragraph continues the reflection.",
+    );
+    const doc2 = await createDoc(
+      request,
+      "Second Study Essay",
+      "The second essay explores memory and disciplined attention.\n\nEach sentence builds on the last.",
+    );
+
+    // 1) Upgraded #185 contract via route interception
+    await page.route("**/api/progress/reading-now*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              item_type: "article",
+              book_id: null,
+              doc_id: doc1.id,
+              title: doc1.title,
+              author: "Author One",
+              source: "text",
+              chapter_index: null,
+              chapter_count: null,
+              chapter_title: "",
+              scroll_ratio: 0.42,
+              book_percent: 42,
+              snippet: "The first essay opens with clarity",
+              updated_at: "2026-12-11T04:00:00Z",
+            },
+            {
+              item_type: "article",
+              book_id: null,
+              doc_id: doc2.id,
+              title: doc2.title,
+              author: "Author Two",
+              source: "text",
+              chapter_index: null,
+              chapter_count: null,
+              chapter_title: "",
+              scroll_ratio: 0.15,
+              book_percent: 15,
+              snippet: "The second essay explores memory",
+              updated_at: "2026-12-11T03:00:00Z",
+            },
+          ],
+          total_reading: 2,
+        }),
+      });
+    });
+
+    await page.goto("/#/");
+    await expect(page.locator("#now-reading-list .now-row")).toHaveCount(2);
+    await expect(page.locator(".study-page-left")).toContainText(doc1.title);
+
+    // Clicking second row updates left-page preview
+    await page.locator(`.now-row[data-preview-doc="${doc2.id}"]`).click();
+    await expect(page.locator(".study-page-left")).toContainText(doc2.title);
+
+    // 2) Old backend (404 on /api/progress/reading-now) degrades honestly using old APIs
+    await page.unroute("**/api/progress/reading-now*");
+    await page.route("**/api/progress/reading-now*", async (route) => {
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Not Found" }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator(".study-book")).toBeVisible();
+    await expect(page.locator(".now-row").first()).toBeVisible();
+
+    // 3) 500 error MUST fail visibly (never silently swallowed)
+    await page.unroute("**/api/progress/reading-now*");
+    await page.route("**/api/progress/reading-now*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Internal server error" }),
+      });
+    });
+    await page.reload();
+    await expect(
+      page.locator(".error-box, .notice.error, #retry-page").first(),
+    ).toBeVisible();
+  });
+
+  test("A2 catalog has mutually exclusive sections, independent numbering, search, and no whole-page scroll", async ({
+    request,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const unreadDoc = await createDoc(
+      request,
+      "Alpha Unread Essay",
+      "Unread content for catalog verification.",
+    );
+    const readingDoc = await createDoc(
+      request,
+      "Beta Reading Essay",
+      "Currently reading content for catalog verification.",
+    );
+    // Give readingDoc progress so it appears in "在读"
+    const progRes = await request.put(`/api/documents/${readingDoc.id}/progress`, {
+      data: { scroll_ratio: 0.35 },
+    });
+    expect(progRes.ok()).toBeTruthy();
+
+    await page.goto("/#/library");
+    await expect(page.locator(".study-book")).toBeVisible();
+    await expect(page.locator('[data-catalog-part="reading"]')).toBeVisible();
+    await expect(page.locator('[data-catalog-part="unread"]')).toBeVisible();
+
+    // Independent numbering starts at 1. in each part
+    await expect(
+      page.locator('.catalog-entry[data-catalog-state="reading"] .catalog-entry-num').first(),
+    ).toHaveText("1.");
+    await expect(
+      page.locator('.catalog-entry[data-catalog-state="unread"] .catalog-entry-num').first(),
+    ).toHaveText("1.");
+
+    // Mutually exclusive: readingDoc is ONLY in reading, unreadDoc is ONLY in unread
+    await expect(
+      page.locator(
+        `a.catalog-entry[data-catalog-state="reading"][href="#/read/${readingDoc.id}"]`,
+      ),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(
+        `a.catalog-entry[data-catalog-state="unread"][href="#/read/${readingDoc.id}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(
+        `a.catalog-entry[data-catalog-state="unread"][href="#/read/${unreadDoc.id}"]`,
+      ),
+    ).toHaveCount(1);
+
+    // Search filters catalog
+    await page.locator("#shelf-search").fill("Alpha Unread");
+    await expect(
+      page.locator(`a.catalog-entry[href="#/read/${unreadDoc.id}"]`),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(`a.catalog-entry[href="#/read/${readingDoc.id}"]`),
+    ).toHaveCount(0);
+    await page.locator("#shelf-search").fill("");
+
+    // Desktop rest viewport: no whole-page vertical overflow
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollHeight - window.innerHeight,
+    );
+    expect(overflow).toBeLessThanOrEqual(4);
+  });
+
+  test("A3 notes excludes words and honors #/bookmarks and #/collections compatibility routes", async ({
+    request,
+    page,
+  }) => {
+    const doc = await createDoc(
+      request,
+      "Notes Separation Test",
+      "A careful sentence worth excerpting while studying ephemera and clarity.",
+    );
+    await saveCollection(
+      request,
+      doc,
+      "excerpt",
+      "A careful sentence worth excerpting",
+    );
+    const wordRes = await saveCollection(
+      request,
+      doc,
+      "word",
+      "ephemera",
+      "short-lived things",
+    );
+    const wordRec = wordRes.item || wordRes;
+    const patchRes = await request.patch(`/api/collections/${wordRec.id}`, {
+      data: { my_meaning: "短暂的事物", expected_revision: wordRec.revision },
+    });
+    expect(patchRes.ok()).toBeTruthy();
+
+    await page.goto("/#/notes");
+    await expect(page.locator(".notes-quote-box").first()).toContainText(
+      "A careful sentence worth excerpting",
+    );
+    await expect(page.locator(".study-book")).not.toContainText("短暂的事物");
+
+    // Compatibility route: #/bookmarks opens with bookmark filter active
+    await page.goto("/#/bookmarks");
+    await expect(
+      page.locator('.notes-filter-btn[data-notes-filter="bookmark"].is-active'),
+    ).toBeVisible();
+
+    // Compatibility route: #/collections?kind=word routes to A4 词汇
+    await page.goto("/#/collections?kind=word");
+    await expect(page.locator(".vocab-word").first()).toContainText("ephemera");
+  });
+
+  test("A4 vocabulary shows honest old-backend degradation and #185 mastery toggle (true/false only)", async ({
+    request,
+    page,
+  }) => {
+    const doc = await createDoc(
+      request,
+      "Vocabulary Study Doc",
+      "Serendipity often rewards patient inquiry and careful reading.",
+    );
+    const wordRes = await saveCollection(
+      request,
+      doc,
+      "word",
+      "Serendipity",
+      "fortunate discovery by chance",
+    );
+    const wordRec = wordRes.item || wordRes;
+    const patchRes = await request.patch(`/api/collections/${wordRec.id}`, {
+      data: {
+        my_meaning: "意外发现珍奇事物的运气",
+        expected_revision: wordRec.revision,
+      },
+    });
+    expect(patchRes.ok()).toBeTruthy();
+
+    // 1) Old backend (no understood / week_new_count fields) -> explicit "待后端升级"
+    await page.goto("/#/vocabulary");
+    await expect(page.locator(".vocab-word").first()).toContainText(
+      "Serendipity",
+    );
+    await expect(page.locator(".vocab-meaning").first()).toContainText(
+      "意外发现珍奇事物的运气",
+    );
+    await expect(page.locator("[data-mastery-degraded]").first()).toContainText(
+      "待后端升级",
+    );
+    await expect(page.locator("[data-vocab-counts]")).not.toContainText(
+      "本周新增",
+    );
+
+    // 2) Upgraded #185 contract via route interception
+    const feedbackPayloads = [];
+    await page.route("**/api/collections?*", async (route) => {
+      if (route.request().url().includes("kind=word")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [
+              {
+                id: 901,
+                kind: "word",
+                doc_id: doc.id,
+                book_title: doc.title,
+                title: doc.title,
+                quote: "Serendipity",
+                my_meaning: "意外发现珍奇事物的运气",
+                explanation: { text: "contextual explanation" },
+                anchor: {
+                  version: doc.content_version,
+                  block_id: doc.blocks[0].id,
+                  start: 0,
+                  end: 11,
+                  quote: "Serendipity",
+                },
+                understood: false,
+                created_at: "2026-12-11T02:00:00Z",
+              },
+            ],
+            total: 1,
+            week_new_count: 3,
+          }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.route("**/api/collections/feedback", async (route) => {
+      feedbackPayloads.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+    });
+
+    await page.reload();
+    await expect(page.locator("[data-vocab-counts]")).toContainText("本周新增 3");
+    const toggleBtn = page.locator("[data-toggle-word]").first();
+    await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+    await toggleBtn.click();
+    await expect.poll(() => feedbackPayloads.length).toBe(1);
+    expect(feedbackPayloads[0].understood).toBe(true);
+    expect(typeof feedbackPayloads[0].understood).toBe("boolean");
+  });
+
+  test("A5 records degrades honestly on 404 (no fake zero), renders #185 summary, and surfaces 500", async ({
+    page,
+  }) => {
+    // 1) Old backend 404 -> explicit "后端升级后可用", never fake 0 分钟
+    await page.route("**/api/stats/summary*", async (route) => {
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Not Found" }),
+      });
+    });
+    await page.goto("/#/records");
+    await expect(page.locator("[data-stats-degraded]")).toContainText(
+      "后端升级后可用",
+    );
+    await expect(page.locator("[data-records-period]")).toHaveCount(0);
+
+    // 2) Upgraded #185 summary
+    await page.unroute("**/api/stats/summary*");
+    await page.route("**/api/stats/summary*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          days: 7,
+          space: "standard",
+          today_seconds: 1800,
+          period_seconds: 5400,
+          daily: [
+            { date: "2026-12-05", seconds: 600 },
+            { date: "2026-12-06", seconds: 900 },
+            { date: "2026-12-07", seconds: 0 },
+            { date: "2026-12-08", seconds: 1200 },
+            { date: "2026-12-09", seconds: 300 },
+            { date: "2026-12-10", seconds: 600 },
+            { date: "2026-12-11", seconds: 1800 },
+          ],
+          top_books: [
+            {
+              item_type: "article",
+              book_id: null,
+              doc_id: 1,
+              title: "Focused Reading",
+              seconds: 3600,
+              quote: "Attention is the rarest form of generosity.",
+            },
+          ],
+        }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator("[data-records-period]")).toContainText("1 小时 30 分");
+    await expect(page.locator(".records-bar-col")).toHaveCount(7);
+    await expect(page.locator(".records-top-row")).toContainText("Focused Reading");
+
+    // 3) 500 surfaces explicit error
+    await page.unroute("**/api/stats/summary*");
+    await page.route("**/api/stats/summary*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Stats failure" }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator("[data-records-error]")).toBeVisible();
+  });
+
+  test("A6 children space hides adult tabs, degrades honestly on 404, shows #185 badge, and parent exit works", async ({
+    page,
+  }) => {
+    // Old backend 404 -> hides today reading badge (never fake 0 分钟)
+    await page.route("**/api/stats/summary*", async (route) => {
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Not Found" }),
+      });
+    });
+    await page.goto("/#/children");
+    await expect(page.locator(".children-shelf")).toBeVisible();
+    await expect(page.locator(".study-tabs")).toHaveCount(0);
+    await expect(page.locator("[data-children-today-badge]")).toHaveCount(0);
+
+    // Upgraded #185 summary -> displays real minutes
+    await page.unroute("**/api/stats/summary*");
+    await page.route("**/api/stats/summary*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          days: 1,
+          space: "children",
+          today_seconds: 120,
+          period_seconds: 120,
+          daily: [{ date: "2026-12-11", seconds: 120 }],
+          top_books: [],
+        }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator("[data-children-today-badge]")).toContainText(
+      "今天一起读了 2 分钟",
+    );
+
+    // Parent confirmation dialog returns to adult study via keyboard Enter
+    await page.locator("#cs-parent").click();
+    const returnBtn = page.locator("#cs-parent-return");
+    await expect(returnBtn).toBeVisible();
+    await returnBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".study-book")).toBeVisible();
+  });
+
+  test("reading heartbeat flushes POST /api/stats/heartbeat on picturebook exit", async ({
+    page,
+  }) => {
+    const heartbeats = [];
+    await page.route("**/api/stats/heartbeat", async (route) => {
+      heartbeats.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+    });
+
+    await page.goto("/#/children");
+    await page.locator(".cs-spread [data-children-open]").first().click();
+    await expect(
+      page.getByRole("region", { name: "小王子的动态绘本阅读" }),
+    ).toBeVisible({ timeout: 15000 });
+    // Stay >= 1.2s so elapsed >= 1s before leaving
+    await page.waitForTimeout(1300);
+    await page.goto("/#/children");
+    await expect
+      .poll(() => heartbeats.length, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(1);
+    expect(heartbeats[0].seconds).toBeGreaterThanOrEqual(1);
+  });
+
+  test("plugin-off degradation paths honor A-spec §3.2", async ({
+    request,
+    page,
+  }) => {
+    await createDoc(
+      request,
+      "Plugin Off Test Doc",
+      "Simple paragraph to verify plugin-off behavior.",
+    );
+
+    // 1) progress off -> A1 never calls /api/progress/*
+    const progressCalls = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/progress")) progressCalls.push(req.url());
+    });
+    await setPlugin(request, "progress", false);
+    await page.goto("/#/");
+    await expect(page.locator(".study-book")).toBeVisible();
+    expect(progressCalls).toHaveLength(0);
+
+    // 2) stats off -> A5 disabled notice, A6 hides badge
+    await setPlugin(request, "stats", false);
+    await page.goto("/#/records");
+    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+    await page.goto("/#/children");
+    await expect(page.locator("[data-children-today-badge]")).toHaveCount(0);
+
+    // 3) theme off -> top bar theme button hidden
+    await setPlugin(request, "theme", false);
+    await page.goto("/#/");
+    await expect(page.locator("#study-theme-cycle")).toBeHidden();
+
+    // 4) collections off -> A4 disabled notice
+    await setPlugin(request, "collections", false);
+    await page.goto("/#/vocabulary");
+    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+
+    // 5) all A3 plugins off -> A3 disabled notice
+    await setPlugin(request, "notes", false);
+    await setPlugin(request, "bookmarks", false);
+    await page.goto("/#/notes");
+    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+
+    // Restore all plugins
+    await enableAll(request);
+  });
+});

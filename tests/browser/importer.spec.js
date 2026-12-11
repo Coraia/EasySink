@@ -348,36 +348,29 @@ test("one EPUB stays one shelf entry across reload and search; chapters only app
   expect(ids).toContain(chapterId);
   await expect(page.locator("#translate-book")).toHaveCount(0);
   for (let round = 0; round < 2; round++) {
-    await page.goto("/");
-    const card = page
-      .locator(`#article-grid .book-card[href="#/read/${chapterId}"]`)
-      .filter({
-        has: page.getByRole("heading", {
-          name: "The Quiet Reader",
-          exact: true,
-        }),
-      });
-    await expect(card).toHaveCount(1);
-    await expect(card.locator(".book-cover small")).toContainText("EPUB");
+    await page.goto("/#/library");
+    const entry = page
+      .locator(`a.catalog-entry[href="#/read/${chapterId}"]`)
+      .filter({ hasText: "The Quiet Reader" });
+    await expect(entry).toHaveCount(1);
     for (const ch of book.chapters)
       await expect(
-        page.locator("#article-grid h3").filter({ hasText: ch.title }),
+        page.locator(".catalog-entry-title").filter({ hasText: ch.title }),
       ).toHaveCount(0);
     await expect(
-      page.locator('#article-grid a[href="#/read/' + standalone.id + '"]'),
+      page.locator(`a.catalog-entry[href="#/read/${standalone.id}"]`),
     ).toBeVisible();
     await page.locator("#shelf-search").fill("The Quiet Reader");
-    await expect(card).toHaveCount(1);
+    await expect(entry).toHaveCount(1);
+    await page.locator("#shelf-search").fill("");
   }
   await info.attach("one-book-on-shelf.png", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
   await page
-    .locator(`#article-grid .book-card[href="#/read/${chapterId}"]`)
-    .filter({
-      has: page.getByRole("heading", { name: "The Quiet Reader", exact: true }),
-    })
+    .locator(`a.catalog-entry[href="#/read/${chapterId}"]`)
+    .filter({ hasText: "The Quiet Reader" })
     .click();
   await expect(page.locator(".reader")).toHaveAttribute(
     "data-document-id",

@@ -20,6 +20,7 @@ import {
   createReadingSpeech,
 } from "./picturebook-assistance.js";
 import { openChildrenPlan } from "./reading-spaces.js";
+import { startReadingHeartbeat } from "./reading-heartbeat.js";
 
 const chapterStarts = new Map();
 
@@ -53,6 +54,9 @@ export async function mountFoxReading(ctx, scope, id) {
     return;
   }
   if (scope.signal.aborted) return;
+  if (ctx.enabled("stats")) {
+    startReadingHeartbeat(ctx, scope, docId);
+  }
   const { lines, acts, pages } = chapter;
   const isFox = plan.chapter === 21;
   const isRose = plan.chapter === 8;

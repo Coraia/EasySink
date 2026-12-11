@@ -245,11 +245,9 @@ test("large import permits concurrent health/profile calls and persists a whole 
       (b) => b.id === book.book_id,
     ),
   ).toBe(true);
-  await page.goto("/");
+  await page.goto("/#/library");
   await expect(
-    page.locator("#article-grid .book-card").filter({
-      has: page.getByRole("heading", { name: book.title, exact: true }),
-    }),
+    page.locator(".catalog-entry-title").filter({ hasText: book.title }),
   ).toHaveCount(1);
   await evidence(info, "import-responsiveness.json", {
     importMs: Date.now() - t,

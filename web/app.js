@@ -22,7 +22,13 @@ import { Reader } from "./reader.js";
 import { renderAI } from "./ai-settings.js";
 import { installReadingTrackpad } from "./reading-trackpad.js";
 import { installDesktopLifecycle } from "./desktop-lifecycle.js";
-import { installReadingSpaces, mountShelfTabs } from "./reading-spaces.js";
+import { installReadingSpaces } from "./reading-spaces.js";
+import { renderStudyNow } from "./study-now.js";
+import { renderStudyCatalog } from "./study-catalog.js";
+import { renderStudyNotes } from "./study-notes.js";
+import { renderStudyVocabulary } from "./study-vocabulary.js";
+import { renderStudyRecords } from "./study-records.js";
+import { mountSettingsBook } from "./study-book-shell.js";
 installDesktopLifecycle();
 const hooks = new Map(),
   routes = new Map();
@@ -123,12 +129,15 @@ async function route() {
   ctx.reader = null;
   const scope = (ctx.scope = new Scope());
   const hash = location.hash.replace(/^#\/?/, "");
-  const [requestedName, id] = hash.split("/");
+  const [rawPath, rawQuery = ""] = hash.split("?");
+  const [requestedName, id] = rawPath.split("/");
+  const query = new URLSearchParams(rawQuery);
   const name = requestedName === "picturebook" ? "read" : requestedName;
   document.body.classList.remove("reading", "immersive", "paged-reading", "picturebook-reading", "children-space");
   if (name === "read" && /^\d+$/.test(id))
     document.body.classList.add("paged-reading");
-  $("#header-context").textContent = "你的英文阅读空间";
+  const headerContext = $("#header-context");
+  if (headerContext) headerContext.textContent = "你的英文阅读空间";
   $$("[data-nav]").forEach((a) =>
     a.classList.toggle("active", a.dataset.nav === (name || "home")),
   );
@@ -159,16 +168,47 @@ async function route() {
         ctx.reader.preparation = preparation;
         await ctx.reader.mount();
       }
-    } else if (name === "profile" || name === "settings")
-      await renderProfile(scope);
-    else if (name === "ai") await renderAI(ctx, scope);
-    else if (name === "labs") await renderLabs(scope);
-    else if (name === "jobs") await renderJobs(scope);
-    else if (routes.has(name)) await routes.get(name)(scope, id);
-    else if (!name || name === "history") await renderHome(scope);
-    else
+    } else if (!name || name === "history") {
+      await renderStudyNow(ctx, scope);
+    } else if (name === "library") {
+      await renderStudyCatalog(ctx, scope);
+    } else if (name === "notes") {
+      await renderStudyNotes(ctx, scope);
+    } else if (name === "bookmarks") {
+      await renderStudyNotes(ctx, scope, { initialFilter: "bookmark" });
+    } else if (name === "collections") {
+      if (query.get("kind") === "word") await renderStudyVocabulary(ctx, scope);
+      else await renderStudyNotes(ctx, scope, { initialFilter: "excerpt" });
+    } else if (name === "vocabulary") {
+      await renderStudyVocabulary(ctx, scope);
+    } else if (name === "records" || name === "stats") {
+      await renderStudyRecords(ctx, scope);
+    } else if (name === "profile" || name === "settings") {
+      const shell = mountSettingsBook(ctx, "profile");
+      await renderProfile(scope, shell.body);
+    } else if (name === "ai") {
+      const shell = mountSettingsBook(ctx, "ai");
+      await renderAI({ ...ctx, root: shell.body }, scope);
+    } else if (name === "labs") {
+      const shell = mountSettingsBook(ctx, "labs");
+      await renderLabs(scope, shell.body);
+    } else if ((name === "pdf-recycle" || name === "evidence") && routes.has(name)) {
+      const shell = mountSettingsBook(ctx, name);
+      const prevRoot = ctx.root;
+      ctx.root = shell.body;
+      try {
+        await routes.get(name)(scope, id);
+      } finally {
+        ctx.root = prevRoot;
+      }
+    } else if (name === "jobs") {
+      await renderJobs(scope);
+    } else if (routes.has(name)) {
+      await routes.get(name)(scope, id);
+    } else {
       ctx.root.innerHTML =
         '<div class="empty"><h2>这个功能已关闭</h2><p>可在功能管理里重新开启，原来的数据仍在。</p><a class="button" href="#/labs">打开功能管理</a></div>';
+    }
   } catch (err) {
     if (err.name === "AbortError" || scope.signal.aborted) return;
     document.body.classList.remove("reading", "immersive", "paged-reading");
@@ -180,95 +220,6 @@ async function route() {
     ctx.reader = null;
     ctx.root.innerHTML = `<div class="page"><h1>暂时无法打开</h1>${errorBox(err)}<button id="retry-page">重新连接</button></div>`;
     $("#retry-page").onclick = route;
-  }
-}
-async function renderHome(scope) {
-  const documents = (await api("/documents", { signal: scope.signal }))
-    .filter((doc) => doc.reading_space !== "children");
-  if (scope.signal.aborted) return;
-  const hasBooks = documents.length > 0;
-  ctx.root.innerHTML = `<div class="page home-page ${hasBooks ? "has-books" : ""}"><div class="page-head"><div><div class="eyebrow">YOUR READING SPACE</div><h1>留在故事里。</h1><p>从一篇文章开始，让语言不再打断思考。</p></div><div class="row" id="home-actions"><button class="primary" id="new-reading">＋ 添加阅读</button></div></div><section class="welcome ${hasBooks ? "compact" : ""}"><div class="welcome-copy"><div class="eyebrow">READ WITH UNDERSTANDING</div><h2>好的阅读体验，<br>是忘记自己在读英文。</h2><p>只解释你需要的词、表达与背景。无需先做测试，开始阅读后，辅助会随你的反馈调整。</p><div class="row wrap"><button id="try-sample">体验一篇示例 <span>→</span></button><button id="try-grammar-sample" class="text-button">体验长难句</button><a class="text-button" href="#/profile">调整我的阅读辅助</a></div></div><div class="reading-sample"><p>Curiosity is a quiet form of <span>courage <small>勇气</small></span>.</p><div class="caption">英文在前，理解就在旁边。</div></div></section><div id="home-continue"></div><div id="book-collections"></div><div class="shelf-bar"><div class="section-heading"><h2>我的阅读</h2><span id="shelf-count" role="status">正在整理书架…</span></div><div class="shelf-tools"><div class="filters" role="group" aria-label="内容筛选"><button class="filter active" data-filter="all">全部</button><button class="filter" data-filter="recent">最近添加</button><button class="filter" data-filter="archived">已归档</button></div><input type="search" id="shelf-search" placeholder="搜索标题…" aria-label="搜索书架"></div></div><div class="book-grid" id="article-grid"></div></div>`;
-  mountShelfTabs(ctx, scope, "standard", $(".page", ctx.root));
-  let filter = "all";
-  const view = { scope, documents, collections: [], chapterIds: new Set() };
-  const draw = () => {
-    let items = documents.filter((d) =>
-      filter === "archived"
-        ? d.archived
-        : !d.archived && !view.chapterIds.has(d.id),
-    );
-    if (filter !== "archived") items = [...view.collections, ...items];
-    const bookCount = filter === "archived" ? 0 : view.collections.length;
-    $("#shelf-count").textContent =
-      `${bookCount} 本书 · ${items.length - bookCount} 篇内容`;
-    const search = $("#shelf-search").value.trim().toLowerCase();
-    items = items.filter((d) => d.title.toLowerCase().includes(search) ||
-      d.chapters?.some(chapter => chapter.title.toLowerCase().includes(search)));
-    if (filter === "recent") items = items.slice(0, 6);
-    $("#article-grid").innerHTML =
-      cards(items) ||
-      (search
-        ? '<div class="empty"><h3>没有找到匹配的内容</h3><p>试试书名或章节标题；清空搜索即可查看完整书架。</p></div>'
-        : filter === "archived"
-          ? '<div class="empty"><h3>暂无归档内容</h3><p>已归档的阅读会出现在这里。</p></div>'
-          : '<div class="empty"><h3>这里还没有内容</h3><p>添加一篇文章，或导入一本 EPUB，开始自己的阅读旅程。</p></div>');
-  };
-  $("#article-grid").innerHTML =
-    '<p class="muted" role="status">正在整理书架…</p>';
-  scope.on($("#new-reading"), "click", () => importText());
-  scope.on($("#try-grammar-sample"), "click", (ev) =>
-    busy(
-      ev.target,
-      async () => {
-        const title = "在关系中理解知识 · 长难句体验";
-        const existing = documents.find((d) => d.title === title);
-        if (existing) {
-          ctx.navigate("#/read/" + existing.id);
-          return;
-        }
-        const text = await fetch("/static/grammar-sample.txt", {
-          signal: scope.signal,
-        }).then((r) => r.text());
-        const value = await api("/documents", {
-          method: "POST",
-          body: { title, text },
-          signal: scope.signal,
-        });
-        if (!scope.signal.aborted) ctx.navigate("#/read/" + value.id);
-      },
-      "正在打开…",
-    ).catch(() => {}),
-  );
-  scope.on($("#try-sample"), "click", (ev) =>
-    busy(
-      ev.target,
-      async () => {
-        const sample = await fetch("/static/sample.txt").then((r) => r.text());
-        const doc = await api("/documents", {
-          method: "POST",
-          body: { title: "The quiet art of paying attention", text: sample },
-        });
-        ctx.navigate("#/read/" + doc.id);
-      },
-      "正在准备…",
-    ).catch(() => {}),
-  );
-  scope.on($("#shelf-search"), "input", draw);
-  scope.on($(".filters"), "click", (ev) => {
-    const b = ev.target.closest("[data-filter]");
-    if (b) {
-      filter = b.dataset.filter;
-      $$(".filter").forEach((x) => x.classList.toggle("active", x === b));
-      draw();
-    }
-  });
-  await ctx.run("home", view);
-  if (!scope.signal.aborted) {
-    draw();
-    const anyBooks = documents.length > 0 || view.collections.length > 0;
-    $(".home-page", ctx.root)?.classList.toggle("has-books", anyBooks);
-    $(".welcome", ctx.root)?.classList.toggle("compact", anyBooks);
-    view.mountCollectionsResurface?.();
   }
 }
 function importText() {
@@ -351,14 +302,14 @@ function importText() {
   renderText();
   ctx.run("importDialog", d).catch((err) => toast(err.message, { error: true }));
 }
-async function renderProfile(scope) {
+async function renderProfile(scope, container = ctx.root) {
   const p = ctx.profile;
   const focusDomains = new Set(p.focus_domains || []);
   let queue = Promise.resolve();
   let latest = 0;
   let pending = {};
   const domainSummary = (count) => count ? `已选择 ${count} 个领域` : "未选择 · 使用默认辅助";
-  ctx.root.innerHTML = `<div class="settings-layout"><div class="page-head"><div><div class="eyebrow">MAKE IT YOURS</div><h1>刚刚好的帮助。</h1><p>所有选择都会自动保存。读得越多，越懂你的需要。</p></div><span class="save-state" id="profile-save" role="status">已同步</span></div><section class="card"><h2>阅读辅助</h2><div class="setting-row"><div><strong>从熟悉的程度开始</strong><p>这是词频门槛的起点，可以随时调整，不需要先做测试。</p></div><select id="vocab-level" aria-label="英语熟悉程度">${[
+  container.innerHTML = `<div class="settings-layout"><div class="page-head"><div><div class="eyebrow">MAKE IT YOURS</div><h1>刚刚好的帮助。</h1><p>所有选择都会自动保存。读得越多，越懂你的需要。</p></div><span class="save-state" id="profile-save" role="status">已同步</span></div><section class="card"><h2>阅读辅助</h2><div class="setting-row"><div><strong>从熟悉的程度开始</strong><p>这是词频门槛的起点，可以随时调整，不需要先做测试。</p></div><select id="vocab-level" aria-label="英语熟悉程度">${[
     [3500, "基础阅读"],
     [4500, "大学四级左右"],
     [6000, "大学六级左右"],
@@ -520,10 +471,10 @@ async function vocabTest(scope) {
     if (!scope.signal.aborted) root.innerHTML = errorBox(err);
   }
 }
-async function renderLabs(scope) {
+async function renderLabs(scope, container = ctx.root) {
   const catalog = host.catalog;
-  ctx.root.innerHTML = `<div class="settings-layout"><div class="page-head"><div><div class="eyebrow">A LIGHTER READER</div><h1>留下你需要的。</h1><p>关闭立即生效，书籍、笔记与设置仍会保留。</p></div><span class="save-state" id="plugin-save" role="status">${catalog.filter((p) => p.enabled).length} / ${catalog.length} 已开启</span></div><div class="card">${catalog.map((p, i) => `<div class="plugin-row"><span class="number">${String(i + 1).padStart(2, "0")}</span><div class="description"><h3>${e(p.name)}</h3><p>${e(p.summary)}</p></div><input type="checkbox" class="switch" data-plugin="${p.id}" aria-label="${e(p.name)}" ${p.enabled ? "checked" : ""}></div>`).join("")}</div><p class="muted" style="font-size:13px">账号功能仅用于锁住这台机器上的阅读空间。关闭访问锁后，同机访问不再需要密码。</p><a class="text-button" href="#/profile">← 返回阅读偏好</a></div>`;
-  scope.on(ctx.root, "change", async (ev) => {
+  container.innerHTML = `<div class="settings-layout"><div class="page-head"><div><div class="eyebrow">A LIGHTER READER</div><h1>留下你需要的。</h1><p>关闭立即生效，书籍、笔记与设置仍会保留。</p></div><span class="save-state" id="plugin-save" role="status">${catalog.filter((p) => p.enabled).length} / ${catalog.length} 已开启</span></div><div class="card">${catalog.map((p, i) => `<div class="plugin-row"><span class="number">${String(i + 1).padStart(2, "0")}</span><div class="description"><h3>${e(p.name)}</h3><p>${e(p.summary)}</p></div><input type="checkbox" class="switch" data-plugin="${p.id}" aria-label="${e(p.name)}" ${p.enabled ? "checked" : ""}></div>`).join("")}</div><p class="muted" style="font-size:13px">账号功能仅用于锁住这台机器上的阅读空间。关闭访问锁后，同机访问不再需要密码。</p><a class="text-button" href="#/profile">← 返回阅读偏好</a></div>`;
+  scope.on(container, "change", async (ev) => {
     const box = ev.target.closest("[data-plugin]");
     if (!box) return;
     $$("[data-plugin]").forEach((b) => (b.disabled = true));
@@ -589,6 +540,49 @@ async function renderJobs(scope) {
     }
   });
 }
+function setupTopBar() {
+  const newBtn = $("#new-reading");
+  if (newBtn) newBtn.addEventListener("click", () => importText());
+
+  const themeBtn = $("#study-theme-cycle");
+  if (themeBtn) {
+    const order = ["paper", "sepia", "night"];
+    themeBtn.addEventListener("click", () => {
+      if (!ctx.enabled("theme")) return;
+      const cur = document.documentElement.dataset.theme || "paper";
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      document.documentElement.dataset.theme = next;
+      local.set("theme", next);
+    });
+  }
+
+  const searchInput = $("#shelf-search");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      const current = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+      if (current !== "library" && searchInput.value.trim()) {
+        ctx.navigate("#/library");
+      }
+    });
+    searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        const current = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+        if (current !== "library") ctx.navigate("#/library");
+      }
+    });
+  }
+
+  window.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+      if (document.body.classList.contains("reading")) return;
+      ev.preventDefault();
+      searchInput?.focus();
+      searchInput?.select();
+    }
+  });
+}
+
+setupTopBar();
 window.addEventListener("hashchange", route);
 syncDevTools();
 try {

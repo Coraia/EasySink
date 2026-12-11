@@ -15,55 +15,73 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/brand/apple-touch-icon.png" />
     <link rel="manifest" href="/static/manifest.webmanifest" />
     <link rel="modulepreload" href="/static/plugin-host.js" />
-    <link
-      rel="stylesheet"
-      href="/static/style.css"
-    />
+    <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/brand.css" />
+    <link rel="stylesheet" href="/static/study-book.css" />
   </head>
   <body>
     <a class="skip" href="#app">跳到内容</a>
     <header class="top">
-      <a class="brand" href="#/" aria-label="EasySink · 返回书架"
-        ><img class="easysink-brand-icon" src="/static/assets/brand/easysink-icon.svg" width="42" height="42" alt="" />
-        <span>EasySink<small>轻松读进去。</small></span></a
+      <a class="brand" href="#/" aria-label="EasySink · 返回此刻"
+        ><img class="easysink-brand-icon" src="/static/assets/brand/easysink-icon.svg" width="28" height="28" alt="" />
+        <span>EasySink</span></a
       >
-      <div id="header-context">你的英文阅读空间</div>
+      <div id="header-context" hidden>你的英文阅读空间</div>
       <div class="top-actions">
-        <span class="local-status"><i></i> 保存在本机</span
-        ><a class="icon-button" href="#/profile" aria-label="阅读设置">⚙</a>
+        <a class="top-dev-link" href="#/labs" data-dev-only hidden>功能管理</a>
+        <a class="top-dev-link" href="#/evidence" data-dev-only hidden>本机阅读证据</a>
+        <div class="top-search-wrap">
+          <svg class="top-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5" fill="none" />
+            <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+          <input
+            type="search"
+            id="shelf-search"
+            class="top-search-input"
+            placeholder="搜索书房… ⌘K"
+            aria-label="搜索书房"
+          />
+        </div>
+        <button
+          type="button"
+          class="top-icon-btn"
+          id="new-reading"
+          aria-label="＋ 添加阅读"
+          title="添加阅读"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="top-icon-btn"
+          id="study-theme-cycle"
+          data-feature-nav="theme"
+          aria-label="切换阅读纸色"
+          title="切换阅读纸色"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z" />
+          </svg>
+        </button>
+        <a
+          class="top-icon-btn"
+          href="#/profile"
+          aria-label="书房设置"
+          title="书房设置"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </a>
       </div>
     </header>
-    <aside class="sidebar">
-      <div class="eyebrow">我的空间</div>
-      <nav aria-label="主导航">
-        <a href="#/" data-nav="home"><span>▤</span> 书架</a
-        ><a href="#/collections" data-nav="collections" data-feature-nav="collections"
-          ><span>◇</span> 词句收藏</a
-        ><a href="#/notes" data-nav="notes" data-feature-nav="notes"
-          ><span>▧</span> 笔记</a
-        ><a href="#/bookmarks" data-nav="bookmarks" data-feature-nav="bookmarks"
-          ><span>♧</span> 书签</a
-        ><a href="#/stats" data-nav="stats" data-feature-nav="stats"
-          ><span>▥</span> 阅读记录</a
-        >
-      </nav>
-      <div class="sidebar-bottom">
-        <a href="#/profile" data-nav="profile">阅读偏好 <span>↗</span></a
-        ><a href="#/ai" data-nav="ai">AI 与语音 <span>↗</span></a
-        ><a href="#/pdf-recycle" data-nav="pdf-recycle" data-feature-nav="pdf">回收站 <span>↗</span></a
-        ><a href="#/evidence" data-nav="evidence" data-dev-only hidden><span>◉</span> 本机阅读证据</a
-        ><a href="#/labs" data-nav="labs" data-dev-only hidden>功能管理 <span id="feature-count">18</span></a>
-        <p>让理解自然发生。<br />让好奇心继续向前。</p>
-        <small>EASYSINK · 1.3</small>
-      </div>
-    </aside>
     <main id="app" tabindex="-1"></main>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <dialog id="dialog"></dialog>
-    <script
-      type="module"
-      src="/static/app.js"
-    ></script>
+    <script type="module" src="/static/app.js"></script>
   </body>
 </html>
