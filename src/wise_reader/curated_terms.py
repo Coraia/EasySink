@@ -75,6 +75,7 @@ GLOSSES = {
     "communio fidelium": "信徒相通",
     "coetus fidelium": "信徒的聚会 / 群体",
     "mater fidelium": "信徒之母",
+    "jus divinum": "神圣权柄 / 神授之权",
     "ex opere operato": "因礼仪本身生效",
     "opera ad extra": "向外的作为 / 对受造界的工作",
     "opera ad intra": "向内的作为 / 三一神内在的工作",

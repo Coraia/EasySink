@@ -509,3 +509,26 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
             for a in p642_annos] == [
         ("coetus fidelium", "信徒的聚会 / 群体", "phrase", "coetus fidelium", p642_start, p642_end),
     ]
+    # Exact Berkhof p644 sentence (#177): multi-word Latin term jus divinum with italic span.
+    p644 = (
+        "They do not claim a jus divinum for the details, "
+        "but only for the general fundamental principles of church government."
+    )
+    p644_start = p644.index("jus divinum")
+    p644_end = p644_start + len("jus divinum")
+    p644_parsed = parse(p644)
+    p644_annos = curated_terms.annotations(
+        p644_parsed,
+        [{"start": 0, "end": len(p644), "inline_styles": [{"start": p644_start, "end": p644_end, "kind": "italic"}]}],
+        [],
+    )
+    assert [(a.surface, a.note, a.kind.value, a.lemma,
+             p644_parsed.tokens[a.first_token].start, p644_parsed.tokens[a.last_token].end)
+            for a in p644_annos] == [
+        ("jus divinum", "神圣权柄 / 神授之权", "phrase", "jus divinum", p644_start, p644_end),
+    ]
+    assert curated_terms.annotations(
+        parse("The roast beef was served au jus on the side."),
+        [{"start": 0, "end": 44, "inline_styles": None}],
+        [],
+    ) == []
