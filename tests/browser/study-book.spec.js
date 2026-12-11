@@ -245,6 +245,20 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(
       page.locator(".error-box, .notice.error, #retry-page").first(),
     ).toBeVisible();
+
+    // 4) A failing opening excerpt stays local: the spread and tabs still render
+    await page.unroute("**/api/progress/reading-now*");
+    await page.route("**/api/documents/*/progress/excerpt", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "excerpt unavailable" }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator(".study-tabs")).toBeVisible();
+    await expect(page.locator(".study-page-left .notice.error")).toBeVisible();
+    await page.unroute("**/api/documents/*/progress/excerpt");
   });
 
   test("A2 catalog has mutually exclusive sections, independent numbering, search, and no whole-page scroll", async ({
@@ -349,6 +363,12 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     );
     await expect(page.locator(".study-book")).not.toContainText("短暂的事物");
 
+    // A3 manage dialog opens instead of throwing on the selection scope.
+    await page.locator("[data-notes-manage]").click();
+    await expect(page.locator(".collections-dialog")).toBeVisible();
+    await page.locator(".collections-dialog [data-close]").click();
+    await expect(page.locator(".collections-dialog")).toHaveCount(0);
+
     // Compatibility route: #/bookmarks opens with bookmark filter active
     await page.goto("/#/bookmarks");
     await expect(
@@ -444,7 +464,7 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
                   end: 11,
                   quote: "Serendipity",
                 },
-                understood: false,
+                understood: null,
                 created_at: "2026-12-11T02:00:00Z",
               },
             ],
@@ -469,10 +489,14 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(page.locator("[data-vocab-counts]")).toContainText("本周新增 3");
     const toggleBtn = page.locator("[data-toggle-word]").first();
     await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(toggleBtn).toContainText("未反馈");
     await toggleBtn.click();
     await expect.poll(() => feedbackPayloads.length).toBe(1);
     expect(feedbackPayloads[0].understood).toBe(true);
     expect(typeof feedbackPayloads[0].understood).toBe("boolean");
+    await expect(page.locator("[data-toggle-word]").first()).toContainText(
+      "已掌握",
+    );
   });
 
   test("A5 records degrades honestly on 404 (no fake zero), renders #185 summary, and surfaces 500", async ({

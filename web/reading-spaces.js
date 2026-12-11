@@ -193,26 +193,28 @@ async function mountChildrenShelf(ctx, scope) {
     </main>`;
 
   scope.on($("#cs-parent", ctx.root), "click", () => openChildrenPlan(ctx));
-  const openStory = (button) => {
+  const openStory = (trigger) => {
     const selected = entries.find(
-      (b) => b.catalog_id === button.dataset.childrenOpen,
+      (b) => b.catalog_id === trigger.dataset.childrenOpen,
     );
     if (!selected) return;
-    busy(
-      button,
-      async () => {
-        let docId = selected.chapter?.doc_id;
-        if (!docId) {
-          const installed = await api("/picturebook/little-prince/install", {
-            method: "POST",
-            signal: scope.signal,
-          });
-          docId = installed.doc_id;
-        }
-        if (!scope.signal.aborted) ctx.navigate(`#/living-book/${docId}`);
-      },
-      "正在打开故事…",
-    ).catch((err) => {
+    // The whole spread is clickable, but busy() rewrites textContent: only the
+    // inner action button may enter the busy state or the artwork is wiped.
+    const button = trigger.matches("button")
+      ? trigger
+      : trigger.querySelector("button[data-children-open]");
+    const open = async () => {
+      let docId = selected.chapter?.doc_id;
+      if (!docId) {
+        const installed = await api("/picturebook/little-prince/install", {
+          method: "POST",
+          signal: scope.signal,
+        });
+        docId = installed.doc_id;
+      }
+      if (!scope.signal.aborted) ctx.navigate(`#/living-book/${docId}`);
+    };
+    (button ? busy(button, open, "正在打开故事…") : open()).catch((err) => {
       if (err?.name !== "AbortError") console.error("Open picturebook failed", err);
     });
   };

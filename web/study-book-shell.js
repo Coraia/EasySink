@@ -153,7 +153,8 @@ export function renderPluginDisabledSpread(
 /**
  * Lightweight, reduced-motion-aware transition when entering a book from the study spread.
  */
-export function navigateToReading(ctx, docId, jumpAnchor = null) {
+export function navigateToReading(ctx, docId, jumpAnchor = null, scope = null) {
+  if (scope?.signal.aborted) return;
   const go = () => {
     if (jumpAnchor) ctx.jump(docId, jumpAnchor);
     else ctx.navigate(`#/read/${docId}`);
@@ -164,6 +165,8 @@ export function navigateToReading(ctx, docId, jumpAnchor = null) {
     go();
     return;
   }
+  if (book.classList.contains("is-opening-reader")) return;
   book.classList.add("is-opening-reader");
-  setTimeout(go, 120);
+  const timer = setTimeout(go, 120);
+  scope?.cleanup(() => clearTimeout(timer));
 }

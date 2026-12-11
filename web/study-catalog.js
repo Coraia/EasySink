@@ -314,6 +314,9 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
     const searchInput = $("#catalog-search", shell.right);
     if (searchInput) {
       searchInput.oninput = (ev) => {
+        // Redrawing replaces this input; wait until IME composition commits so
+        // pinyin candidates are not interrupted.
+        if (ev.isComposing) return;
         query = ev.target.value;
         pageIndex = 0;
         if (topSearch && topSearch.value !== query) topSearch.value = query;

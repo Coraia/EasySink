@@ -57,7 +57,13 @@ export async function renderStudyVocabulary(ctx, scope) {
     let masteryHtml;
     if (data.understoodAvailable) {
       const understood = item.understood === true;
-      masteryHtml = `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}">${understood ? "✓ 此处已理解" : "○ 待巩固"}</button>`;
+      // No prior feedback is not a mastery conclusion: only an explicit false is 待巩固.
+      const masteryLabel = understood
+        ? "✓ 已掌握"
+        : item.understood === false
+          ? "○ 待巩固"
+          : "○ 未反馈";
+      masteryHtml = `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}">${masteryLabel}</button>`;
     } else {
       masteryHtml = '<span class="vocab-mastery-unavailable" data-mastery-degraded>待后端升级</span>';
     }

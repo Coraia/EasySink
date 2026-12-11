@@ -5,6 +5,7 @@ import {
   fetchOpeningExcerpt,
   fetchCatalog,
   pdfReadingDocument,
+  apiOrNotFound,
 } from "./study-api.js";
 import { mountStudyBook, navigateToReading } from "./study-book-shell.js";
 import { renderMiniCover } from "./mini-cover.js";
@@ -164,14 +165,8 @@ function rowProgressLabel(item) {
 }
 
 async function optionalApi(path, { signal }, fallbackValue) {
-  try {
-    return await api(path, { signal });
-  } catch (err) {
-    if (err?.name === "AbortError") throw err;
-    if (err?.status === 404) return fallbackValue;
-    console.error(`Optional study-now fetch failed: ${path}`, err);
-    return fallbackValue;
-  }
+  const res = await apiOrNotFound(path, { signal });
+  return res.status === 404 ? fallbackValue : res.data;
 }
 
 function renderReadingRow(item, selectedDocId) {
@@ -308,26 +303,32 @@ export async function renderStudyNow(ctx, scope) {
     return fetchProgressExcerpt(item.doc_id, { signal });
   };
 
-  let initialExcerpt;
+  let initialExcerpt = null;
+  let initialExcerptError = null;
   let singleBookDetail = null;
   let singleNotes = [];
-  if (items.length === 1 && !isFallbackUnread) {
-    const [ex, bookDetail, notesList] = await Promise.all([
-      loadExcerpt(selectedItem, scope.signal),
-      selectedItem.item_type === "book" && selectedItem.book_id && ctx.enabled("library")
-        ? optionalApi(`/library/books/${selectedItem.book_id}`, { signal: scope.signal }, null)
-        : Promise.resolve(null),
-      ctx.enabled("notes")
-        ? optionalApi(`/notes?doc_id=${selectedItem.doc_id}`, { signal: scope.signal }, [])
-        : Promise.resolve([]),
-    ]);
-    if (scope.signal.aborted) return;
-    initialExcerpt = ex;
-    singleBookDetail = bookDetail;
-    singleNotes = Array.isArray(notesList) ? notesList.slice(0, 3) : [];
-  } else {
-    initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
-    if (scope.signal.aborted) return;
+  try {
+    if (items.length === 1 && !isFallbackUnread) {
+      const [ex, bookDetail, notesList] = await Promise.all([
+        loadExcerpt(selectedItem, scope.signal),
+        selectedItem.item_type === "book" && selectedItem.book_id && ctx.enabled("library")
+          ? optionalApi(`/library/books/${selectedItem.book_id}`, { signal: scope.signal }, null)
+          : Promise.resolve(null),
+        ctx.enabled("notes")
+          ? optionalApi(`/notes?doc_id=${selectedItem.doc_id}`, { signal: scope.signal }, [])
+          : Promise.resolve([]),
+      ]);
+      if (scope.signal.aborted) return;
+      initialExcerpt = ex;
+      singleBookDetail = bookDetail;
+      singleNotes = Array.isArray(notesList) ? notesList.slice(0, 3) : [];
+    } else {
+      initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
+      if (scope.signal.aborted) return;
+    }
+  } catch (err) {
+    if (scope.signal.aborted || err?.name === "AbortError") return;
+    initialExcerptError = err;
   }
 
   const renderRight = () => {
@@ -375,7 +376,9 @@ export async function renderStudyNow(ctx, scope) {
 
   const shell = mountStudyBook(ctx, {
     activeTab: "now",
-    leftHtml: renderExcerptHtml(selectedItem, initialExcerpt),
+    leftHtml: initialExcerptError
+      ? `<div class="study-page-kicker">此刻</div>${errorBox(initialExcerptError)}`
+      : renderExcerptHtml(selectedItem, initialExcerpt),
     rightHtml: renderRight(),
     ariaLabel: "此刻",
   });
@@ -404,7 +407,7 @@ export async function renderStudyNow(ctx, scope) {
     const openBtn = ev.target.closest("[data-open-doc]");
     if (openBtn) {
       ev.stopPropagation();
-      navigateToReading(ctx, Number(openBtn.dataset.openDoc));
+      navigateToReading(ctx, Number(openBtn.dataset.openDoc), null, scope);
       return;
     }
     const row = ev.target.closest("[data-preview-doc]");
@@ -418,7 +421,7 @@ export async function renderStudyNow(ctx, scope) {
     const openEl = ev.target.closest("[data-open-doc]");
     if (openEl && !ev.target.closest("button,a")) {
       ev.preventDefault();
-      navigateToReading(ctx, Number(openEl.dataset.openDoc));
+      navigateToReading(ctx, Number(openEl.dataset.openDoc), null, scope);
       return;
     }
     const row = ev.target.closest("[data-preview-doc]");

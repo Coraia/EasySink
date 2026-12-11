@@ -248,7 +248,7 @@ test("late source restore survives reflow, bookmarks and reopen; leaving cancels
   await page.goto("/#/read/" + next);
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   await home(page);
-  await expect(page.locator("#shelf-count")).toBeVisible();
+  await expect(page.locator('.study-stage[data-study-view="now"]')).toBeVisible();
   await page.waitForTimeout(250);
   await expect(page.locator(".reader")).toHaveCount(0);
   await expect(page.locator(".reading-page-measure")).toHaveCount(0);

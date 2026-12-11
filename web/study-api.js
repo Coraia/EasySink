@@ -51,7 +51,7 @@ export function pdfReadingDocument(book, remembered = null) {
   return { docId: validPrevious ? previous : first, continued: validPrevious };
 }
 
-async function apiOrNotFound(path, options) {
+export async function apiOrNotFound(path, options) {
   try {
     const data = await api(path, options);
     return { status: 200, data };

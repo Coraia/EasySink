@@ -30,7 +30,7 @@
 | `--book-ink` | `var(--ink)` `#282f2a` | `var(--ink)` `#463a2c` | `var(--ink)` `#e7eadf` | 正文、书名主墨色（> 10:1） |
 | `--book-muted` | `#625c53` | `#65523d` | `var(--muted)` `#a6b0a6` | 作者名、日期、次级信息（在 `--book-paper-alt` 上实算分别 `5.71 / 5.73 / 5.82:1`，全表最低 `5.09:1`，全部 > 4.5:1） |
 | `--book-rule` | `var(--border)` `#dcd8cc` | `var(--border)` `#d0c0a2` | `var(--border)` `#3c4940` | 细分隔线、目录点线、轻边框 |
-| `--book-accent` | `var(--accent)` `#315c49` | `var(--accent)` `#795737` | `var(--accent)` `#bbd8ad` | 此处已理解标记、续读高亮、激活下划线 |
+| `--book-accent` | `var(--accent)` `#315c49` | `var(--accent)` `#795737` | `var(--accent)` `#bbd8ad` | 已掌握标记、续读高亮、激活下划线 |
 | `--book-gutter` | `rgba(45, 36, 24, 0.10)` | `rgba(52, 38, 18, 0.14)` | `rgba(0, 0, 0, 0.42)` | 中央书脊折缝柔影（静态渐变） |
 | `--tab-bg-inactive` | `#efeae0` | `#e5dac2` | `#242c27` | 未激活书口标签 |
 | `--tab-bg-children` | `#ede3d2` | `#e4d4b7` | `#2e2c22` | 底部「绘本」标签（浅桦木暖调区分） |
@@ -106,7 +106,7 @@
 - **严格对齐 `GLOSSARY.md` 与后端实际字段的三项语义**：
   1. **数据来源**：仅来自读者主动收藏的**词语收藏（`collections` 中 `kind = "word"`）**，不混入普通查词记录或 `word_verdict='unknown'` 列表。
   2. **释义优先级**：优先展示 **我的释义（`my_meaning`）** → 其次 **语境采用解释（`explanation` 且 `explanation.kind === "context"`）** → 最后 **基础词注（`explanation` 且 `kind` 为 `dictionary` / `gloss`）**，并轻标来源；音标（IPA）留待二期扩展。
-  3. **掌握标记语义**：由后端批量关联 `wr_collection_feedback` 附带 `understood: bool | null`，遵循 `GLOSSARY.md`「掌握反馈只针对此次语境出现」，行尾标记写 **`✓ 此处已理解`**（`understood === true`） / **`○ 待巩固`**（`false` 或 `null`），点击经 `POST /api/collections/feedback` 更新本次语境反馈。
+  3. **掌握标记语义**：由后端批量关联 `wr_collection_feedback` 附带 `understood: bool | null`，遵循 `GLOSSARY.md`「掌握反馈只针对此次语境出现」，行尾标记写 **`✓ 已掌握`**（`understood === true`） / **`○ 待巩固`**（`false`） / **`○ 未反馈`**（`null`），点击经 `POST /api/collections/feedback` 更新本次语境反馈。
 - **排版**：双页术语表（左页 1 列 + 右页 1 列，中央保留书脊中缝），**`A–Z` 索引位于右页外侧（靠近右侧书口）**（与 `final/A4-glossary.jpg` 一致）。
 - **顶部栏**：`词汇 | 全部 N · 本周新增 n`（二期增加 `待复习 n` 与 `开始复习`）。
 
