@@ -103,7 +103,9 @@ export async function renderStudyRecords(ctx, scope) {
       leftHtml = `
         <div class="study-page-kicker">阅读记录</div>
         <div class="records-total" data-records-period>本周 ${e(formatDuration(weekSeconds))}</div>
-        <div class="records-bars" aria-label="本周阅读柱图">${barsHtml}</div>
+        <div class="records-bars" aria-label="本周阅读柱图">
+          <div class="records-bars-grid">${barsHtml}</div>
+        </div>
         <h2 class="records-top-title">用时最长</h2>
         <div class="records-top-list">${topHtml}</div>`;
     }
@@ -121,7 +123,9 @@ export async function renderStudyRecords(ctx, scope) {
   const rightHtml = `
     <div class="study-page-kicker">延伸书目</div>
     <div class="study-colophon-empty">
+      <div class="study-colophon-rule" aria-hidden="true"></div>
       <p>随阅读积累，此处将基于你的藏书与笔记整理延伸书目。</p>
+      <div class="study-colophon-rule" aria-hidden="true"></div>
     </div>`;
 
   const shell = mountStudyBook(ctx, {

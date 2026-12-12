@@ -71,6 +71,18 @@ function renderExcerptHtml(item, excerpt) {
     </div>`;
 }
 
+function truncateAtWord(text, maxChars = 112) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars - 1);
+  if (clean[slice.length] === " ") return `${slice.trimEnd()}…`;
+  const lastSpace = slice.lastIndexOf(" ");
+  if (lastSpace > Math.floor(maxChars * 0.45)) {
+    return `${slice.slice(0, lastSpace).trimEnd()}…`;
+  }
+  return `${slice.trimEnd()}…`;
+}
+
 function renderResurfaceHtml(resurface, error = null) {
   if (error) {
     return `
@@ -84,6 +96,7 @@ function renderResurfaceHtml(resurface, error = null) {
   if (!resurface?.enabled || !resurface?.item) return "";
   const item = resurface.item;
   const source = sourceTitle(item.book_title, item.title);
+  const quoteText = truncateAtWord(item.quote, 112);
   return `
     <section class="now-resurface" aria-label="再次遇见">
       <div class="now-resurface-head">
@@ -94,8 +107,8 @@ function renderResurfaceHtml(resurface, error = null) {
           ? '<a href="#/vocabulary" class="study-muted">查看词汇</a>'
           : '<a href="#/notes" class="study-muted">查看批注</a>'}
       </div>
-      <blockquote title="${e(item.quote)}">“${e(item.quote)}”</blockquote>
-      ${source ? `<div class="now-resurface-source">— ${e(source)}</div>` : ""}
+      <blockquote title="${e(item.quote)}">“${e(quoteText)}”</blockquote>
+      <div class="now-resurface-source">${source ? `— ${e(source)}` : ""}</div>
     </section>`;
 }
 

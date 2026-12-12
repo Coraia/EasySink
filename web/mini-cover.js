@@ -26,17 +26,49 @@ function hashTitle(text) {
   return h >>> 0;
 }
 
+const COVER_TEMPLATES = ["framed", "band", "ruled", "emblem"];
+
 export function bookStyle(item) {
   const key = item?.title || String(item?.book_id ?? item?.doc_id ?? item?.id ?? "");
-  return CLOTH_PALETTE[hashTitle(key) % CLOTH_PALETTE.length];
+  const hash = hashTitle(key);
+  return {
+    ...CLOTH_PALETTE[hash % CLOTH_PALETTE.length],
+    template: COVER_TEMPLATES[(hash >>> 4) % COVER_TEMPLATES.length],
+  };
+}
+
+function splitCoverTitle(rawTitle, explicitAuthor) {
+  const title = String(rawTitle || "").trim();
+  const author = String(explicitAuthor || "").trim();
+  if (author || title.length <= 24) {
+    return { mainTitle: title, sub: author };
+  }
+  const byMatch = title.match(/^(.{6,36}?)\s+by\s+(.{2,32})$/i);
+  if (byMatch) {
+    return { mainTitle: byMatch[1].trim(), sub: byMatch[2].trim() };
+  }
+  const colonIdx = title.indexOf(":");
+  if (colonIdx > 4 && colonIdx < title.length - 4) {
+    return {
+      mainTitle: title.slice(0, colonIdx).trim(),
+      sub: title.slice(colonIdx + 1).trim(),
+    };
+  }
+  return { mainTitle: title, sub: "" };
 }
 
 export function renderMiniCover(item) {
   const style = bookStyle(item);
-  const title = (item?.title || "").trim();
-  return `<div class="mini-cover" style="--cloth-bg:${style.bg};--cloth-ink:${style.ink}" aria-hidden="true">
+  const { mainTitle, sub } = splitCoverTitle(item?.title, item?.author);
+  const size =
+    mainTitle.length <= 8 ? "short" : mainTitle.length <= 24 ? "medium" : "long";
+  return `<div class="mini-cover" data-cover-template="${style.template}" data-title-size="${size}" style="--cloth-bg:${style.bg};--cloth-ink:${style.ink}" aria-hidden="true">
     <span class="mini-cover-spine"></span>
-    <span class="mini-cover-title">${e(title)}</span>
-    ${item.author ? `<small>${e(item.author)}</small>` : ""}
+    <span class="mini-cover-frame"></span>
+    <span class="mini-cover-body">
+      <span class="mini-cover-title">${e(mainTitle)}</span>
+      <span class="mini-cover-rule"></span>
+      ${sub ? `<small class="mini-cover-author">${e(sub)}</small>` : '<span class="mini-cover-ornament"></span>'}
+    </span>
   </div>`;
 }

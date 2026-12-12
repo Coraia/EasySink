@@ -93,14 +93,14 @@ export async function renderStudyVocabulary(ctx, scope) {
     if (canMark(item)) {
       const understood = item.understood === true;
       // No prior feedback is not a mastery conclusion: only an explicit false is 待巩固.
-      const masteryLabel = understood
-        ? "✓ 已掌握"
+      const masteryText = understood
+        ? "已掌握"
         : item.understood === false
-          ? "○ 待巩固"
-          : "○ 未反馈";
+          ? "待巩固"
+          : "未反馈";
       masteryHtml = review
-        ? `<span class="study-muted">${masteryLabel}</span>`
-        : `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}" title="${understood ? "标记待巩固" : "标记已掌握"}">${masteryLabel}</button>`;
+        ? `<span class="study-muted">${understood ? "✓ " : "○ "}${masteryText}</span>`
+        : `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}" title="${understood ? "标记待巩固" : "标记已掌握"}"><span class="vocab-mastery-icon" aria-hidden="true">${understood ? "✓" : ""}</span><span>${masteryText}</span></button>`;
     } else if (data.understoodAvailable) {
       masteryHtml = '<span class="study-muted">仅保留快照</span>';
     } else {
@@ -109,18 +109,22 @@ export async function renderStudyVocabulary(ctx, scope) {
 
     return `
       <article class="vocab-entry" data-word-id="${e(item.id)}">
-        <div class="vocab-entry-head">
-          <h3 class="vocab-word">${e(item.quote)}</h3>
-          ${item.phonetic ? `<span class="vocab-phonetic">/${e(item.phonetic.replace(/^[\[/]|[\]/]$/g, ""))}/</span>` : ""}
-          ${masteryHtml}
+        <div class="vocab-entry-main">
+          <div class="vocab-entry-titleline">
+            <h3 class="vocab-word">${e(item.quote)}</h3>
+            ${item.phonetic ? `<span class="vocab-phonetic">/${e(item.phonetic.replace(/^[\[/]|[\]/]$/g, ""))}/</span>` : ""}
+          </div>
+          ${
+            meaning
+              ? `<p class="vocab-meaning"><span class="vocab-meaning-tag">${e(meaning.label)}</span>${e(meaning.text)}</p>`
+              : '<p class="vocab-meaning study-muted">暂无释义</p>'
+          }
+          ${context ? `<p class="vocab-context">“${e(context)}”</p>` : ""}
         </div>
-        ${
-          meaning
-            ? `<p class="vocab-meaning"><span class="vocab-meaning-tag">${e(meaning.label)}</span>${e(meaning.text)}</p>`
-            : '<p class="vocab-meaning study-muted">暂无释义</p>'
-        }
-        ${context ? `<p class="vocab-context">“${e(context)}”</p>` : ""}
-        <button type="button" class="vocab-source-btn" data-jump-word="${e(item.id)}" title="${e(source)}">${e(source)}</button>
+        <div class="vocab-entry-side">
+          ${masteryHtml}
+          <button type="button" class="vocab-source-btn" data-jump-word="${e(item.id)}" title="${e(source)}">${e(source)}</button>
+        </div>
       </article>`;
   };
 
@@ -163,7 +167,14 @@ export async function renderStudyVocabulary(ctx, scope) {
       <div class="vocab-head">
         <div class="catalog-head-left">
           <h1 class="catalog-title">词汇</h1>
-          <span class="vocab-head-counts" data-vocab-counts>${e(countsText)}</span>
+          <div class="vocab-head-meta">
+            <span class="vocab-head-counts" data-vocab-counts>${e(countsText)}</span>
+            ${
+              data.understoodAvailable
+                ? `<span aria-hidden="true">·</span><button type="button" class="vocab-pending-btn${pendingOnly ? " is-active" : ""}" data-pending aria-pressed="${pendingOnly}">${pendingOnly ? "返回全部 · " : ""}待复习 ${queue.length}</button>`
+                : ""
+            }
+          </div>
         </div>
       </div>
       <div class="vocab-col">
@@ -176,10 +187,12 @@ export async function renderStudyVocabulary(ctx, scope) {
 
     shell.right.innerHTML = `
       <div class="vocab-head">
-        <span class="vocab-head-counts">${letter ? `筛选：${e(letter)}` : ""}</span>
-        ${data.understoodAvailable ? `
-          <button class="text-button" data-pending aria-pressed="${pendingOnly}">${pendingOnly ? "返回全部 · " : ""}待复习 ${queue.length}</button>
-          <button data-review-start ${queue.length ? "" : "disabled"}>开始复习</button>` : ""}
+        <span class="vocab-head-counts">${letter ? `筛选：${e(letter)}` : pendingOnly ? "当前：待复习" : ""}</span>
+        ${
+          data.understoodAvailable
+            ? `<button type="button" class="vocab-review-btn" data-review-start ${queue.length ? "" : "disabled"}>开始复习</button>`
+            : ""
+        }
       </div>
       <div class="vocab-right-grid">
         <div class="vocab-col">

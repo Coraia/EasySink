@@ -25,7 +25,11 @@ function metadata(item) {
   const details = item.details
     ? `<a href="${e(item.details)}" class="catalog-details${item.attention ? " needs-attention" : ""}" aria-label="${e(item.title)} 处理详情">${item.attention ? "处理异常 · 详情" : "详情"}</a>`
     : "";
-  return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}${pages > 0 ? `${pages} 页` : ""}${details}`;
+  if (!author && !(pages > 0) && !details) {
+    const kind = item.is_pdf ? "PDF" : item.item_type === "book" ? "EPUB" : "文章";
+    return `<span class="catalog-entry-kind">${kind}</span>`;
+  }
+  return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}${pages > 0 ? `<span>${pages} 页</span>` : ""}${details}`;
 }
 
 function sortItems(list, sortMode) {
@@ -152,7 +156,7 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
         <span class="catalog-entry-num">${num}.</span>
         <span class="catalog-entry-line">
           <span class="catalog-entry-title" title="${e(item.title)}">${e(item.title)}</span>
-          ${stateHtml ? '<span class="catalog-entry-dots" aria-hidden="true"></span>' : ""}
+          <span class="catalog-entry-dots" aria-hidden="true"></span>
           ${stateHtml}
         </span>
       </div>`;
@@ -248,10 +252,17 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
             <span>/</span>
             <button type="button" class="catalog-sort-btn${sortMode === "author" ? " is-active" : ""}" data-cat-sort="author">作者</button>
           </div>
-          <input type="search" class="catalog-search" id="catalog-search" placeholder="检索书架…" aria-label="检索书架" value="${e(query)}">
+          <span class="catalog-tools-sep" aria-hidden="true"></span>
+          <div class="catalog-search-wrap">
+            <input type="search" class="catalog-search" id="catalog-search" placeholder="检索目录…" aria-label="检索书架" value="${e(query)}">
+            <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5" fill="none" />
+              <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </div>
         </div>
-        ${missingAuthors ? '<small class="study-muted" role="status">缺少作者的书目排在本组末尾，按书名排序。</small>' : ""}
       </div>
+      ${missingAuthors ? '<div class="catalog-sort-note" role="status">缺少作者的书目排在本组末尾，按书名排序。</div>' : ""}
       <div class="catalog-section">${renderPage(1)}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">

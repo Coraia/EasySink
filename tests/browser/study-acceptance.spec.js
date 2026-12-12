@@ -294,3 +294,135 @@ test("a slow opening excerpt does not block returning to the study or switching 
     release();
   }
 });
+
+test("resurface card keeps fixed height across short and long quotes and truncates at word boundaries (C7)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/progress/reading-now*", route => route.fulfill({ json: {
+    items: [{ item_type: "book", doc_id: 1, title: "Dune", chapter_count: 48, chapter_index: 11, snippet }],
+  }}));
+  await page.route("**/api/documents/*/progress/excerpt", route =>
+    route.fulfill({ json: { blocks: [{ id: "p1", text: snippet }] } }));
+  const longQuote = "It is only with the heart that one can see rightly; what is essential is invisible to the eye and remains forever true across the quiet desert sands.";
+  await page.route("**/api/collections/resurface", route => {
+    const isNext = route.request().method() === "POST";
+    return route.fulfill({ json: {
+      enabled: true,
+      interval_days: 3,
+      item: { book_title: "The Little Prince", title: "Ch 21", quote: isNext ? longQuote : "courage" },
+    }});
+  });
+  await page.goto("/#/");
+  const card = page.locator(".now-resurface");
+  await expect(card).toBeVisible();
+  const shortBox = await card.boundingBox();
+  await page.getByText("换一条").click();
+  await expect(card.locator("blockquote")).toContainText("…");
+  const rendered = await card.locator("blockquote").textContent();
+  expect(rendered).not.toMatch(/[a-zA-Z]…$/);
+  const longBox = await card.boundingBox();
+  expect(Math.abs(longBox.height - shortBox.height)).toBeLessThanOrEqual(1);
+  const margin = await page.evaluate(() =>
+    document.querySelector(".study-page-right").getBoundingClientRect().bottom -
+    document.querySelector(".now-resurface").getBoundingClientRect().bottom);
+  expect(margin).toBeGreaterThan(12);
+});
+
+test("layered thumb tabs, hardcover cover templates, and A2/A3/A4 prototype geometry hold", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/progress/reading-now*", route => route.fulfill({ json: {
+    items: [
+      { item_type: "book", doc_id: 1, title: "Dune", author: "Frank Herbert", chapter_count: 48, chapter_index: 11, snippet },
+      { item_type: "book", doc_id: 2, title: "The Little Prince", author: "Antoine", chapter_count: 27, chapter_index: 6, snippet },
+    ],
+  }}));
+  await page.route("**/api/documents/*/progress/excerpt", route =>
+    route.fulfill({ json: { blocks: [{ id: "p1", text: snippet }] } }));
+  await page.route("**/api/collections/resurface", route =>
+    route.fulfill({ json: { enabled: false, item: null } }));
+  await page.goto("/#/");
+  await expect(page.locator(".now-list")).toBeVisible();
+
+  const shellCheck = await page.evaluate(() => {
+    const rightPage = document.querySelector(".study-page-right");
+    const activeTab = document.querySelector(".study-tab.is-active");
+    const inactiveTab = document.querySelector(".study-tab:not(.is-active)");
+    const cover = document.querySelector(".mini-cover");
+    return {
+      pageZ: Number(getComputedStyle(rightPage).zIndex),
+      activeZ: Number(getComputedStyle(activeTab).zIndex),
+      inactiveZ: Number(getComputedStyle(inactiveTab).zIndex),
+      activeFontSize: parseFloat(getComputedStyle(activeTab).fontSize),
+      tabGap: inactiveTab.getBoundingClientRect().top - activeTab.getBoundingClientRect().bottom,
+      coverTemplate: cover?.dataset.coverTemplate,
+      hasFrame: Boolean(cover?.querySelector(".mini-cover-frame")),
+      hasSpine: Boolean(cover?.querySelector(".mini-cover-spine")),
+    };
+  });
+  expect(shellCheck.activeZ).toBeGreaterThan(shellCheck.pageZ);
+  expect(shellCheck.inactiveZ).toBeLessThan(shellCheck.pageZ);
+  expect(shellCheck.activeFontSize).toBeLessThanOrEqual(14);
+  expect(shellCheck.tabGap).toBeGreaterThanOrEqual(10);
+  expect(["framed", "band", "ruled", "emblem"]).toContain(shellCheck.coverTemplate);
+  expect(shellCheck.hasFrame).toBe(true);
+  expect(shellCheck.hasSpine).toBe(true);
+
+  await page.route("**/api/library/books", route => route.fulfill({ json: [
+    { id: 1, title: "Dune", author: "Frank Herbert", reading_state: "reading", progress_percent: 37, chapters: [{ doc_id: 1 }] },
+  ] }));
+  await page.route("**/api/documents", route => route.fulfill({ json: [
+    { id: 2, title: "1984", author: "George Orwell", reading_state: "unread" },
+  ] }));
+  await page.goto("/#/library");
+  await expect(page.locator(".catalog-head").first()).toBeVisible();
+  await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+  await expect(page.locator('.catalog-entry[data-catalog-state="unread"] .catalog-entry-dots')).toHaveCount(1);
+  await expect(page.locator(".catalog-search-icon")).toBeVisible();
+  const catAlign = await page.evaluate(() => {
+    const heads = [...document.querySelectorAll(".catalog-head")].map(el => el.getBoundingClientRect().bottom);
+    return Math.abs(heads[0] - heads[1]);
+  });
+  expect(catAlign).toBeLessThanOrEqual(2);
+
+  await page.route("**/api/bookmarks", route => route.fulfill({ json: [] }));
+  await page.route("**/api/collections?*", route => route.fulfill({ json: { items: [], total: 0 } }));
+  await page.route("**/api/notes", route => route.fulfill({ json: [
+    { id: 1, doc_id: 1, book_id: 1, book_title: "Sapiens", title: "Sapiens · Ch 14", quote: "order", body: "短词笔记", created_at: "2026-05-01T00:00:00Z" },
+    { id: 2, doc_id: 1, book_id: 1, book_title: "Sapiens", title: "Sapiens · Ch 15", quote: snippet, body: "长句感悟", created_at: "2026-05-02T00:00:00Z" },
+  ] }));
+  await page.goto("/#/notes");
+  await expect(page.locator(".notes-summary").first()).toBeVisible();
+  await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+  await page.locator('[data-notes-book="book:1"]').click();
+  await expect(page.locator(".notes-entry-num")).toHaveText(["1.", "2."]);
+  await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+  await expect(page.locator(".notes-entry.is-short")).toHaveCount(1);
+  const dateFlush = await page.evaluate(() => {
+    const foot = document.querySelector(".notes-margin-foot").getBoundingClientRect();
+    const date = document.querySelector(".notes-margin-date").getBoundingClientRect();
+    return Math.abs(foot.right - date.right);
+  });
+  expect(dateFlush).toBeLessThanOrEqual(2);
+
+  await page.unroute("**/api/collections?*");
+  await page.route("**/api/collections?*", route => route.fulfill({ json: {
+    items: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1, kind: "word", doc_id: 1, book_title: "Dune", title: `Ch ${i + 1}`,
+      quote: `word${String(i).padStart(2, "0")}`, phonetic: "wɜːd",
+      explanation: { kind: "context", text: "词义解释" }, context: snippet,
+      anchor: { block_id: "b1", start: 0, end: 4, quote: "word" }, understood: i % 2 === 0,
+    })),
+    total: 12,
+    week_new_count: 4,
+  } }));
+  await page.goto("/#/vocabulary");
+  await expect(page.locator(".vocab-head").first()).toBeVisible();
+  await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+  await expect(page.locator(".study-page-left [data-pending]")).toContainText("待复习 6");
+  const vocabAlign = await page.evaluate(() => {
+    const heads = [...document.querySelectorAll(".vocab-head")].map(el => el.getBoundingClientRect().bottom);
+    const colScroll = [...document.querySelectorAll(".vocab-col")].map(el => el.scrollHeight - el.clientHeight);
+    return { diff: Math.abs(heads[0] - heads[1]), colScroll };
+  });
+  expect(vocabAlign.diff).toBeLessThanOrEqual(2);
+  expect(vocabAlign.colScroll).toEqual([0, 0]);
+});

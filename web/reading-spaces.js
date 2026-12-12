@@ -126,7 +126,12 @@ async function mountChildrenShelf(ctx, scope) {
         mins > 0
           ? `今天一起读了 <strong>${mins}</strong> 分钟`
           : "开始今天的绘本时光";
-      badgeHtml = `<div class="cs-today-badge" data-children-today-badge>${text}</div>`;
+      badgeHtml = `<div class="cs-today-badge" data-children-today-badge>
+        <svg class="cs-badge-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v17H4.5A2.5 2.5 0 0 0 2 22V5.5zM22 5.5A2.5 2.5 0 0 0 19.5 3H13v17h6.5a2.5 2.5 0 0 1 2.5 2V5.5z" />
+        </svg>
+        <span>${text}</span>
+      </div>`;
     }
   }
 
@@ -140,7 +145,11 @@ async function mountChildrenShelf(ctx, scope) {
         <div class="cs-header-right">
           ${badgeHtml}
           <button type="button" class="cs-parent" id="cs-parent" aria-label="家长确认">
-            <span aria-hidden="true">🔒</span> 家长
+            <svg class="cs-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="11" width="14" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <span>家长</span>
           </button>
         </div>
       </header>

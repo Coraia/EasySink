@@ -147,7 +147,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     ariaLabel: "批注",
   });
 
-  const renderEntryHtml = (entry) => {
+  const renderEntryHtml = (entry, num) => {
     const sourceAttr =
       entry.type === "bookmark"
         ? `data-bm="${e(entry.id)}"`
@@ -157,7 +157,8 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       entry.type === "excerpt" ? "摘录划线" : entry.type === "note" ? "笔记" : "书签";
     return `
       <article class="notes-entry${short ? " is-short" : ""}" data-entry-type="${e(entry.type)}" data-entry-uid="${e(entry.uid)}">
-        <div>
+        <span class="notes-entry-num">${num}.</span>
+        <div class="notes-entry-quote-col">
           <div class="notes-quote-box">${entry.quote ? e(entry.quote) : '<span class="study-muted">随记</span>'}</div>
           <div class="notes-quote-source">
             <span>${e(sourceWithinBook(entry))}</span>
@@ -169,8 +170,8 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
         <div class="notes-margin">
           <div>${entry.body ? e(entry.body) : `<span class="study-muted">${typeTag}</span>`}</div>
           <div class="notes-margin-foot">
-            <span>${e(date(entry.createdAt))}</span>
             <button type="button" class="text-button" data-delete-uid="${e(entry.uid)}">删除</button>
+            <span class="notes-margin-date">${e(date(entry.createdAt))}</span>
           </div>
         </div>
       </article>`;
@@ -179,9 +180,12 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
   const renderSummary = (group) => {
     const latest = group.items[0];
     return `<button class="notes-summary" type="button" data-notes-book="${e(group.key)}">
-      <strong>${e(group.bookTitle)}</strong>
-      <small>共 ${group.items.length} 条 · 最近批注 ${e(date(latest.createdAt))}</small>
-      <span>${e(latest.body || latest.quote || "随记")}</span>
+      <div class="notes-summary-head">
+        <strong>${e(group.bookTitle)}</strong>
+        <span>共 ${group.items.length} 条</span>
+      </div>
+      <span class="notes-summary-excerpt">${e(latest.body || latest.quote || "随记")}</span>
+      <small class="notes-summary-date">最近批注 ${e(date(latest.createdAt))}</small>
     </button>`;
   };
 
@@ -196,7 +200,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     pageIndex = Math.min(pageIndex, totalPages - 1);
     const pageItems = rows.slice(pageIndex * PER_SPREAD, (pageIndex + 1) * PER_SPREAD);
     const splitAt = Math.ceil(pageItems.length / 2);
-    const renderPage = (entries, left) => {
+    const renderPage = (entries, left, startNum) => {
       if (!left && !entries.length) return "";
       if (!selected) {
         return entries.map(renderSummary).join("") ||
@@ -207,15 +211,15 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
           <h3>${e(scopeEntries[0].bookTitle)}${left && pageIndex ? '<span class="notes-book-cont">（续）</span>' : ""}</h3>
           <span>共 ${filtered.length} 条</span>
         </div>
-        ${entries.map(renderEntryHtml).join("") || '<p class="study-muted">本书暂无此类批注。</p>'}
+        ${entries.map((entry, idx) => renderEntryHtml(entry, startNum + idx)).join("") || '<p class="study-muted">本书暂无此类批注。</p>'}
       </section>`;
     };
     const toolbar = selected
-      ? '<button class="text-button" data-notes-back>← 返回全部书籍</button>'
-      : `<div class="catalog-sort" role="group" aria-label="批注排序">
+      ? '<div class="notes-toolbar"><button class="text-button" data-notes-back>← 返回全部书籍</button></div>'
+      : `<div class="notes-toolbar"><div class="catalog-sort" role="group" aria-label="批注排序">
           ${[["recent", "最近批注"], ["title", "书名"], ["count", "数量"]].map(([key, label]) =>
             `<button class="catalog-sort-btn${key === sort ? " is-active" : ""}" data-notes-sort="${key}">${label}</button>`).join("")}
-        </div>`;
+        </div></div>`;
 
     const filterButtons = [
       { id: "all", label: "全部", count: scopeEntries.length, enabled: true },
@@ -256,11 +260,11 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
             ${hasExcerpts ? '<button type="button" data-notes-manage>资料管理 ⋯</button>' : ""}
           </div>
         </aside>
-        <div id="notes-list">${toolbar}${renderPage(pageItems.slice(0, splitAt), true)}</div>
+        <div id="notes-list">${toolbar}${renderPage(pageItems.slice(0, splitAt), true, pageIndex * PER_SPREAD + 1)}</div>
       </div>`;
 
     shell.right.innerHTML = `
-      <div class="notes-right-list">${renderPage(pageItems.slice(splitAt), false)}</div>
+      <div class="notes-right-list">${renderPage(pageItems.slice(splitAt), false, pageIndex * PER_SPREAD + splitAt + 1)}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">
           ${totalPages > 1 ? `<button type="button" data-notes-page="prev" ${pageIndex <= 0 ? "disabled" : ""}>上一页</button>` : ""}
