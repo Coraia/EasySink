@@ -274,14 +274,14 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await page.unroute("**/api/collections/resurface*");
   });
 
-  test("A1 single-book side request failure stays in the right page", async ({
+  test("A1 single reading book keeps the reading list on the right page", async ({
     request,
     page,
   }) => {
     const doc = await createDoc(
       request,
-      "Single Side Failure",
-      "The excerpt must survive a failing notes request.",
+      "Single Reading Book",
+      "The excerpt stays on the left page while the right page lists it.",
     );
     await page.route("**/api/progress/reading-now*", async (route) => {
       await route.fulfill({
@@ -299,9 +299,9 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
               chapter_index: null,
               chapter_count: null,
               chapter_title: "",
-              scroll_ratio: 0,
-              book_percent: 0,
-              snippet: "",
+              scroll_ratio: 0.2,
+              book_percent: 20,
+              snippet: "The excerpt stays on the left page.",
               updated_at: "2026-12-11T05:00:00Z",
             },
           ],
@@ -309,32 +309,95 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
         }),
       });
     });
-    await page.route("**/api/documents/*/progress/excerpt", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          blocks: [{ id: "b1", text: "Excerpt survives side failure." }],
-          resume: null,
-        }),
-      });
-    });
-    await page.route("**/api/notes?doc_id=*", async (route) => {
-      await route.fulfill({
-        status: 500,
-        contentType: "application/json",
-        body: JSON.stringify({ detail: "notes unavailable" }),
-      });
+    const sideRequests = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (/\/api\/notes\?doc_id=|\/api\/library\/books\/\d+/.test(url)) sideRequests.push(url);
     });
 
     await page.goto("/#/");
     await expect(page.locator(".study-page-left")).toContainText(
-      "Excerpt survives side failure.",
+      "The excerpt stays on the left page",
     );
-    await expect(page.locator(".study-page-right .notice.error")).toBeVisible();
-    await expect(page.locator(".study-tabs")).toBeVisible();
+    const right = page.locator(".study-page-right");
+    await expect(right.locator(".study-page-kicker").first()).toHaveText("在读");
+    await expect(right.locator(".now-row")).toHaveCount(1);
+    await expect(right.locator(`.now-row[data-preview-doc="${doc.id}"]`)).toBeVisible();
+    await expect(right.locator(".now-single-hint")).toContainText("从顶栏 ＋ 放入下一本书");
+    await expect(right).not.toContainText("章节简目");
+    expect(sideRequests).toEqual([]);
   });
 
+  test("empty library keeps all six tabs, each with a quiet page and the first import", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const json = (body) => (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+        : route.fallback();
+    await page.route("**/api/documents", json([]));
+    await page.route("**/api/library/books", json([]));
+    await page.route("**/api/progress/reading-now*", json({ items: [], total_reading: 0 }));
+    await page.route(/\/api\/collections\?/, json({ items: [], total: 0, week_new_count: 0 }));
+    await page.route("**/api/notes", json([]));
+    await page.route("**/api/bookmarks", json([]));
+    await page.route(/\/api\/stats\/summary\?/, json({ period_seconds: 0, daily: [], top_books: [] }));
+
+    await page.goto("/#/");
+    await expect(page.locator("#welcome-import")).toBeVisible();
+    await expect(page.locator(".study-tabs .study-tab")).toHaveCount(6);
+
+    for (const [tab, kicker] of [
+      ["catalog", "目录"],
+      ["notes", "批注"],
+      ["vocabulary", "词汇"],
+      ["records", "阅读记录"],
+    ]) {
+      await page.locator(`[data-study-tab="${tab}"]`).click();
+      await expect(page.locator(`.study-stage[data-study-view="${tab}"]`)).toBeVisible();
+      await expect(page.locator(".study-tabs .study-tab")).toHaveCount(6);
+      await expect(page.locator(".study-page-left .study-page-kicker")).toHaveText(kicker);
+      await expect(page.locator(".study-page-right [data-study-import]")).toBeVisible();
+    }
+
+    // Each tab switch turns the pages, then the spread rests with nothing left running.
+    await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.getAnimations().length))
+      .toBe(0);
+
+    await page.locator(".study-page-right [data-study-import]").click();
+    await expect(page.locator("#dialog")).toContainText("把内容放进来");
+  });
+
+  test("tab switches turn the page and leave no running animation behind", async ({
+    request,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await createDoc(request, "Page Turn Study", "A page turns over onto the next view.");
+    await page.goto("/#/");
+    await expect(page.locator(".study-book")).toBeVisible();
+    await page.locator('[data-study-tab="catalog"]').click();
+    await expect(page.locator(".study-turn-layer")).toHaveCount(1);
+    await expect(page.locator('.study-stage[data-study-view="catalog"]')).toBeVisible();
+    await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.getAnimations().length))
+      .toBe(0);
+  });
+
+  test("tab switches do not animate under reduced motion", async ({ request, page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await createDoc(request, "Reduced Motion Study", "Pages swap without turning.");
+    await page.goto("/#/");
+    await expect(page.locator(".study-book")).toBeVisible();
+    await page.locator('[data-study-tab="catalog"]').click();
+    await expect(page.locator('.study-stage[data-study-view="catalog"]')).toBeVisible();
+    await expect(page.locator(".study-turn-layer")).toHaveCount(0);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
   test("A2 catalog has mutually exclusive sections, independent numbering, search, and no whole-page scroll", async ({
     request,
     page,
@@ -470,6 +533,34 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(page.locator(".vocab-word").first()).toContainText("ephemera");
   });
 
+  test("A3 gathers every chapter of a book under one heading", async ({ request, page }) => {
+    const book = await (
+      await request.post("/api/library/books", {
+        data: { title: "Grouped Tales", author: "A. Writer", source: "epub" },
+      })
+    ).json();
+    const chapters = [];
+    for (const [title, text] of [
+      ["First Tale", "The first tale begins beside a quiet river at dawn."],
+      ["Second Tale", "The second tale ends on a hill above the sleeping town."],
+    ]) {
+      const doc = await createDoc(request, title, text);
+      expect(
+        (await request.post(`/api/library/books/${book.id}/adopt/${doc.id}`)).ok(),
+      ).toBeTruthy();
+      chapters.push(doc);
+    }
+    await saveCollection(request, chapters[0], "excerpt", "beside a quiet river");
+    expect(
+      (await request.post("/api/notes", { data: { doc_id: chapters[1].id, body: "山丘上的结尾" } })).ok(),
+    ).toBeTruthy();
+
+    await page.goto("/#/notes");
+    const heads = page.locator(".study-page-left .notes-book-head", { hasText: "Grouped Tales" });
+    await expect(heads).toHaveCount(1);
+    await expect(heads).toContainText("共 2 条");
+    await expect(page.locator(".study-book")).not.toContainText("Grouped Tales · First Tale");
+  });
   test("A4 vocabulary shows honest old-backend degradation and #185 mastery toggle (true/false only)", async ({
     request,
     page,
@@ -751,9 +842,11 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     expect(progressCalls).toHaveLength(0);
 
     // 2) stats off -> A5 disabled notice, A6 hides badge
+    // The live left page only: a turning stand-in briefly carries the previous view.
+    const disabledPanel = page.locator(".study-page-left .study-disabled-panel");
     await setPlugin(request, "stats", false);
     await page.goto("/#/records");
-    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+    await expect(disabledPanel).toBeVisible();
     await page.goto("/#/children");
     await expect(page.locator("[data-children-today-badge]")).toHaveCount(0);
 
@@ -765,13 +858,13 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     // 4) collections off -> A4 disabled notice
     await setPlugin(request, "collections", false);
     await page.goto("/#/vocabulary");
-    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+    await expect(disabledPanel).toContainText("词句收藏已关闭");
 
     // 5) all A3 plugins off -> A3 disabled notice
     await setPlugin(request, "notes", false);
     await setPlugin(request, "bookmarks", false);
     await page.goto("/#/notes");
-    await expect(page.locator(".study-disabled-panel")).toBeVisible();
+    await expect(disabledPanel).toContainText("批注相关功能已关闭");
 
     // Restore all plugins
     await enableAll(request);

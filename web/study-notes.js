@@ -5,16 +5,39 @@ import {
   createCollectionsStore,
 } from "./collections-store.js";
 import { manageCollections } from "./collections-dialogs.js";
-import { mountStudyBook, renderPluginDisabledSpread } from "./study-book-shell.js";
+import { libraryIsEmpty } from "./study-api.js";
+import {
+  mountStudyBook,
+  renderEmptyShelfSpread,
+  renderPluginDisabledSpread,
+} from "./study-book-shell.js";
+
+// Chapters of one book share a section; standalone articles group by document.
+const groupKey = (entry) =>
+  entry.bookId != null ? `book:${entry.bookId}` : `doc:${entry.docId}`;
 
 function groupByBook(entries) {
   const groups = new Map();
   for (const entry of entries) {
-    const key = entry.bookTitle || "未分组";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(entry);
+    const key = groupKey(entry);
+    if (!groups.has(key)) groups.set(key, { key, bookTitle: entry.bookTitle, items: [] });
+    groups.get(key).items.push(entry);
   }
-  return [...groups.entries()].map(([bookTitle, items]) => ({ bookTitle, items }));
+  return [...groups.values()];
+}
+
+function countByGroup(entries) {
+  const counts = new Map();
+  for (const entry of entries) counts.set(groupKey(entry), (counts.get(groupKey(entry)) || 0) + 1);
+  return counts;
+}
+
+// Under a book's heading the source only needs the chapter.
+function sourceWithinBook(entry) {
+  const prefix = `${entry.bookTitle} · `;
+  return entry.sourceLabel.startsWith(prefix)
+    ? entry.sourceLabel.slice(prefix.length)
+    : entry.sourceLabel;
 }
 
 export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {}) {
@@ -50,6 +73,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       id: item.id,
       revision: item.revision,
       docId: item.doc_id,
+      bookId: item.book_id ?? null,
       bookTitle: item.book_title || item.title || "摘录划线",
       sourceLabel: collectionSource(item),
       quote: item.quote || "",
@@ -66,6 +90,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       type: "note",
       id: n.id,
       docId: n.doc_id,
+      bookId: n.book_id ?? null,
       bookTitle: n.book_title || n.title || "笔记",
       sourceLabel: n.title || "笔记",
       quote: n.quote ? sourceExcerpt(n.quote) : "",
@@ -82,6 +107,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       type: "bookmark",
       id: b.id,
       docId: b.doc_id,
+      bookId: b.book_id ?? null,
       bookTitle: b.book_title || b.title || "书签",
       sourceLabel: b.title || "书签",
       quote: sourceExcerpt(b.label || "书签位置"),
@@ -94,6 +120,15 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
   }
 
   normalized.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (!normalized.length && (await libraryIsEmpty({ signal: scope.signal }))) {
+    renderEmptyShelfSpread(ctx, scope, {
+      activeTab: "notes",
+      kicker: "批注",
+      detail: "读书时划下的句子、写下的笔记和书签，会按书整理在这里。",
+    });
+    return;
+  }
+  if (scope.signal.aborted) return;
 
   const allowedFilters = ["all"];
   if (hasExcerpts) allowedFilters.push("excerpt");
@@ -119,7 +154,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       ? `<div class="notes-quote-box">
           <div>${e(entry.quote)}</div>
           <div class="notes-quote-source">
-            <span>${e(entry.sourceLabel)}</span>
+            <span>${e(sourceWithinBook(entry))}</span>
             ${
               entry.sourceAvailable
                 ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
@@ -130,7 +165,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       : `<div class="notes-quote-box">
           <div class="study-muted">随记</div>
           <div class="notes-quote-source">
-            <span>${e(entry.sourceLabel)}</span>
+            <span>${e(sourceWithinBook(entry))}</span>
             ${
               entry.sourceAvailable
                 ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
@@ -154,7 +189,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       </article>`;
   };
 
-  const renderSectionsHtml = (entries) => {
+  const renderSectionsHtml = (entries, totals, continued = new Set()) => {
     if (!entries.length) {
       return '<p class="study-muted">阅读时选中原文划线、写下笔记或添加书签，会整理在这里。</p>';
     }
@@ -164,8 +199,8 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
         (g) => `
         <section class="notes-book-section">
           <div class="notes-book-head">
-            <h3>${e(g.bookTitle)}</h3>
-            <span>共 ${g.items.length} 条</span>
+            <h3>${e(g.bookTitle)}${continued.has(g.key) ? '<span class="notes-book-cont">（续）</span>' : ""}</h3>
+            <span>共 ${totals.get(g.key)} 条</span>
           </div>
           ${g.items.map((item, i) => renderEntryHtml(item, i)).join("")}
         </section>`,
@@ -179,6 +214,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     const totalPages = Math.max(1, Math.ceil(filtered.length / PER_SPREAD));
     pageIndex = Math.min(pageIndex, totalPages - 1);
     const pageItems = filtered.slice(pageIndex * PER_SPREAD, (pageIndex + 1) * PER_SPREAD);
+    const totals = countByGroup(filtered);
     const splitAt = Math.ceil(pageItems.length / 2);
     const leftItems = pageItems.slice(0, splitAt);
     const rightItems = pageItems.slice(splitAt);
@@ -222,11 +258,11 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
             ${hasExcerpts ? '<button type="button" data-notes-manage>资料管理 ⋯</button>' : ""}
           </div>
         </aside>
-        <div id="notes-list">${renderSectionsHtml(leftItems)}</div>
+        <div id="notes-list">${renderSectionsHtml(leftItems, totals)}</div>
       </div>`;
 
     shell.right.innerHTML = `
-      <div class="notes-right-list">${rightItems.length ? renderSectionsHtml(rightItems) : ""}</div>
+      <div class="notes-right-list">${rightItems.length ? renderSectionsHtml(rightItems, totals, new Set(leftItems.map(groupKey))) : ""}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">
           ${totalPages > 1 ? `<button type="button" data-notes-page="prev" ${pageIndex <= 0 ? "disabled" : ""}>上一页</button>` : ""}
@@ -251,8 +287,9 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     }
     const pBtn = ev.target.closest("[data-notes-page]");
     if (pBtn) {
-      pageIndex = Math.max(0, pageIndex + (pBtn.dataset.notesPage === "next" ? 1 : -1));
-      draw();
+      const step = pBtn.dataset.notesPage === "next" ? 1 : -1;
+      pageIndex = Math.max(0, pageIndex + step);
+      shell.turn(step, draw);
       return;
     }
     const manageBtn = ev.target.closest("[data-notes-manage]");

@@ -42,7 +42,12 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
 
     @router.get("/api/bookmarks")
     def list_bm(doc_id: int | None = None):
-        sql = "SELECT b.*,d.title FROM wr_bookmark b LEFT JOIN document d ON d.id=b.doc_id"
+        sql = (
+            "SELECT b.*,d.title,c.book_id,wb.title AS book_title FROM wr_bookmark b"
+            " LEFT JOIN document d ON d.id=b.doc_id"
+            " LEFT JOIN wr_chapter c ON c.id=(SELECT MIN(id) FROM wr_chapter WHERE doc_id=b.doc_id)"
+            " LEFT JOIN wr_book wb ON wb.id=c.book_id"
+        )
         rows = ctx.store.query(
             sql
             + (" WHERE b.doc_id=?" if doc_id is not None else "")

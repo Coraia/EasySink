@@ -260,3 +260,28 @@ def test_list_books_avoids_per_book_chapter_n_plus_1():
         assert len(res.json()) == 6
         # Constant number of wr_chapter queries (list_books batch + compute_reading_states batch), not O(N).
         assert len(chapter_queries) <= 2
+
+def test_notes_and_bookmarks_carry_their_book():
+    with TestClient(create_app()) as c:
+        book, docs = _create_book_with_chapters(
+            c,
+            "The Happy Prince",
+            "Oscar Wilde",
+            "epub",
+            [
+                ("The Happy Prince", "High above the city, on a tall column, stood the statue."),
+                ("The Nightingale", "She said that she would dance with me if I brought her red roses."),
+            ],
+        )
+        essay = _add_doc(c, "An Essay", "Attention is the rarest and purest form of generosity.")
+        for doc in (*docs, essay):
+            assert c.post("/api/notes", json={"doc_id": doc["id"], "body": "note"}).status_code == 200
+            assert c.post("/api/bookmarks", json={"doc_id": doc["id"], "label": "mark"}).status_code == 200
+
+        for path in ("/api/notes", "/api/bookmarks"):
+            rows = {row["doc_id"]: row for row in c.get(path).json()}
+            for doc in docs:
+                assert rows[doc["id"]]["book_id"] == book["id"]
+                assert rows[doc["id"]]["book_title"] == "The Happy Prince"
+            assert rows[essay["id"]]["book_id"] is None
+            assert rows[essay["id"]]["book_title"] is None

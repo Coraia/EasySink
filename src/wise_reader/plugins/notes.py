@@ -57,10 +57,11 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
         sql = (
             "SELECT n.*, COALESCE(d.title,json_extract(NULLIF(n.source_snapshot,''),'$.title')) AS title,"
             " (d.id IS NOT NULL) AS source_available, c.book_id, c.idx AS chapter_idx,"
-            " c.title AS chapter_title FROM wr_note n"
+            " c.title AS chapter_title, wb.title AS book_title FROM wr_note n"
             " LEFT JOIN document d ON d.id = n.doc_id"
             " LEFT JOIN wr_chapter c ON c.id ="
             " (SELECT MIN(id) FROM wr_chapter WHERE doc_id = n.doc_id)"
+            " LEFT JOIN wr_book wb ON wb.id = c.book_id"
         )
         params = ()
         if book_id is not None:
