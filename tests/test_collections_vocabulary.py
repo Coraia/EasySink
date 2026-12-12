@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
@@ -84,3 +84,35 @@ def test_collections_word_returns_week_new_count_across_pagination_and_understoo
         assert by_quote["serendipity"]["understood"] is True
         assert by_quote["Ephemeral"]["understood"] is False
         assert by_quote["ubiquitous"]["understood"] is None
+
+
+def test_resurface_cadence_counts_available_items_and_keeps_manual_choice():
+    with TestClient(create_app()) as c:
+        url = "/api/collections/resurface"
+        store = c.app.state.store
+        for n in range(1, 16):
+            doc = c.post("/api/documents", json={"title": str(n), "text": f"Hello world {n}."}).json()
+            c.post("/api/collections", json={
+                "doc_id": doc["id"], "kind": "word", "anchor": _anchor(doc, 0, 0, 5),
+            }).raise_for_status()
+            if n not in (1, 4, 5, 14, 15):
+                continue
+            interval = {1: 7, 4: 7, 5: 3, 14: 3, 15: 1}[n]
+            pick = c.get(url).json()
+            assert pick["interval_days"] == interval
+            assert pick["item"] == c.get(url).json()["item"]
+            if n == 1:
+                assert c.post(url, json={"action": "next"}).json()["item"] is None
+                assert c.get(url).json()["item"] == pick["item"]
+            for elapsed in (interval - 1, interval):
+                day = (date.today() - timedelta(days=elapsed)).isoformat()
+                store.execute("UPDATE wr_collection_resurface SET day=?", (day,))
+                store.execute("UPDATE wr_collection_seen SET last_day=? WHERE item_id=?", (day, pick["item"]["id"]))
+                result = c.get(url).json()
+                assert (result["item"] is not None) == (elapsed in (0, interval))
+        assert not c.post(url, json={"action": "hide"}).json()["enabled"]
+        shown = c.post(url, json={"action": "show"}).json()
+        other = c.post(url, json={"action": "next"}).json()
+        assert other["item"] != shown["item"]
+        assert c.get(url).json()["item"] == other["item"]
+        assert c.post(url, json={"action": "snooze"}).json()["interval_days"] == 3

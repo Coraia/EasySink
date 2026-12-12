@@ -88,8 +88,11 @@ function renderResurfaceHtml(resurface, error = null) {
     <section class="now-resurface" aria-label="再次遇见">
       <div class="now-resurface-head">
         <span>再次遇见</span>
-        <small>每天重温一条收藏</small>
-        <a href="#/notes" class="study-muted">查看批注</a>
+        <small>${resurface.interval_days > 1 ? `每 ${e(resurface.interval_days)} 天` : "每天"}重温一条收藏</small>
+        <button class="text-button" data-resurface-next>换一条</button>
+        ${item.kind === "word"
+          ? '<a href="#/vocabulary" class="study-muted">查看词汇</a>'
+          : '<a href="#/notes" class="study-muted">查看批注</a>'}
       </div>
       <blockquote title="${e(item.quote)}">“${e(item.quote)}”</blockquote>
       ${source ? `<div class="now-resurface-source">— ${e(source)}</div>` : ""}
@@ -333,20 +336,39 @@ export async function renderStudyNow(ctx, scope) {
   const selectPreview = async (docId) => {
     const next = items.find((x) => String(x.doc_id) === String(docId));
     if (!next || next === selectedItem) return;
+    const switching = selectedItem && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     selectedItem = next;
-    shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>
-      <div class="now-meta-title">${e(next.title)}</div>
-      <p class="study-muted" role="status">正在打开正文…</p>`;
-    $$("[data-preview-doc]", shell.right).forEach((el) =>
-      el.classList.toggle("is-selected", el.dataset.previewDoc === String(docId)),
-    );
     previewController?.abort();
     previewController = new AbortController();
     const signal = previewController.signal;
+    const deadline = performance.now() + 500;
+    shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>
+      <div class="now-meta-title">${e(next.title)}</div>
+      <p class="study-muted" role="status">正在打开正文…</p>`;
+    $$("[data-preview-doc]", shell.right).forEach(el => {
+      const active = el.dataset.previewDoc === String(docId);
+      el.classList.toggle("is-selected", active);
+      el.setAttribute("aria-pressed", String(active));
+      if (active && switching) {
+        const lift = $(".mini-cover", el).animate([
+          { transform: "none" },
+          { transform: "perspective(320px) translateY(-3px) rotateY(-20deg)", filter: "drop-shadow(2px 4px 3px #0003)" },
+          { transform: "none" },
+        ], { duration: 380, easing: "ease-in-out" });
+        signal.addEventListener("abort", () => lift.cancel(), { once: true });
+      }
+    });
     try {
       const excerpt = await loadExcerpt(next, signal);
       if (signal.aborted || scope.signal.aborted) return;
       shell.left.innerHTML = renderExcerptHtml(next, excerpt);
+      const remaining = deadline - performance.now();
+      if (switching && remaining > 0) {
+        const fade = $(".now-excerpt-body", shell.left).animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: Math.min(180, remaining), easing: "ease-out",
+        });
+        signal.addEventListener("abort", () => fade.cancel(), { once: true });
+      }
     } catch (err) {
       if (err?.name === "AbortError" || signal.aborted || scope.signal.aborted) return;
       shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>${errorBox(err)}`;
@@ -354,6 +376,20 @@ export async function renderStudyNow(ctx, scope) {
   };
 
   scope.on(shell.book, "click", (ev) => {
+    const next = ev.target.closest("[data-resurface-next]");
+    if (next) {
+      void busy(next, async () => {
+        const value = await api("/collections/resurface", {
+          method: "POST", body: { action: "next" }, signal: scope.signal,
+        });
+        if (scope.signal.aborted) return;
+        if (value.item) next.closest(".now-resurface").outerHTML = renderResurfaceHtml(value);
+        else toast(value.reason);
+      }).catch(err => {
+        if (!scope.signal.aborted) toast(err.message, { error: true });
+      });
+      return;
+    }
     const openBtn = ev.target.closest("[data-open-doc]");
     if (openBtn) {
       if (ev.target.closest(".now-excerpt-body") && !window.getSelection().isCollapsed) return;

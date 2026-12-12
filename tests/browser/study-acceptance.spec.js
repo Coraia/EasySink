@@ -56,6 +56,36 @@ test("the fifth book peeks inside the list, not behind the daily collection", as
   await expect(page.locator(".now-row").last()).toBeInViewport({ ratio: 0.98 });
 });
 
+test("switching covers interrupts feedback and respects reduced motion", async ({ page }) => {
+  await page.route("**/api/progress/reading-now*", route => route.fulfill({ json: {
+    items: [1, 2, 3].map(doc_id => ({ doc_id, title: `Book ${doc_id}` })),
+  }}));
+  await page.route("**/api/documents/*/progress/excerpt", route =>
+    route.fulfill({ json: { blocks: [{ text: route.request().url() }] } }));
+  await page.route("**/api/collections/resurface", route => route.fulfill({ json: {
+    enabled: true, interval_days: 7, item: { kind: "word", quote: route.request().method() },
+  }}));
+  await page.goto("/#/");
+  await expect(page.locator(".now-resurface")).toContainText("每 7 天");
+  await expect(page.locator(".now-resurface a")).toHaveAttribute("href", "#/vocabulary");
+  await page.getByText("换一条").click();
+  await expect(page.locator(".now-resurface")).toContainText("POST");
+  const rows = page.locator(".now-row");
+  const duration = await rows.evaluateAll(els => {
+    els[1].click();
+    const a = els[1].querySelector(".mini-cover").getAnimations()[0];
+    els[2].click();
+    return [a.playState, a.effect.getTiming().duration];
+  });
+  expect(duration).toEqual(["idle", 380]);
+  await expect(page.locator(".now-excerpt-body")).toContainText("/3/progress");
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await rows.first().click();
+  await expect(page.locator(".now-excerpt-body")).toContainText("/1/progress");
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+});
+
 test("desktop suppresses viewport swipes and browser menus, not scrolling or editing", async ({ page }) => {
   await page.addInitScript(() => { window.wiseReaderDesktop = { nativeTrackpad: true }; });
   await page.goto("/#/");
@@ -90,6 +120,7 @@ test("notes continue between spreads, not between facing pages", async ({ page }
     id, doc_id: 7, book_id: 5, book_title: book, title: chapter, quote: "agapae", body: snippet,
   })) }));
   await page.goto("/#/notes");
+  await page.locator('[data-notes-book="book:5"]').click();
   await expect(page.locator(".notes-book-head")).toHaveCount(2);
   expect(await page.locator(".notes-book-cont").count()).toBe(0);
   await page.locator('[data-notes-page="next"]').click();
@@ -121,6 +152,7 @@ test("a note on the last PDF page targets its exact occurrence even during reflo
   expect(note.ok()).toBeTruthy();
   await page.goto("/#/notes");
   for (const width of [1440, 1000]) {
+    await page.locator("[data-notes-book]", { hasText: "Last survey" }).click();
     await page.locator(".notes-entry", { hasText: "Last survey" }).locator("[data-jump-uid]").click();
     await page.waitForSelector("#article [data-block]");
     await page.setViewportSize({ width, height: 1000 });
@@ -158,6 +190,7 @@ test("a late note opens its source and repeated reader returns leave a usable st
   expect(note.ok()).toBeTruthy();
   await page.goto("/#/notes");
   for (let i = 0; i < 2; i++) {
+    await page.locator(`[data-notes-book="doc:${doc.id}"]`).click();
     await page.locator(".notes-entry", { hasText: "Late note" }).locator("[data-jump-uid]").click();
     if (i === 1) {
       await page.waitForFunction(id => document.querySelector("#article") && !localStorage.getItem(`wr2:jump:${id}`), doc.id);
@@ -168,8 +201,75 @@ test("a late note opens its source and repeated reader returns leave a usable st
     await home(page);
     await expect(page.locator(".now-list")).toBeVisible();
     await page.locator('[data-study-tab="notes"]').click();
-    await expect(page.locator(".notes-entry").first()).toBeVisible();
+    await expect(page.locator(`[data-notes-book="doc:${doc.id}"]`)).toBeVisible();
   }
+});
+
+test("the shelf separates finished books, keeps archive and moves PDF progress to details", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const books = ["running", "partial"].map((state, i) => ({
+    id: i + 1, title: `Survey ${i}`, author: "A. Reader", source: "pdf", reading_state: "reading",
+    progress_percent: 33, chapters: [{ doc_id: i + 7 }],
+    pdf: { book_id: i + 1, reading_doc_id: i + 7, ready_pages: 2, page_count: 12, task: { state } },
+  }));
+  await page.route("**/api/library/books", route => route.fulfill({ json: books }));
+  await page.route("**/api/pdf/books/*", route => route.fulfill({ json: books[0] }));
+  await page.route("**/api/documents", route => route.fulfill({ json: [
+    { id: 21, title: "Done", reading_state: "finished" },
+    { id: 22, title: "Stored", archived: true },
+    ...Array.from({ length: 24 }, (_, i) => ({ id: i + 23, title: `Unread ${i}`, reading_state: "unread" })),
+  ] }));
+  await page.goto("/#/library");
+  const first = page.locator('[data-card-key="pdf-1"]');
+  await expect(first).toContainText("12 页");
+  await expect(first).toContainText("33%");
+  await expect(first.locator("[data-card-open]")).toHaveAttribute("href", "#/read/7");
+  await expect(first.locator(".catalog-details")).toHaveText("详情");
+  await expect(page.locator('[data-card-key="pdf-2"]')).toContainText("处理异常");
+  await expect(page.locator(".pdf-import-progress")).toHaveCount(0);
+  await first.locator(".catalog-details").click();
+  await expect(page.locator(".pdf-preparation .pdf-import-progress")).toBeVisible();
+  await page.getByRole("link", { name: "← 书架" }).click();
+  await expect(page.locator("[data-catalog-part=finished]")).toHaveCount(0);
+  await page.locator("[data-cat-filter=archived]").click();
+  await expect(page.locator(".catalog-entry")).toContainText("Stored");
+  await page.locator(".catalog-footer [data-cat-filter=all]").click();
+  const seen = [];
+  while (await page.locator("[data-cat-page=next]").isEnabled()) {
+    seen.push(...await page.locator(".study-page-right .catalog-entry-title").allTextContents());
+    await page.locator("[data-cat-page=next]").click();
+  }
+  expect(new Set(seen).size).toBe(24);
+  await expect(page.locator(".catalog-entry")).toContainText("Done");
+});
+
+test("book summaries and the alphabet include collections beyond the first 200", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/bookmarks", route => route.fulfill({ json: [] }));
+  await page.route("**/api/notes", route => route.fulfill({ json: [] }));
+  await page.route("**/api/collections?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get("offset"));
+    const items = Array.from({ length: 201 }, (_, id) => ({
+      id, kind: params.get("kind"), doc_id: id === 200 ? 2 : 1,
+      title: id === 200 ? "Alpha" : "Zulu", quote: id === 200 ? "apple" : "zebra",
+      created_at: id === 200 ? "2026-01-01" : "2026-01-02",
+    }));
+    return route.fulfill({ json: { items: items.slice(offset, offset + 200), total: items.length } });
+  });
+  await page.goto("/#/notes");
+  const summaries = page.locator(".notes-summary");
+  await expect(summaries.first()).toContainText("Zulu");
+  await expect(summaries.first()).toContainText("共 200 条");
+  await expect(page.locator(".notes-rail-count")).toContainText("201 条");
+  await page.locator("[data-notes-sort=title]").click();
+  await expect(summaries.first()).toContainText("Alpha");
+  await page.locator("[data-notes-sort=count]").click();
+  await expect(summaries.first()).toContainText("Zulu");
+  await page.goto("/#/vocabulary");
+  await expect(page.locator(".vocab-word").first()).toHaveText("apple");
+  await page.locator("[data-vocab-az=A]").click();
+  await expect(page.locator(".vocab-word")).toHaveText("apple");
 });
 
 test("a slow opening excerpt does not block returning to the study or switching tabs", async ({ page, request }) => {

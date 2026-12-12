@@ -3,10 +3,10 @@ import { createPageTurner, liftSpread, turnDirection } from "./study-page-turn.j
 
 export const STUDY_TABS = [
   { id: "now", label: "此刻", href: "#/" },
-  { id: "catalog", label: "目录", href: "#/library" },
+  { id: "catalog", label: "书架", href: "#/library" },
   { id: "notes", label: "批注", href: "#/notes" },
   { id: "vocabulary", label: "词汇", href: "#/vocabulary" },
-  { id: "records", label: "书目", href: "#/records" },
+  { id: "records", label: "记录", href: "#/records" },
 ];
 
 export const CHILDREN_TAB = {

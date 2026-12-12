@@ -445,18 +445,36 @@ export async function fetchCatalog(ctx, { signal } = {}) {
   };
 }
 
-/**
- * Fetch saved vocabulary words for A4.
- * Honors additive #185 fields (understood, week_new_count) without fabricating them on old backends.
- */
-export async function fetchVocabularyWords({ limit = 200, offset = 0, q = "", signal } = {}) {
-  const params = new URLSearchParams({
-    kind: "word",
-    limit: String(limit),
-    offset: String(offset),
-  });
+export async function fetchStudyCollections(kind, { signal, q = "" }) {
+  const items = [];
+  let total;
+  const params = new URLSearchParams({ kind, limit: "200" });
   if (q) params.set("q", q);
-  const data = await api(`/collections?${params}`, { signal });
+  while (true) {
+    params.set("offset", String(items.length));
+    const page = await api(`/collections?${params}`, { signal });
+    total ??= page.total ?? page.items.length;
+    if ((page.total != null && total !== page.total) || (!page.items.length && items.length < total)) {
+      throw new Error("收藏列表已变化，请刷新重试");
+    }
+    items.push(...page.items);
+    if (items.length >= total) return { ...page, items, total };
+  }
+}
+
+export async function jumpToCollection(ctx, recordId, signal) {
+  const source = await api(`/collections/${encodeURIComponent(recordId)}/source`, { signal });
+  if (signal.aborted) return;
+  if (!source.available) throw new Error(source.reason || "无法可靠定位原文");
+  ctx.jump(source.doc_id, source.anchor);
+}
+
+export async function fetchVocabularyWords({ all = false, limit = 200, offset = 0, q = "", signal } = {}) {
+  const params = new URLSearchParams({ kind: "word", limit: String(limit), offset: String(offset) });
+  if (q) params.set("q", q);
+  const data = all
+    ? await fetchStudyCollections("word", { signal, q })
+    : await api(`/collections?${params}`, { signal });
   const items = Array.isArray(data?.items) ? data.items : [];
   const total = Number(data?.total ?? items.length);
   const weekNewCountAvailable = typeof data?.week_new_count === "number";

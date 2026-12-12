@@ -1,5 +1,5 @@
-import { $, $$, e, toast } from "./core.js";
-import { fetchVocabularyWords, libraryIsEmpty, updateWordFeedback } from "./study-api.js";
+import { e, toast } from "./core.js";
+import { fetchVocabularyWords, jumpToCollection, libraryIsEmpty, updateWordFeedback } from "./study-api.js";
 import {
   collectionSource,
   contextText,
@@ -25,7 +25,7 @@ function primaryMeaning(item) {
       text: expText,
     };
   }
-  return null;
+  return item.dictionary_meaning ? { label: "本地词典", text: item.dictionary_meaning } : null;
 }
 
 // The saved context spans whole paragraphs; the glossary quotes only the
@@ -57,10 +57,10 @@ export async function renderStudyVocabulary(ctx, scope) {
     return;
   }
 
-  const data = await fetchVocabularyWords({ limit: 200, signal: scope.signal });
+  const data = await fetchVocabularyWords({ all: true, signal: scope.signal });
   if (scope.signal.aborted) return;
 
-  const items = data.items;
+  const items = data.items.sort((a, b) => a.quote.localeCompare(b.quote, "en", { sensitivity: "base" }));
   if (!items.length && (await libraryIsEmpty({ signal: scope.signal }))) {
     renderEmptyShelfSpread(ctx, scope, {
       activeTab: "vocabulary",
@@ -71,6 +71,10 @@ export async function renderStudyVocabulary(ctx, scope) {
   }
   if (scope.signal.aborted) return;
   let letter = "";
+  let pendingOnly = false;
+  let review = null;
+  const canMark = item => data.understoodAvailable && item.doc_id && item.anchor;
+  const pending = () => items.filter(item => canMark(item) && item.understood !== true);
   let pageIndex = 0;
   const PER_SPREAD = 12;
 
@@ -86,7 +90,7 @@ export async function renderStudyVocabulary(ctx, scope) {
     const source = collectionSource(item);
 
     let masteryHtml;
-    if (data.understoodAvailable) {
+    if (canMark(item)) {
       const understood = item.understood === true;
       // No prior feedback is not a mastery conclusion: only an explicit false is 待巩固.
       const masteryLabel = understood
@@ -94,7 +98,11 @@ export async function renderStudyVocabulary(ctx, scope) {
         : item.understood === false
           ? "○ 待巩固"
           : "○ 未反馈";
-      masteryHtml = `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}">${masteryLabel}</button>`;
+      masteryHtml = review
+        ? `<span class="study-muted">${masteryLabel}</span>`
+        : `<button type="button" class="vocab-mastery-btn${understood ? " is-understood" : ""}" data-toggle-word="${e(item.id)}" aria-pressed="${understood}" title="${understood ? "标记待巩固" : "标记已掌握"}">${masteryLabel}</button>`;
+    } else if (data.understoodAvailable) {
+      masteryHtml = '<span class="study-muted">仅保留快照</span>';
     } else {
       masteryHtml = '<span class="vocab-mastery-unavailable" data-mastery-degraded>待后端升级</span>';
     }
@@ -103,6 +111,7 @@ export async function renderStudyVocabulary(ctx, scope) {
       <article class="vocab-entry" data-word-id="${e(item.id)}">
         <div class="vocab-entry-head">
           <h3 class="vocab-word">${e(item.quote)}</h3>
+          ${item.phonetic ? `<span class="vocab-phonetic">/${e(item.phonetic.replace(/^[\[/]|[\]/]$/g, ""))}/</span>` : ""}
           ${masteryHtml}
         </div>
         ${
@@ -116,11 +125,29 @@ export async function renderStudyVocabulary(ctx, scope) {
   };
 
   const draw = () => {
+    if (review) {
+      const current = review[0];
+      shell.left.innerHTML = `<div class="study-page-kicker">词汇复习</div>
+        <div class="vocab-review">${current ? renderWordEntry(current) : "本轮复习结束。"}</div>`;
+      shell.right.innerHTML = `<div class="vocab-head">
+          <button class="text-button" data-review-end>← 返回词汇表</button>
+          <span>待复习 ${pending().length}</span>
+        </div>
+        ${current ? `<div class="vocab-review-actions">
+          <p>本轮还剩 ${review.length} 条，按当前例句标记。</p>
+          <button data-feedback="true">已掌握</button>
+          <button data-feedback="false">待巩固</button>
+          <button class="text-button" data-skip>跳过</button>
+        </div>` : ""}`;
+      return;
+    }
+    const queue = pending();
+    const list = pendingOnly ? queue : items;
     const filtered = letter
-      ? items.filter((item) =>
+      ? list.filter((item) =>
           String(item.quote || "").trim().charAt(0).toUpperCase() === letter,
         )
-      : items;
+      : list;
     const totalPages = Math.max(1, Math.ceil(filtered.length / PER_SPREAD));
     pageIndex = Math.min(pageIndex, totalPages - 1);
     const pageItems = filtered.slice(pageIndex * PER_SPREAD, (pageIndex + 1) * PER_SPREAD);
@@ -143,13 +170,16 @@ export async function renderStudyVocabulary(ctx, scope) {
         ${
           leftItems.length
             ? leftItems.map(renderWordEntry).join("")
-            : `<p class="study-muted">${letter ? `暂无以 ${e(letter)} 开头的收藏词汇。` : "阅读时在词卡中点击「收藏词语」，会整理在这里。"}</p>`
+            : `<p class="study-muted">${letter ? `暂无以 ${e(letter)} 开头的收藏词汇。` : pendingOnly ? "暂无待复习词汇。" : "阅读时在词卡中点击「收藏词语」，会整理在这里。"}</p>`
         }
       </div>`;
 
     shell.right.innerHTML = `
       <div class="vocab-head">
         <span class="vocab-head-counts">${letter ? `筛选：${e(letter)}` : ""}</span>
+        ${data.understoodAvailable ? `
+          <button class="text-button" data-pending aria-pressed="${pendingOnly}">${pendingOnly ? "返回全部 · " : ""}待复习 ${queue.length}</button>
+          <button data-review-start ${queue.length ? "" : "disabled"}>开始复习</button>` : ""}
       </div>
       <div class="vocab-right-grid">
         <div class="vocab-col">
@@ -171,6 +201,28 @@ export async function renderStudyVocabulary(ctx, scope) {
   draw();
 
   scope.on(shell.book, "click", async (ev) => {
+    if (ev.target.closest("[data-pending]")) {
+      pendingOnly = !pendingOnly;
+      pageIndex = 0;
+      letter = "";
+      draw();
+      return;
+    }
+    if (ev.target.closest("[data-review-start]")) {
+      review = pending();
+      draw();
+      return;
+    }
+    if (ev.target.closest("[data-review-end]")) {
+      review = null;
+      draw();
+      return;
+    }
+    if (ev.target.closest("[data-skip]")) {
+      review.shift();
+      draw();
+      return;
+    }
     const azBtn = ev.target.closest("[data-vocab-az]");
     if (azBtn) {
       letter = letter === azBtn.dataset.vocabAz ? "" : azBtn.dataset.vocabAz;
@@ -187,26 +239,28 @@ export async function renderStudyVocabulary(ctx, scope) {
     }
     const jumpBtn = ev.target.closest("[data-jump-word]");
     if (jumpBtn) {
-      const item = items.find((x) => String(x.id) === jumpBtn.dataset.jumpWord);
-      if (item && item.doc_id) ctx.jump(item.doc_id, item.anchor);
+      try {
+        await jumpToCollection(ctx, jumpBtn.dataset.jumpWord, scope.signal);
+      } catch (err) {
+        if (!scope.signal.aborted) toast(err.message, { error: true });
+      }
       return;
     }
-    const toggleBtn = ev.target.closest("[data-toggle-word]");
+    const toggleBtn = ev.target.closest("[data-toggle-word], [data-feedback]");
     if (toggleBtn && !toggleBtn.disabled) {
-      const item = items.find((x) => String(x.id) === toggleBtn.dataset.toggleWord);
-      if (!item || !item.doc_id || !item.anchor) return;
-      const nextValue = !(item.understood === true);
-      toggleBtn.disabled = true;
+      const item = review ? review[0] : items.find(x => String(x.id) === toggleBtn.dataset.toggleWord);
+      const nextValue = review ? toggleBtn.dataset.feedback === "true" : item.understood !== true;
+      shell.book.inert = true;
       try {
         await updateWordFeedback(item.doc_id, item.anchor, nextValue);
         if (scope.signal.aborted) return;
         item.understood = nextValue;
+        review?.shift();
         draw();
       } catch (err) {
-        if (!scope.signal.aborted) {
-          toast(err.message, { error: true });
-          toggleBtn.disabled = false;
-        }
+        if (!scope.signal.aborted) toast(err.message, { error: true });
+      } finally {
+        shell.book.inert = false;
       }
     }
   });

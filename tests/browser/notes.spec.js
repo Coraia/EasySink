@@ -292,6 +292,7 @@ test("notes on re-projected merged PDF blocks jump to converted reading text ins
   expect(created.ok()).toBeTruthy();
 
   await page.goto("/#/notes");
+  await page.locator("[data-notes-book]", { hasText: "Re-projected merged block note" }).click();
   const item = page.getByRole("article").filter({
     hasText: "Re-projected merged block note",
   });

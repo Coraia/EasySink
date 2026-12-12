@@ -223,6 +223,7 @@ test("progress saves a stable location; release seeks and return restores it; ro
   const marks = await (
     await request.get("/api/bookmarks?doc_id=" + d.id)
   ).json();
+  await page.locator(`[data-notes-book="doc:${d.id}"]`).click();
   await page.locator(`[data-bm="${marks[0].id}"]`).click();
   await expect(page.locator(".bookmark-marker")).toBeVisible();
 });

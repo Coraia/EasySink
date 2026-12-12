@@ -491,6 +491,7 @@ test("late-page note and bookmark keep source offsets after density, font, viewp
   await page.reload();
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   await page.goto("/#/bookmarks");
+  await page.locator(`[data-notes-book="doc:${d.id}"]`).click();
   await page.locator(`[data-bm="${marks[0].id}"]`).click();
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
   const fragment = await page

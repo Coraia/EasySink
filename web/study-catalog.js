@@ -1,7 +1,7 @@
-import { $, $$, e, local } from "./core.js";
+import { $, e, local } from "./core.js";
 import { fetchCatalog, pdfReadingDocument } from "./study-api.js";
 import { mountStudyBook, renderEmptyShelfSpread } from "./study-book-shell.js";
-import { pdfImportProgress, watchPDFImport } from "./plugins/pdf-import-progress.js";
+import { watchPDFImport } from "./plugins/pdf-import-progress.js";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 
@@ -19,23 +19,13 @@ function itemHref(ctx, item) {
   return `#/read/${item.doc_id ?? item.id}`;
 }
 
-function itemSubLabel(item) {
-  if (item.author && item.author.trim()) return item.author.trim();
-  if (item.is_pdf || item.source === "pdf") return "PDF";
-  if (item.source === "epub") return "EPUB";
-  return "文章";
-}
-
-function pdfSubtitle(book) {
-  const pageCount = book.pdf?.page_count;
-  const chapters = (book.chapters || []).filter((c) => c.ready !== false && c.reading_ready !== false);
-  return [
-    Number.isInteger(pageCount) && pageCount > 0 ? `${pageCount} 原页` : "PDF",
-    chapters.length ? `${chapters.length} 个可读范围` : "准备中",
-    book.author,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function metadata(item) {
+  const pages = item.pdf?.page_count ?? item.page_count;
+  const author = item.author?.trim();
+  const details = item.details
+    ? `<a href="${e(item.details)}" class="catalog-details${item.attention ? " needs-attention" : ""}" aria-label="${e(item.title)} 处理详情">${item.attention ? "处理异常 · 详情" : "详情"}</a>`
+    : "";
+  return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}${pages > 0 ? `${pages} 页` : ""}${details}`;
 }
 
 function sortItems(list, sortMode) {
@@ -67,7 +57,9 @@ function columnsPerSpread() {
   return 1;
 }
 
-const ROWS_PER_COLUMN = 9;
+function rowsPerColumn() {
+  return Math.max(4, Math.min(9, Math.floor((window.innerHeight - 290) / 80)));
+}
 
 export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {}) {
   const { items: rawItems, archived } = await fetchCatalog(ctx, { signal: scope.signal });
@@ -75,58 +67,37 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
   if (!rawItems.length && !archived.length) {
     renderEmptyShelfSpread(ctx, scope, {
       activeTab: "catalog",
-      kicker: "目录",
+      kicker: "书架",
       detail: "放进来的书与文章会按在读、未读、读完分部排在这里。",
     });
     return;
   }
 
-  // Enrich items with href & PDF live-import metadata
-  const items = rawItems.map((item) => {
-    const href = itemHref(ctx, item);
-    if (item.is_pdf) {
-      const pid = item.pdf?.book_id ?? item.book_id ?? item.id;
-      const cardKey = `pdf-${pid}`;
-      const enriched = {
-        ...item,
-        href,
-        cardKey,
-        pdfSub: pdfSubtitle(item),
-        pdfAction: "打开阅读",
-        statusHTML: "",
-      };
-      watchPDFImport(item, scope, (next, state) => {
-        const remembered = ctx.enabled("progress") && local.get(`book-chapter:${item.book_id}`);
-        const reading = pdfReadingDocument(next, remembered);
-        enriched.pdf = next.pdf;
-        enriched.chapters = next.chapters;
-        enriched.pdfSub = pdfSubtitle(next);
-        enriched.href = reading.docId
-          ? `#/read/${reading.docId}`
-          : `#/pdf/${encodeURIComponent(pid)}`;
-        enriched.pdfAction = reading.continued
-          ? "继续阅读"
-          : reading.docId
-            ? "开始阅读"
-            : "查看准备状态";
-        enriched.statusHTML = pdfImportProgress(next, state);
-        const node = ctx.root.querySelector(`[data-card-key="${cardKey}"]`);
-        if (!node) return;
-        const openEl = node.querySelector("[data-card-open]");
-        if (openEl) openEl.href = enriched.href;
-        const subEl = node.querySelector("[data-card-subtitle]");
-        if (subEl) subEl.textContent = enriched.pdfSub;
-        const actEl = node.querySelector("[data-card-action]");
-        if (actEl) actEl.textContent = enriched.pdfAction;
-        const statusEl = node.querySelector("[data-card-status]");
-        if (statusEl && statusEl.innerHTML !== enriched.statusHTML) {
-          statusEl.innerHTML = enriched.statusHTML;
-        }
-      });
-      return enriched;
-    }
-    return { ...item, href };
+  const items = rawItems.map(item => {
+    const entry = { ...item, href: itemHref(ctx, item) };
+    if (!item.is_pdf) return entry;
+    const pid = item.pdf?.book_id ?? item.book_id ?? item.id;
+    entry.cardKey = `pdf-${pid}`;
+    entry.details = `#/pdf-status/${encodeURIComponent(pid)}`;
+    watchPDFImport(item, scope, (next, { stale }) => {
+      entry.pdf = next.pdf;
+      entry.chapters = next.chapters;
+      entry.href = itemHref(ctx, entry);
+      const task = next.pdf?.task || next.task;
+      entry.attention = stale || next.pdf?.bridge_error || task?.error ||
+        ["failed", "partial", "interrupted"].includes(task?.state) ||
+        task?.metrics?.conversion_metrics?.failed_pages > 0;
+      const node = ctx.root.querySelector(`[data-card-key="${entry.cardKey}"]`);
+      if (!node) return;
+      node.querySelector("[data-card-open]").href = entry.href;
+      node.querySelector("[data-card-subtitle]").innerHTML = metadata(entry);
+    });
+    return entry;
   });
+
+  const archive = archived.map(item => ({
+    ...item, href: `#/read/${item.id}`, reading_state: "archived",
+  }));
 
   const topSearch = $("#shelf-search");
   let filter = "all"; // all | reading | unread | finished | archived
@@ -138,10 +109,10 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
   const shell = mountStudyBook(ctx, {
     activeTab: "catalog",
     bookClass: "study-book-catalog",
-    ariaLabel: "目录",
+    ariaLabel: "书架",
   });
 
-  const buildRows = () => {
+  const buildParts = () => {
     const q = query.trim().toLowerCase();
     const matches = (item) => {
       if (q) {
@@ -155,81 +126,43 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       return true;
     };
 
-    if (filter === "archived") {
-      const list = sortItems(archived.filter(matches), sortMode);
-      const rows = [{ kind: "part", title: "归档", key: "archived" }];
-      list.forEach((item, idx) => {
-        rows.push({
-          kind: "entry",
-          num: idx + 1,
-          item: { ...item, item_type: "article", doc_id: item.id, href: `#/read/${item.id}`, reading_state: "archived" },
-        });
-      });
-      return rows;
-    }
-
     const parts = [
       { key: "reading", title: "第一部 · 在读" },
       { key: "unread", title: "第二部 · 未读" },
       { key: "finished", title: "第三部 · 读完" },
+      { key: "archived", title: "归档" },
     ];
-    const rows = [];
-    for (const part of parts) {
-      if (filter !== "all" && filter !== part.key) continue;
-      const partItems = sortItems(
-        items.filter((x) => x.reading_state === part.key && matches(x)),
-        sortMode,
-      );
-      if (!partItems.length) continue;
-      rows.push({ kind: "part", title: part.title, key: part.key });
-      // Each part is independently numbered starting from 1.
-      partItems.forEach((item, idx) => {
-        rows.push({ kind: "entry", num: idx + 1, item });
-      });
-    }
-    return rows;
+    return parts.map(part => {
+      const source = part.key === "archived" ? archive : items;
+      const selected = filter === "all" ? part.key !== "archived" : filter === part.key;
+      const entries = selected ? source.filter(x => x.reading_state === part.key && matches(x)) : [];
+      return { ...part, entries: sortItems(entries, sortMode) };
+    });
   };
 
-  const renderEntry = (row) => {
-    if (row.kind === "part") {
-      return `<div class="catalog-part-head" data-catalog-part="${e(row.key)}">${e(row.title)}</div>`;
-    }
-    const { num, item } = row;
+  const renderEntry = (item, num) => {
     let stateHtml = "";
     if (item.reading_state === "reading") {
       stateHtml = `<span class="catalog-entry-state">${Math.max(1, item.progress_percent || 0)}%</span>`;
     } else if (item.reading_state === "finished") {
       stateHtml = '<span class="catalog-entry-state is-done" aria-label="已读完">✓</span>';
     }
+    const title = `
+      <div class="catalog-entry-top">
+        <span class="catalog-entry-num">${num}.</span>
+        <span class="catalog-entry-line">
+          <span class="catalog-entry-title" title="${e(item.title)}">${e(item.title)}</span>
+          ${stateHtml ? '<span class="catalog-entry-dots" aria-hidden="true"></span>' : ""}
+          ${stateHtml}
+        </span>
+      </div>`;
+    const sub = `<div class="catalog-entry-sub" data-card-subtitle>${metadata(item)}</div>`;
+    const attrs = `class="catalog-entry" data-catalog-state="${e(item.reading_state)}"`;
     if (item.cardKey) {
-      return `
-        <article class="catalog-entry" data-card-key="${e(item.cardKey)}" data-catalog-state="${e(item.reading_state)}">
-          <a data-card-open href="${e(item.href)}">
-            <div class="catalog-entry-top">
-              <span class="catalog-entry-num">${num}.</span>
-              <span class="catalog-entry-line">
-                <span class="catalog-entry-title">${e(item.title)}</span>
-                <span class="catalog-entry-dots" aria-hidden="true"></span>
-                ${stateHtml}
-              </span>
-            </div>
-            <div class="catalog-entry-sub" data-card-subtitle>${e(item.pdfSub || itemSubLabel(item))}</div>
-            <div class="catalog-entry-pdf-meta"><span data-card-action>${e(item.pdfAction || "打开阅读")}</span><span data-card-status>${item.statusHTML || ""}</span></div>
-          </a>
-        </article>`;
+      return `<article ${attrs} data-card-key="${e(item.cardKey)}">
+        <a data-card-open href="${e(item.href)}">${title}</a>${sub}</article>`;
     }
-    return `
-      <a class="catalog-entry" href="${e(item.href)}" data-catalog-state="${e(item.reading_state)}">
-        <div class="catalog-entry-top">
-          <span class="catalog-entry-num">${num}.</span>
-          <span class="catalog-entry-line">
-            <span class="catalog-entry-title">${e(item.title)}</span>
-            <span class="catalog-entry-dots" aria-hidden="true"></span>
-            ${stateHtml}
-          </span>
-        </div>
-        <div class="catalog-entry-sub">${e(itemSubLabel(item))}</div>
-      </a>`;
+    return `<a ${attrs} href="${e(item.href)}">${title}${sub}</a>`;
   };
 
   const draw = () => {
@@ -241,44 +174,43 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
     };
 
     const cols = columnsPerSpread();
-    const rows = buildRows();
+    const rows = rowsPerColumn();
+    const capacity = rows * Math.max(1, cols / 2);
+    const parts = buildParts();
     const missingAuthors = sortMode === "author" &&
-      rows.some(row => row.kind === "entry" && !row.item.author?.trim());
-    const capacity = cols * ROWS_PER_COLUMN;
-    const totalPages = Math.max(1, Math.ceil(rows.length / capacity));
-    pageIndex = Math.min(pageIndex, totalPages - 1);
-    const pageRows = rows.slice(pageIndex * capacity, (pageIndex + 1) * capacity);
-
-    const buckets = Array.from({ length: cols }, () => []);
-    pageRows.forEach((row, idx) => {
-      const colIdx = Math.min(cols - 1, Math.floor(idx / ROWS_PER_COLUMN));
-      buckets[colIdx].push(row);
-    });
-    // A part heading never ends a column: it moves over to head its entries.
-    for (let i = 0; i < cols - 1; i++) {
-      if (buckets[i].at(-1)?.kind === "part") buckets[i + 1].unshift(buckets[i].pop());
+      parts.some(part => part.entries.some(item => !item.author?.trim()));
+    const spreads = [];
+    const [reading, unread, finished] = parts;
+    if (filter === "all") {
+      for (let i = 0; i < Math.max(reading.entries.length, unread.entries.length); i += capacity) {
+        spreads.push([[reading, i], [unread, i]]);
+      }
     }
-
-    const leftCols = cols === 4 ? buckets.slice(0, 2) : cols === 2 ? buckets.slice(0, 1) : buckets;
-    const rightCols = cols === 4 ? buckets.slice(2, 4) : cols === 2 ? buckets.slice(1, 2) : [];
-
-    const renderColumns = (colList) =>
-      colList
-        .map(
-          (col) =>
-            `<div class="catalog-col">${col.map(renderEntry).join("")}</div>`,
-        )
-        .join("");
-
-    const emptyMsg =
-      rows.length === 0
-        ? `<p class="study-muted">${query || letter ? "没有找到匹配的书目。" : "这里还没有书目。"}</p>`
-        : "";
+    const separate = filter === "all" ? finished : parts.find(part => part.key === filter);
+    for (let i = 0; i < separate.entries.length; i += capacity * 2) {
+      spreads.push([[separate, i], [separate, i + capacity]]);
+    }
+    const totalPages = Math.max(1, spreads.length);
+    pageIndex = Math.min(pageIndex, totalPages - 1);
+    const renderPage = (side) => {
+      if (!spreads.length) return side ? "" :
+        `<p class="study-muted">${query || letter ? "没有找到匹配的书目。" : "这里还没有书目。"}</p>`;
+      const [part, start] = spreads[pageIndex][side];
+      const entries = part.entries.slice(start, start + capacity);
+      if (!entries.length && start > 0) return "";
+      const columns = [];
+      for (let i = 0; i < entries.length; i += rows) {
+        const column = entries.slice(i, i + rows).map((item, j) => renderEntry(item, start + i + j + 1));
+        columns.push(`<div class="catalog-col">${column.join("")}</div>`);
+      }
+      return `<div class="catalog-part-head" data-catalog-part="${part.key}">${part.title}${start ? "（续）" : ""}</div>
+        <div class="catalog-cols" data-catalog-cols="${cols}">${columns.join("") || '<p class="study-muted">暂无书目</p>'}</div>`;
+    };
 
     shell.left.innerHTML = `
       <div class="catalog-head">
         <div class="catalog-head-left">
-          <h1 class="catalog-title">目录</h1>
+          <h1 class="catalog-title">书架</h1>
           <div class="catalog-filters" role="group" aria-label="按阅读状态筛选">
             <button type="button" class="catalog-filter-btn${filter === "all" ? " is-active" : ""}" data-cat-filter="all">全部 ${counts.all}</button>
             <span>·</span>
@@ -294,15 +226,13 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
         <nav class="catalog-az" aria-label="字母索引">
           ${ALPHABET.map((ch) => `<button type="button" class="${letter === ch ? "is-active" : ""}" data-az="${ch}">${ch}</button>`).join("")}
         </nav>
-        <div class="catalog-cols" data-catalog-cols="${cols}">
-          ${emptyMsg || renderColumns(leftCols)}
-        </div>
+        <div class="catalog-section">${renderPage(0)}</div>
       </div>
       <div class="catalog-footer">
         ${
           archived.length > 0
             ? filter === "archived"
-              ? '<button type="button" class="text-button" data-cat-filter="all">← 返回目录</button>'
+              ? '<button type="button" class="text-button" data-cat-filter="all">← 返回书架</button>'
               : `<button type="button" class="text-button" data-cat-filter="archived">归档 ${archived.length} 本 →</button>`
             : "<span></span>"
         }
@@ -318,13 +248,11 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
             <span>/</span>
             <button type="button" class="catalog-sort-btn${sortMode === "author" ? " is-active" : ""}" data-cat-sort="author">作者</button>
           </div>
-          <input type="search" class="catalog-search" id="catalog-search" placeholder="检索目录…" aria-label="检索目录" value="${e(query)}">
+          <input type="search" class="catalog-search" id="catalog-search" placeholder="检索书架…" aria-label="检索书架" value="${e(query)}">
         </div>
         ${missingAuthors ? '<small class="study-muted" role="status">缺少作者的书目排在本组末尾，按书名排序。</small>' : ""}
       </div>
-      <div class="catalog-cols" data-catalog-cols="${cols}">
-        ${renderColumns(rightCols)}
-      </div>
+      <div class="catalog-section">${renderPage(1)}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">
           ${totalPages > 1 ? `<button type="button" data-cat-page="prev" ${pageIndex <= 0 ? "disabled" : ""}>上一页</button>` : ""}
@@ -397,11 +325,12 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
     });
   }
 
-  let lastCols = columnsPerSpread();
+  const layout = () => `${columnsPerSpread()}:${rowsPerColumn()}`;
+  let lastLayout = layout();
   scope.on(window, "resize", () => {
-    const nextCols = columnsPerSpread();
-    if (nextCols !== lastCols) {
-      lastCols = nextCols;
+    const nextLayout = layout();
+    if (nextLayout !== lastLayout) {
+      lastLayout = nextLayout;
       pageIndex = 0;
       draw();
     }

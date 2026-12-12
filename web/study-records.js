@@ -6,7 +6,7 @@ import {
   renderPluginDisabledSpread,
 } from "./study-book-shell.js";
 
-const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
+const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 
 function formatDuration(seconds) {
   const totalMins = Math.floor(Math.max(0, Number(seconds || 0)) / 60);
@@ -20,7 +20,7 @@ export async function renderStudyRecords(ctx, scope) {
   if (!ctx.enabled("stats")) {
     renderPluginDisabledSpread(ctx, {
       activeTab: "records",
-      kicker: "书目",
+      kicker: "记录",
       heading: "阅读统计已关闭",
       detail: "开启阅读统计后，此处将展示本周阅读节奏与用时最长的书目。",
     });
@@ -48,7 +48,7 @@ export async function renderStudyRecords(ctx, scope) {
         </div>`;
     } else {
       const summary = res.data;
-      const topBooks = Array.isArray(summary.top_books) ? summary.top_books : [];
+      const topBooks = (summary.top_books || []).filter(book => book.seconds >= 60);
       if (
         !summary.period_seconds &&
         !topBooks.length &&
@@ -62,17 +62,21 @@ export async function renderStudyRecords(ctx, scope) {
         return;
       }
       if (scope.signal.aborted) return;
-      const daily = summary.daily || [];
+      // The API returns seven local calendar dates through today, not a calendar week.
+      const today = summary.daily.at(-1);
+      const weekday = today?.weekday ?? new Date(today?.date).getUTCDay();
+      const daily = summary.daily.slice(-(weekday || 7));
+      const weekSeconds = daily.reduce((sum, d) => sum + d.seconds, 0);
       const maxSec = Math.max(60, ...daily.map((d) => Number(d.seconds || 0)));
-      const barsHtml = daily
-        .map((d) => {
-          const sec = Number(d.seconds || 0);
+      const barsHtml = WEEKDAY_LABELS
+        .map((label, i) => {
+          const d = daily[i];
+          const sec = d?.seconds || 0;
           const pct = sec > 0 ? Math.max(8, Math.round((sec / maxSec) * 100)) : 2;
-          const label = WEEKDAY_LABELS[d.weekday] ?? "";
           return `
-            <div class="records-bar-col" title="${e(d.date)} · ${formatDuration(sec)}">
+            <div class="records-bar-col" title="${d ? `${e(d.date)} · ${formatDuration(sec)}` : "尚未到来"}">
               <div class="records-bar-track">
-                <div class="records-bar-fill" style="height:${pct}%"></div>
+                ${d ? `<div class="records-bar-fill" style="height:${pct}%"></div>` : ""}
               </div>
               <span class="records-bar-label">${e(label)}</span>
             </div>`;
@@ -98,8 +102,8 @@ export async function renderStudyRecords(ctx, scope) {
 
       leftHtml = `
         <div class="study-page-kicker">阅读记录</div>
-        <div class="records-total" data-records-period>本周 ${e(formatDuration(summary.period_seconds))}</div>
-        <div class="records-bars" aria-label="近七日阅读柱图">${barsHtml}</div>
+        <div class="records-total" data-records-period>本周 ${e(formatDuration(weekSeconds))}</div>
+        <div class="records-bars" aria-label="本周阅读柱图">${barsHtml}</div>
         <h2 class="records-top-title">用时最长</h2>
         <div class="records-top-list">${topHtml}</div>`;
     }
@@ -125,7 +129,7 @@ export async function renderStudyRecords(ctx, scope) {
     bookClass: "study-book-records",
     leftHtml,
     rightHtml,
-    ariaLabel: "书目",
+    ariaLabel: "记录",
   });
 
   if (retryNeeded) {
