@@ -43,10 +43,13 @@ function sortItems(list, sortMode) {
   if (sortMode === "title") {
     arr.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "en"));
   } else if (sortMode === "author") {
-    arr.sort((a, b) =>
-      String(itemSubLabel(a)).localeCompare(String(itemSubLabel(b)), "en") ||
-      String(a.title || "").localeCompare(String(b.title || ""), "en"),
-    );
+    arr.sort((a, b) => {
+      const left = a.author?.trim() || "";
+      const right = b.author?.trim() || "";
+      return Number(!left) - Number(!right) ||
+        left.localeCompare(right, "en") ||
+        a.title.localeCompare(b.title, "en");
+    });
   } else {
     arr.sort((a, b) =>
       String(b.last_read_at || b.created_at || "").localeCompare(
@@ -239,6 +242,8 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
 
     const cols = columnsPerSpread();
     const rows = buildRows();
+    const missingAuthors = sortMode === "author" &&
+      rows.some(row => row.kind === "entry" && !row.item.author?.trim());
     const capacity = cols * ROWS_PER_COLUMN;
     const totalPages = Math.max(1, Math.ceil(rows.length / capacity));
     pageIndex = Math.min(pageIndex, totalPages - 1);
@@ -315,6 +320,7 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
           </div>
           <input type="search" class="catalog-search" id="catalog-search" placeholder="检索目录…" aria-label="检索目录" value="${e(query)}">
         </div>
+        ${missingAuthors ? '<small class="study-muted" role="status">缺少作者的书目排在本组末尾，按书名排序。</small>' : ""}
       </div>
       <div class="catalog-cols" data-catalog-cols="${cols}">
         ${renderColumns(rightCols)}

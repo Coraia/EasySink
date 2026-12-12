@@ -34,6 +34,7 @@ function countByGroup(entries) {
 
 // Under a book's heading the source only needs the chapter.
 function sourceWithinBook(entry) {
+  if (entry.sourceLabel === entry.bookTitle) return "";
   const prefix = `${entry.bookTitle} · `;
   return entry.sourceLabel.startsWith(prefix)
     ? entry.sourceLabel.slice(prefix.length)
@@ -145,40 +146,25 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     ariaLabel: "批注",
   });
 
-  const renderEntryHtml = (entry, idx) => {
+  const renderEntryHtml = (entry) => {
     const sourceAttr =
       entry.type === "bookmark"
         ? `data-bm="${e(entry.id)}"`
         : `data-jump-uid="${e(entry.uid)}"`;
-    const quoteBlock = entry.quote
-      ? `<div class="notes-quote-box">
-          <div>${e(entry.quote)}</div>
-          <div class="notes-quote-source">
-            <span>${e(sourceWithinBook(entry))}</span>
-            ${
-              entry.sourceAvailable
-                ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
-                : "<span>原文已移除</span>"
-            }
-          </div>
-        </div>`
-      : `<div class="notes-quote-box">
-          <div class="study-muted">随记</div>
-          <div class="notes-quote-source">
-            <span>${e(sourceWithinBook(entry))}</span>
-            ${
-              entry.sourceAvailable
-                ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
-                : ""
-            }
-          </div>
-        </div>`;
-
+    const short = entry.quote.length <= 24 && entry.body;
     const typeTag =
       entry.type === "excerpt" ? "摘录划线" : entry.type === "note" ? "笔记" : "书签";
     return `
-      <article class="notes-entry" data-entry-type="${e(entry.type)}" data-entry-uid="${e(entry.uid)}">
-        ${quoteBlock}
+      <article class="notes-entry${short ? " is-short" : ""}" data-entry-type="${e(entry.type)}" data-entry-uid="${e(entry.uid)}">
+        <div>
+          <div class="notes-quote-box">${entry.quote ? e(entry.quote) : '<span class="study-muted">随记</span>'}</div>
+          <div class="notes-quote-source">
+            <span>${e(sourceWithinBook(entry))}</span>
+            ${entry.sourceAvailable
+              ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
+              : "<span>原文已移除</span>"}
+          </div>
+        </div>
         <div class="notes-margin">
           <div>${entry.body ? e(entry.body) : `<span class="study-muted">${typeTag}</span>`}</div>
           <div class="notes-margin-foot">
@@ -189,7 +175,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       </article>`;
   };
 
-  const renderSectionsHtml = (entries, totals, continued = new Set()) => {
+  const renderSectionsHtml = (entries, totals, continued) => {
     if (!entries.length) {
       return '<p class="study-muted">阅读时选中原文划线、写下笔记或添加书签，会整理在这里。</p>';
     }
@@ -202,7 +188,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
             <h3>${e(g.bookTitle)}${continued.has(g.key) ? '<span class="notes-book-cont">（续）</span>' : ""}</h3>
             <span>共 ${totals.get(g.key)} 条</span>
           </div>
-          ${g.items.map((item, i) => renderEntryHtml(item, i)).join("")}
+          ${g.items.map(renderEntryHtml).join("")}
         </section>`,
       )
       .join("");
@@ -218,6 +204,9 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     const splitAt = Math.ceil(pageItems.length / 2);
     const leftItems = pageItems.slice(0, splitAt);
     const rightItems = pageItems.slice(splitAt);
+    const continued = new Set(filtered.slice(0, pageIndex * PER_SPREAD).map(groupKey));
+    const rightContinued = new Set(continued);
+    for (const item of leftItems) rightContinued.delete(groupKey(item));
 
     const filterButtons = [
       { id: "all", label: "全部", count: normalized.length, enabled: true },
@@ -243,7 +232,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       .filter((f) => f.enabled)
       .map(
         (f) =>
-          `<button type="button" class="notes-filter-btn${filter === f.id ? " is-active" : ""}" data-notes-filter="${f.id}"><span>${f.label}</span><span>${f.count}</span></button>`,
+          `<button type="button" class="notes-filter-btn${filter === f.id ? " is-active" : ""}" data-notes-filter="${f.id}"><span>${f.label}</span> <span>${f.count}</span></button>`,
       )
       .join("");
 
@@ -258,11 +247,11 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
             ${hasExcerpts ? '<button type="button" data-notes-manage>资料管理 ⋯</button>' : ""}
           </div>
         </aside>
-        <div id="notes-list">${renderSectionsHtml(leftItems, totals)}</div>
+        <div id="notes-list">${renderSectionsHtml(leftItems, totals, continued)}</div>
       </div>`;
 
     shell.right.innerHTML = `
-      <div class="notes-right-list">${rightItems.length ? renderSectionsHtml(rightItems, totals, new Set(leftItems.map(groupKey))) : ""}</div>
+      <div class="notes-right-list">${rightItems.length ? renderSectionsHtml(rightItems, totals, rightContinued) : ""}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">
           ${totalPages > 1 ? `<button type="button" data-notes-page="prev" ${pageIndex <= 0 ? "disabled" : ""}>上一页</button>` : ""}

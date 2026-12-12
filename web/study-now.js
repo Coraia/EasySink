@@ -9,6 +9,7 @@ import {
 } from "./study-api.js";
 import { mountStudyBook, navigateToReading } from "./study-book-shell.js";
 import { renderMiniCover } from "./mini-cover.js";
+import { sourceTitle } from "./collections-store.js";
 
 function renderPencilBlock(text, startOffset = null) {
   const s = String(text || "");
@@ -35,11 +36,10 @@ function renderPencilBlock(text, startOffset = null) {
 function renderExcerptHtml(item, excerpt) {
   const blocks = Array.isArray(excerpt?.blocks) ? excerpt.blocks : [];
   const resume = excerpt?.resume || null;
-  const subtitle = item.chapter_title
-    ? `${item.title} · ${item.chapter_title}`
-    : item.chapter_index != null
-      ? `${item.title} · Chapter ${item.chapter_index + 1}`
-      : item.title;
+  const subtitle = sourceTitle(
+    item.title,
+    item.chapter_title || (item.chapter_index != null ? `Chapter ${item.chapter_index + 1}` : ""),
+  );
 
   // Keep the resume paragraph on the page: the excerpt is clipped at the
   // bottom, so start at most two paragraphs before it.
@@ -83,16 +83,15 @@ function renderResurfaceHtml(resurface, error = null) {
   }
   if (!resurface?.enabled || !resurface?.item) return "";
   const item = resurface.item;
-  const source = [item.book_title, item.title]
-    .filter((v, i, arr) => v && arr.indexOf(v) === i)
-    .join(" · ");
+  const source = sourceTitle(item.book_title, item.title);
   return `
     <section class="now-resurface" aria-label="再次遇见">
       <div class="now-resurface-head">
         <span>再次遇见</span>
+        <small>每天重温一条收藏</small>
         <a href="#/notes" class="study-muted">查看批注</a>
       </div>
-      <blockquote>“${e(item.quote)}”</blockquote>
+      <blockquote title="${e(item.quote)}">“${e(item.quote)}”</blockquote>
       ${source ? `<div class="now-resurface-source">— ${e(source)}</div>` : ""}
     </section>`;
 }
@@ -196,10 +195,9 @@ async function loadResurface(signal) {
   }
 }
 
-function renderReadingRow(item, selectedDocId) {
-  const active = item.doc_id === selectedDocId;
+function renderReadingRow(item) {
   return `
-    <div class="now-row${active ? " is-selected" : ""}" data-preview-doc="${e(item.doc_id)}" role="button" tabindex="0">
+    <div class="now-row" data-preview-doc="${e(item.doc_id)}" role="button" tabindex="0">
       ${renderMiniCover(item)}
       <div class="now-row-info">
         <h3 class="now-row-title">${e(item.title)}</h3>
@@ -217,8 +215,6 @@ export async function renderStudyNow(ctx, scope) {
   const collectionsEnabled = ctx.enabled("collections");
 
   let items = [];
-  let resurface = null;
-  let resurfaceError = null;
   let allDocs = [];
   let isFallbackUnread = false;
 
@@ -263,22 +259,10 @@ export async function renderStudyNow(ctx, scope) {
       updated_at: logTime.get(d.id) || d.created_at || null,
     }));
     isFallbackUnread = true;
-    if (collectionsEnabled) {
-      const result = await loadResurface(scope.signal);
-      resurface = result.value;
-      resurfaceError = result.error;
-    }
   } else {
-    const [readingNowResult, resurfaceResult] = await Promise.all([
-      fetchReadingNow(ctx, { limit: 5, signal: scope.signal }),
-      collectionsEnabled
-        ? loadResurface(scope.signal)
-        : Promise.resolve({ value: null, error: null }),
-    ]);
+    const readingNowResult = await fetchReadingNow(ctx, { limit: 5, signal: scope.signal });
     if (scope.signal.aborted) return;
     items = readingNowResult.items;
-    resurface = resurfaceResult.value;
-    resurfaceError = resurfaceResult.error;
 
     if (!items.length) {
       const catalog = await fetchCatalog(ctx, { signal: scope.signal });
@@ -322,8 +306,7 @@ export async function renderStudyNow(ctx, scope) {
     }
   }
 
-  // Single state machine + single AbortController for preview switching
-  let selectedItem = items[0];
+  let selectedItem = null;
   let previewController = null;
   scope.cleanup(() => previewController?.abort());
 
@@ -334,37 +317,26 @@ export async function renderStudyNow(ctx, scope) {
     return fetchProgressExcerpt(item.doc_id, { signal });
   };
 
-  let initialExcerpt = null;
-  let initialExcerptError = null;
-  try {
-    initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
-    if (scope.signal.aborted) return;
-  } catch (err) {
-    if (scope.signal.aborted || err?.name === "AbortError") return;
-    initialExcerptError = err;
-  }
-
   const rightHtml = `
       <div class="study-page-kicker">在读</div>
       <div class="now-list" id="now-reading-list">
-        ${items.map((item) => renderReadingRow(item, selectedItem.doc_id)).join("")}
+        ${items.map(renderReadingRow).join("")}
       </div>
-      ${items.length === 1 ? '<p class="now-single-hint">从顶栏 ＋ 放入下一本书</p>' : ""}
-      ${renderResurfaceHtml(resurface, resurfaceError)}`;
+      ${items.length === 1 ? '<p class="now-single-hint">从顶栏 ＋ 放入下一本书</p>' : ""}`;
 
   const shell = mountStudyBook(ctx, {
     activeTab: "now",
-    leftHtml: initialExcerptError
-      ? `<div class="study-page-kicker">此刻</div>${errorBox(initialExcerptError)}`
-      : renderExcerptHtml(selectedItem, initialExcerpt),
     rightHtml,
     ariaLabel: "此刻",
   });
 
   const selectPreview = async (docId) => {
     const next = items.find((x) => String(x.doc_id) === String(docId));
-    if (!next || next.doc_id === selectedItem.doc_id) return;
+    if (!next || next === selectedItem) return;
     selectedItem = next;
+    shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>
+      <div class="now-meta-title">${e(next.title)}</div>
+      <p class="study-muted" role="status">正在打开正文…</p>`;
     $$("[data-preview-doc]", shell.right).forEach((el) =>
       el.classList.toggle("is-selected", el.dataset.previewDoc === String(docId)),
     );
@@ -384,6 +356,7 @@ export async function renderStudyNow(ctx, scope) {
   scope.on(shell.book, "click", (ev) => {
     const openBtn = ev.target.closest("[data-open-doc]");
     if (openBtn) {
+      if (ev.target.closest(".now-excerpt-body") && !window.getSelection().isCollapsed) return;
       ev.stopPropagation();
       navigateToReading(ctx, Number(openBtn.dataset.openDoc), null, scope);
       return;
@@ -408,4 +381,11 @@ export async function renderStudyNow(ctx, scope) {
       void selectPreview(row.dataset.previewDoc);
     }
   });
+
+  const showResurface = async () => {
+    if (!collectionsEnabled) return;
+    const { value, error } = await loadResurface(scope.signal);
+    if (!scope.signal.aborted) shell.right.insertAdjacentHTML("beforeend", renderResurfaceHtml(value, error));
+  };
+  await Promise.all([selectPreview(items[0].doc_id), showResurface()]);
 }

@@ -34,6 +34,9 @@ export function bookStyle(item) {
 export function renderMiniCover(item) {
   const style = bookStyle(item);
   const title = (item?.title || "").trim();
-  const shortTitle = title.length > 26 ? `${title.slice(0, 24)}…` : title;
-  return `<div class="mini-cover" style="--cloth-bg:${style.bg};--cloth-ink:${style.ink}" aria-hidden="true"><span class="mini-cover-spine"></span><span class="mini-cover-title">${e(shortTitle)}</span></div>`;
+  return `<div class="mini-cover" style="--cloth-bg:${style.bg};--cloth-ink:${style.ink}" aria-hidden="true">
+    <span class="mini-cover-spine"></span>
+    <span class="mini-cover-title">${e(title)}</span>
+    ${item.author ? `<small>${e(item.author)}</small>` : ""}
+  </div>`;
 }
