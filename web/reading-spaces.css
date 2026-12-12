@@ -76,34 +76,51 @@ body.children-space #app {
   margin-bottom: 14px;
 }
 
+/* The open picture book shares the study's hardcover board and page stack. */
 .cs-spread {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr);
   min-height: 440px;
-  background: var(--book-paper, var(--paper));
-  border: 1px solid var(--book-rule, var(--border));
-  border-radius: 12px;
-  overflow: hidden;
+  padding: 9px 12px 15px;
+  background: var(--book-board);
+  border: 1px solid var(--book-board-edge);
+  border-radius: 14px;
   cursor: pointer;
   box-shadow:
-    -3px 0 0 -1px var(--book-paper, var(--paper)),
-    -4px 0 0 -1px var(--book-rule, var(--border)),
-    3px 0 0 -1px var(--book-paper, var(--paper)),
-    4px 0 0 -1px var(--book-rule, var(--border)),
-    0 12px 32px rgba(32, 26, 18, 0.08);
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 24px 44px -22px rgba(40, 30, 18, 0.34),
+    0 4px 10px rgba(40, 30, 18, 0.07);
+}
+
+.cs-spread-left,
+.cs-spread-right {
+  background-color: var(--book-paper, var(--paper));
 }
 
 .cs-spread-left {
-  padding: 20px;
+  padding: 18px 22px 18px 18px;
   display: flex;
   align-items: stretch;
+  border-radius: 9px 2px 2px 9px;
+  background-image: linear-gradient(
+    to left,
+    var(--book-gutter) 0,
+    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
+    transparent 60px
+  );
+  box-shadow:
+    -1px 1px 0 var(--book-edge),
+    -2px 2px 0 var(--book-paper),
+    -3px 3px 0 var(--book-edge),
+    -4px 4px 0 var(--book-paper),
+    -5px 5px 0 var(--book-board-edge);
 }
 
 .cs-art {
   position: relative;
   flex: 1 1 auto;
   min-height: 360px;
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
   background: var(--book-paper-alt, #f2eee4);
 }
@@ -133,14 +150,16 @@ body.children-space #app {
 }
 
 .cs-spread-spine {
-  background: linear-gradient(
-    to right,
-    transparent 0%,
-    var(--book-gutter, rgba(45, 36, 24, 0.1)) 46%,
-    rgba(0, 0, 0, 0.06) 50%,
-    var(--book-gutter, rgba(45, 36, 24, 0.1)) 54%,
-    transparent 100%
-  );
+  position: relative;
+  z-index: 1;
+}
+
+.cs-spread-spine::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -0.5px;
+  width: 1px;
+  background: rgba(40, 30, 18, 0.1);
 }
 
 .cs-spread-right {
@@ -148,6 +167,19 @@ body.children-space #app {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  border-radius: 2px 9px 9px 2px;
+  background-image: linear-gradient(
+    to right,
+    var(--book-gutter) 0,
+    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
+    transparent 60px
+  );
+  box-shadow:
+    1px 1px 0 var(--book-edge),
+    2px 2px 0 var(--book-paper),
+    3px 3px 0 var(--book-edge),
+    4px 4px 0 var(--book-paper),
+    5px 5px 0 var(--book-board-edge);
 }
 
 .cs-story-excerpt {
@@ -196,10 +228,20 @@ body.children-space #app {
 }
 
 .cs-shelf-heading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   font-family: var(--study-serif, Georgia, serif);
-  font-size: 18px;
-  font-weight: 500;
-  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  margin: 0 0 16px;
+}
+
+.cs-shelf-heading::after {
+  content: "";
+  flex: 1 1 auto;
+  border-top: 1px solid var(--book-rule, var(--border));
 }
 
 .cs-books-row {
@@ -208,34 +250,40 @@ body.children-space #app {
   gap: 18px;
 }
 
+/* Picture books stand as hardcovers: a cloth spine strip and a cast shadow. */
 .cs-book-tile {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid var(--book-rule, var(--border));
-  background: var(--book-paper, var(--paper));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   text-align: left;
-  gap: 8px;
+  gap: 10px;
 }
 
 .cs-book-cover {
   position: relative;
-  height: 140px;
-  border-radius: 6px;
+  height: 170px;
+  border-radius: 3px 6px 6px 3px;
+  border-left: 8px solid #c77b55;
   background: var(--book-paper-alt, #f2eee4);
   overflow: hidden;
-  padding: 12px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  box-shadow:
+    inset 2px 0 4px rgba(0, 0, 0, 0.12),
+    2px 5px 12px rgba(40, 30, 18, 0.16);
 }
 
 .cs-book-cover-title {
   font-family: var(--study-serif, Georgia, serif);
   font-style: italic;
-  font-size: 14px;
+  font-size: 17px;
+  line-height: 1.3;
   color: var(--book-ink, var(--ink));
   z-index: 1;
 }
@@ -244,7 +292,7 @@ body.children-space #app {
   position: absolute;
   right: 8px;
   bottom: 4px;
-  height: 78px;
+  height: 92px;
   object-fit: contain;
 }
 
@@ -254,11 +302,16 @@ body.children-space #app {
   color: var(--book-ink, var(--ink));
 }
 
+/* An empty wooden cubby waiting for the next book. */
 .cs-empty-slot {
-  min-height: 180px;
-  border-radius: 10px;
-  border: 1px solid #d5bc96;
-  background: linear-gradient(180deg, #ecd8b8 0%, #e1c59c 100%);
+  min-height: 170px;
+  border-radius: 6px;
+  border: 9px solid #d7b98d;
+  border-top-width: 6px;
+  background: linear-gradient(180deg, #efdcbd 0%, #e5cba3 100%);
+  box-shadow:
+    inset 0 3px 7px rgba(80, 55, 20, 0.2),
+    2px 5px 12px rgba(40, 30, 18, 0.12);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -312,6 +365,12 @@ body.children-space #app {
   }
   .cs-spread-spine {
     display: none;
+  }
+  .cs-spread-left,
+  .cs-spread-right {
+    border-radius: 8px;
+    box-shadow: none;
+    background-image: none;
   }
   .cs-art {
     min-height: 240px;

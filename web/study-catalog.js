@@ -1,6 +1,6 @@
 import { $, $$, e, local } from "./core.js";
 import { fetchCatalog, pdfReadingDocument } from "./study-api.js";
-import { mountStudyBook } from "./study-book-shell.js";
+import { mountStudyBook, renderEmptyShelfSpread } from "./study-book-shell.js";
 import { pdfImportProgress, watchPDFImport } from "./plugins/pdf-import-progress.js";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -69,6 +69,14 @@ const ROWS_PER_COLUMN = 9;
 export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {}) {
   const { items: rawItems, archived } = await fetchCatalog(ctx, { signal: scope.signal });
   if (scope.signal.aborted) return;
+  if (!rawItems.length && !archived.length) {
+    renderEmptyShelfSpread(ctx, scope, {
+      activeTab: "catalog",
+      kicker: "目录",
+      detail: "放进来的书与文章会按在读、未读、读完分部排在这里。",
+    });
+    return;
+  }
 
   // Enrich items with href & PDF live-import metadata
   const items = rawItems.map((item) => {
@@ -196,9 +204,11 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
           <a data-card-open href="${e(item.href)}">
             <div class="catalog-entry-top">
               <span class="catalog-entry-num">${num}.</span>
-              <span class="catalog-entry-title">${e(item.title)}</span>
-              <span class="catalog-entry-dots" aria-hidden="true"></span>
-              ${stateHtml}
+              <span class="catalog-entry-line">
+                <span class="catalog-entry-title">${e(item.title)}</span>
+                <span class="catalog-entry-dots" aria-hidden="true"></span>
+                ${stateHtml}
+              </span>
             </div>
             <div class="catalog-entry-sub" data-card-subtitle>${e(item.pdfSub || itemSubLabel(item))}</div>
             <div class="catalog-entry-pdf-meta"><span data-card-action>${e(item.pdfAction || "打开阅读")}</span><span data-card-status>${item.statusHTML || ""}</span></div>
@@ -209,9 +219,11 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       <a class="catalog-entry" href="${e(item.href)}" data-catalog-state="${e(item.reading_state)}">
         <div class="catalog-entry-top">
           <span class="catalog-entry-num">${num}.</span>
-          <span class="catalog-entry-title">${e(item.title)}</span>
-          <span class="catalog-entry-dots" aria-hidden="true"></span>
-          ${stateHtml}
+          <span class="catalog-entry-line">
+            <span class="catalog-entry-title">${e(item.title)}</span>
+            <span class="catalog-entry-dots" aria-hidden="true"></span>
+            ${stateHtml}
+          </span>
         </div>
         <div class="catalog-entry-sub">${e(itemSubLabel(item))}</div>
       </a>`;
@@ -237,6 +249,10 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       const colIdx = Math.min(cols - 1, Math.floor(idx / ROWS_PER_COLUMN));
       buckets[colIdx].push(row);
     });
+    // A part heading never ends a column: it moves over to head its entries.
+    for (let i = 0; i < cols - 1; i++) {
+      if (buckets[i].at(-1)?.kind === "part") buckets[i + 1].unshift(buckets[i].pop());
+    }
 
     const leftCols = cols === 4 ? buckets.slice(0, 2) : cols === 2 ? buckets.slice(0, 1) : buckets;
     const rightCols = cols === 4 ? buckets.slice(2, 4) : cols === 2 ? buckets.slice(1, 2) : [];
@@ -361,9 +377,9 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
     }
     const pBtn = ev.target.closest("[data-cat-page]");
     if (pBtn) {
-      pageIndex += pBtn.dataset.catPage === "next" ? 1 : -1;
-      pageIndex = Math.max(0, pageIndex);
-      draw();
+      const step = pBtn.dataset.catPage === "next" ? 1 : -1;
+      pageIndex = Math.max(0, pageIndex + step);
+      shell.turn(step, draw);
     }
   });
 

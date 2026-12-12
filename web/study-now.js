@@ -41,14 +41,18 @@ function renderExcerptHtml(item, excerpt) {
       ? `${item.title} · Chapter ${item.chapter_index + 1}`
       : item.title;
 
-  const paragraphs = blocks.length
-    ? blocks
-        .slice(0, 4)
+  // Keep the resume paragraph on the page: the excerpt is clipped at the
+  // bottom, so start at most two paragraphs before it.
+  const resumeIdx = resume ? blocks.findIndex((b) => b.id === resume.block_id) : -1;
+  const first = Math.max(0, resumeIdx - 2);
+  const visible = blocks.slice(first, first + 4);
+  const paragraphs = visible.length
+    ? visible
         .map((b, idx) => {
           if (resume && b.id === resume.block_id) {
             return `<p>${renderPencilBlock(b.text, resume.start)}</p>`;
           }
-          if (!resume && idx === Math.min(blocks.length - 1, 2) && (item.scroll_ratio || 0) > 0) {
+          if (!resume && idx === Math.min(visible.length - 1, 2) && (item.scroll_ratio || 0) > 0) {
             return `<p>${renderPencilBlock(b.text, 0)}</p>`;
           }
           return `<p>${e(b.text)}</p>`;
@@ -96,18 +100,20 @@ function renderResurfaceHtml(resurface, error = null) {
 function renderEmptyFrontispiece(ctx, scope, docs) {
   mountStudyBook(ctx, {
     activeTab: "now",
-    emptyMode: true,
     bookClass: "study-book-empty",
     leftHtml: `
       <section class="welcome study-empty-left">
-        <div class="eyebrow">READ WITH UNDERSTANDING</div>
-        <h2>好的阅读体验，<br>是忘记自己在读英文。</h2>
-        <p class="study-empty-sample">Curiosity is a quiet form of <span>courage<span class="sample-gloss">勇气</span></span>.</p>
-        <p class="study-muted">英文在前，理解就在旁边。</p>
+        <div class="study-page-kicker">扉页</div>
+        <div class="study-empty-epigraph">
+          <h2>好的阅读体验，<br>是忘记自己在读英文。</h2>
+          <p class="study-empty-sample">Curiosity is a quiet form of <span class="sample-word">courage<span class="sample-gloss">勇气</span></span>.</p>
+          <p class="study-muted">英文在前，理解就在旁边。</p>
+        </div>
       </section>`,
     rightHtml: `
       <div class="study-empty-right">
-        <button type="button" class="primary" id="welcome-import">＋ 放进第一本书</button>
+        <p class="study-empty-invite">这本书房还空着。</p>
+        <button type="button" class="study-plate-button" id="welcome-import">＋ 放进第一本书</button>
         <div class="study-empty-links">
           <button type="button" class="text-button" id="try-sample">体验示例文章 →</button>
           <button type="button" class="text-button" id="try-grammar-sample">体验长难句</button>
@@ -328,92 +334,30 @@ export async function renderStudyNow(ctx, scope) {
     return fetchProgressExcerpt(item.doc_id, { signal });
   };
 
-  const singleMode = items.length === 1 && !isFallbackUnread;
-  const excerptRequest = loadExcerpt(selectedItem, scope.signal);
-  // Start side requests alongside the excerpt; their failure stays in the right page.
-  const sideRequest = singleMode
-    ? Promise.all([
-        selectedItem.item_type === "book" && selectedItem.book_id && ctx.enabled("library")
-          ? optionalApi(`/library/books/${selectedItem.book_id}`, { signal: scope.signal }, null)
-          : Promise.resolve(null),
-        ctx.enabled("notes")
-          ? optionalApi(`/notes?doc_id=${selectedItem.doc_id}`, { signal: scope.signal }, [])
-          : Promise.resolve([]),
-      ]).then(
-        ([bookDetail, notesList]) => ({ bookDetail, notesList, error: null }),
-        (error) => ({ bookDetail: null, notesList: [], error }),
-      )
-    : Promise.resolve({ bookDetail: null, notesList: [], error: null });
-
   let initialExcerpt = null;
   let initialExcerptError = null;
   try {
-    initialExcerpt = await excerptRequest;
+    initialExcerpt = await loadExcerpt(selectedItem, scope.signal);
     if (scope.signal.aborted) return;
   } catch (err) {
     if (scope.signal.aborted || err?.name === "AbortError") return;
     initialExcerptError = err;
   }
 
-  const side = await sideRequest;
-  if (scope.signal.aborted) return;
-  const singleBookDetail = side.bookDetail;
-  const singleNotes = Array.isArray(side.notesList) ? side.notesList.slice(0, 3) : [];
-  const singleSideError = side.error;
-
-  const renderRight = () => {
-    const resurfaceHtml = renderResurfaceHtml(resurface, resurfaceError);
-    if (items.length === 1 && !isFallbackUnread) {
-      let secondaryHtml = "";
-      if (singleSideError) {
-        secondaryHtml = `
-          <div class="study-page-kicker">本书信息</div>
-          ${errorBox(singleSideError)}`;
-      } else if (singleBookDetail?.chapters?.length) {
-        secondaryHtml = `
-          <div class="study-page-kicker">章节简目</div>
-          <div class="now-single-outline">
-            ${singleBookDetail.chapters
-              .slice(0, 6)
-              .map(
-                (ch) =>
-                  `<a class="now-single-item" href="#/read/${ch.doc_id}"><span>${e(ch.title)}</span><span class="study-muted">第 ${(ch.idx ?? 0) + 1} 章</span></a>`,
-              )
-              .join("")}
-          </div>`;
-      } else if (singleNotes.length) {
-        secondaryHtml = `
-          <div class="study-page-kicker">本书笔记</div>
-          <div class="now-single-outline">
-            ${singleNotes
-              .map(
-                (n) =>
-                  `<div class="now-single-item"><span>${e(n.body)}</span></div>`,
-              )
-              .join("")}
-          </div>`;
-      } else {
-        secondaryHtml = `
-          <div class="study-page-kicker">在读</div>
-          <div class="now-list">${renderReadingRow(selectedItem, selectedItem.doc_id)}</div>`;
-      }
-      return `${secondaryHtml}<p class="now-single-hint">从顶栏 ＋ 放入下一本书</p>${resurfaceHtml}`;
-    }
-
-    return `
+  const rightHtml = `
       <div class="study-page-kicker">在读</div>
       <div class="now-list" id="now-reading-list">
         ${items.map((item) => renderReadingRow(item, selectedItem.doc_id)).join("")}
       </div>
-      ${resurfaceHtml}`;
-  };
+      ${items.length === 1 ? '<p class="now-single-hint">从顶栏 ＋ 放入下一本书</p>' : ""}
+      ${renderResurfaceHtml(resurface, resurfaceError)}`;
 
   const shell = mountStudyBook(ctx, {
     activeTab: "now",
     leftHtml: initialExcerptError
       ? `<div class="study-page-kicker">此刻</div>${errorBox(initialExcerptError)}`
       : renderExcerptHtml(selectedItem, initialExcerpt),
-    rightHtml: renderRight(),
+    rightHtml,
     ariaLabel: "此刻",
   });
 

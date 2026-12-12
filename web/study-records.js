@@ -1,6 +1,10 @@
 import { $, e, errorBox } from "./core.js";
-import { fetchStatsSummary } from "./study-api.js";
-import { mountStudyBook, renderPluginDisabledSpread } from "./study-book-shell.js";
+import { fetchStatsSummary, libraryIsEmpty } from "./study-api.js";
+import {
+  mountStudyBook,
+  renderEmptyShelfSpread,
+  renderPluginDisabledSpread,
+} from "./study-book-shell.js";
 
 const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -38,13 +42,26 @@ export async function renderStudyRecords(ctx, scope) {
       // Honest degradation on old backend (404): never fabricate 0 minutes or fake chart.
       leftHtml = `
         <div class="study-page-kicker">阅读记录</div>
-        <hr class="study-section-rule" />
         <div class="study-upgrade-notice" data-stats-degraded>
           <strong>后端升级后可用</strong>
           <p>按自然日与按整书聚合的阅读统计需要升级到最新后端接口，当前不显示推算或虚拟的 0 分钟记录。</p>
         </div>`;
     } else {
       const summary = res.data;
+      const topBooks = Array.isArray(summary.top_books) ? summary.top_books : [];
+      if (
+        !summary.period_seconds &&
+        !topBooks.length &&
+        (await libraryIsEmpty({ signal: scope.signal }))
+      ) {
+        renderEmptyShelfSpread(ctx, scope, {
+          activeTab: "records",
+          kicker: "阅读记录",
+          detail: "开始读第一本书后，这里会记下每周的阅读节奏和用时最长的书。",
+        });
+        return;
+      }
+      if (scope.signal.aborted) return;
       const daily = summary.daily || [];
       const maxSec = Math.max(60, ...daily.map((d) => Number(d.seconds || 0)));
       const barsHtml = daily
@@ -62,7 +79,6 @@ export async function renderStudyRecords(ctx, scope) {
         })
         .join("");
 
-      const topBooks = Array.isArray(summary.top_books) ? summary.top_books : [];
       const topHtml = topBooks.length
         ? topBooks
             .map(
@@ -82,7 +98,6 @@ export async function renderStudyRecords(ctx, scope) {
 
       leftHtml = `
         <div class="study-page-kicker">阅读记录</div>
-        <hr class="study-section-rule" />
         <div class="records-total" data-records-period>本周 ${e(formatDuration(summary.period_seconds))}</div>
         <div class="records-bars" aria-label="近七日阅读柱图">${barsHtml}</div>
         <h2 class="records-top-title">用时最长</h2>
@@ -93,7 +108,6 @@ export async function renderStudyRecords(ctx, scope) {
     retryNeeded = true;
     leftHtml = `
       <div class="study-page-kicker">阅读记录</div>
-      <hr class="study-section-rule" />
       <div class="study-error-box" data-records-error>
         ${errorBox(err)}
         <button type="button" id="records-retry" style="margin-top:10px">重新加载</button>
@@ -102,7 +116,6 @@ export async function renderStudyRecords(ctx, scope) {
 
   const rightHtml = `
     <div class="study-page-kicker">延伸书目</div>
-    <hr class="study-section-rule" />
     <div class="study-colophon-empty">
       <p>随阅读积累，此处将基于你的藏书与笔记整理延伸书目。</p>
     </div>`;

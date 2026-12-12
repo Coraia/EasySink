@@ -51,6 +51,13 @@ export function pdfReadingDocument(book, remembered = null) {
   return { docId: validPrevious ? previous : first, continued: validPrevious };
 }
 
+// Asked only after a view finds nothing to show, to tell an empty library
+// apart from an empty view. Picture books live in their own space.
+export async function libraryIsEmpty({ signal } = {}) {
+  const docs = await api("/documents", { signal });
+  return !docs.some((doc) => doc.reading_space !== "children");
+}
+
 export async function apiOrNotFound(path, options) {
   try {
     const data = await api(path, options);

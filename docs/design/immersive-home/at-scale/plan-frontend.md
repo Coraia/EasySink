@@ -67,7 +67,8 @@
 | 文件 | 职责 |
 |---|---|
 | `web/study-book.css`（新增） | 「书中之书」双页容器、三纸色 token（直接消费 `var(--paper)` / `var(--bg)`）、中缝柔影、右侧 5+1 横排书口标签、A1–A6 与设置双页排版、响应式断点（≥1200 / 960–1199 / <960） |
-| `web/study-book-shell.js`（新增） | 统一双页书壳、5+1 横排书口索引、插件关闭降级页渲染、页内翻页控件 |
+| `web/study-book-shell.js`（新增） | 统一双页书壳、5+1 横排书口索引、插件关闭降级页、空书房空页渲染、页内翻页控件 |
+| `web/study-page-turn.js`（新增） | 书口切换与页内翻页的 CSS 3D 纸页翻转（WAAPI，翻完即清理；reduced-motion 直接换页） |
 | `web/study-api.js`（新增） | 集中式薄适配模块：统一封装一期新接口（`/api/progress/reading-now`、`/api/stats/summary`、`reading_state`、`understood`/`week_new_count`），严格区分 `200` 真实数据 / `404` 缺省诚实降级 / `5xx` 显式报错 |
 | `web/mini-cover.js`（新增） | 纯函数 `bookStyle(item)` 与极简布面缩略封面（12 色精选布面色板，仅用于 A1 右页 4 枚小封面，零图片依赖） |
 | `web/study-now.js`（新增） | A1 此刻（对接 `/api/progress/reading-now` + `/api/documents/{id}/progress/excerpt` + `/api/collections/resurface`；含 `progress` 关闭降级路径、0 本空扉页、1 本轻态） |
@@ -97,7 +98,7 @@
 - 右页标题为 **「在读」**。
 - 首次加载并行请求 `GET /api/progress/reading-now?limit=5` 与（若 `collections` 开启）`GET /api/collections/resurface`；取首项 `doc_id` 请求 `GET /api/documents/{doc_id}/progress/excerpt` 渲染左页正文与铅笔续读线。
 - 点击右页另一行主体：用单个 `AbortController` 取消上一次请求并刷新左页预览；点击左页正文、`继续阅读 →` 或右页 `继续 →`：直接进入 `#/read/{doc_id}`。
-- **边界态**：0 本书渲染空书房扉页（保留 `.welcome`、`#welcome-import`、`#try-sample`、`#try-grammar-sample`）；无在读书但有藏书时左页取最近未读书开篇摘录、右页列最近 4 本未读书；仅 1 本在读书时右页展示该书章节简目或本书最近笔记。
+- **边界态**：0 本书渲染空书房扉页（保留 `.welcome`、`#welcome-import`、`#try-sample`、`#try-grammar-sample`）；无在读书但有藏书时左页取最近未读书开篇摘录、右页列最近 4 本未读书；仅 1 本在读书时右页仍是只有一行的 `在读` 列表 + 「从顶栏 ＋ 放入下一本书」轻提示（不额外请求章节或笔记）；0 本书时 5+1 书口全部保留，`目录 / 批注 / 词汇 / 书目` 各自展示安静空页与 `＋ 放进第一本书`。
 
 ### 4.3 A2 · 目录
 - 直接消费后端 `reading_state` / `progress_percent` / `last_read_at`。

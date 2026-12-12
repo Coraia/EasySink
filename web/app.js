@@ -123,6 +123,10 @@ function cards(items) {
     })
     .join("");
 }
+const SPREAD_ROUTES = new Set([
+  "", "history", "library", "notes", "bookmarks", "collections", "vocabulary",
+  "records", "stats", "profile", "settings", "ai", "labs", "pdf-recycle", "evidence",
+]);
 async function route() {
   ctx.readStarted = performance.now();
   ctx.scope?.dispose();
@@ -141,7 +145,11 @@ async function route() {
   $$("[data-nav]").forEach((a) =>
     a.classList.toggle("active", a.dataset.nav === (name || "home")),
   );
-  ctx.root.innerHTML = '<div class="loading" role="status">正在打开…</div>';
+  // Between study spreads the open book stays on screen while the next view
+  // loads, so its pages can turn instead of flashing a loading screen.
+  const keptBook = SPREAD_ROUTES.has(name) ? $(".study-book", ctx.root) : null;
+  if (keptBook) keptBook.setAttribute("aria-busy", "true");
+  else ctx.root.innerHTML = '<div class="loading" role="status">正在打开…</div>';
   window.scrollTo(0, 0);
   try {
     const reading = name === "read" && /^\d+$/.test(id);

@@ -1,4 +1,5 @@
-import { $, $$, e, devToolsEnabled } from "./core.js";
+import { $, e, devToolsEnabled } from "./core.js";
+import { createPageTurner, liftSpread, turnDirection } from "./study-page-turn.js";
 
 export const STUDY_TABS = [
   { id: "now", label: "此刻", href: "#/" },
@@ -27,9 +28,8 @@ export function isTabDisabled(ctx, tabId) {
   return false;
 }
 
-function renderTabsHtml(ctx, { activeTab = "now", emptyMode = false } = {}) {
-  const tabs = emptyMode ? [STUDY_TABS[0]] : STUDY_TABS;
-  const mainHtml = tabs
+function renderTabsHtml(ctx, activeTab) {
+  const mainHtml = STUDY_TABS
     .map((tab) => {
       const active = tab.id === activeTab;
       const disabled = isTabDisabled(ctx, tab.id);
@@ -43,19 +43,22 @@ function renderTabsHtml(ctx, { activeTab = "now", emptyMode = false } = {}) {
 
 /**
  * Mount the unified Book-within-a-Book open spread container into ctx.root.
- * Returns handles to leftPage, rightPage, bookEl, and stageEl.
+ * When the previous spread was another study tab, its pages turn over onto
+ * the new one. `shell.turn(direction, redraw)` turns pages within a view.
  */
 export function mountStudyBook(
   ctx,
   {
     activeTab = "now",
     bookClass = "",
-    emptyMode = false,
     leftHtml = "",
     rightHtml = "",
     ariaLabel = "书房",
   } = {},
 ) {
+  const previousView = $(".study-stage", ctx.root)?.dataset.studyView;
+  const direction = turnDirection(previousView, activeTab);
+  const lifted = direction ? liftSpread($(".study-book", ctx.root)) : null;
   const cls = ["study-book", bookClass].filter(Boolean).join(" ");
   ctx.root.innerHTML = `<div class="study-stage" data-study-view="${e(activeTab)}">
     <div class="study-book-wrap">
@@ -64,16 +67,19 @@ export function mountStudyBook(
         <div class="study-spine" aria-hidden="true"></div>
         <div class="study-page study-page-right">${rightHtml}</div>
       </div>
-      ${renderTabsHtml(ctx, { activeTab, emptyMode })}
+      ${renderTabsHtml(ctx, activeTab)}
     </div>
   </div>`;
-  return {
+  const shell = {
     stage: $(".study-stage", ctx.root),
     book: $(".study-book", ctx.root),
     left: $(".study-page-left", ctx.root),
     right: $(".study-page-right", ctx.root),
     tabs: $(".study-tabs", ctx.root),
   };
+  const turner = createPageTurner(shell, ctx.scope, lifted && { lifted, direction });
+  shell.turn = turner.turn;
+  return shell;
 }
 
 /**
@@ -115,6 +121,27 @@ export function mountSettingsBook(ctx, activeKey = "profile") {
     ...shell,
     body: $(".study-settings-body", shell.right),
   };
+}
+
+/**
+ * Quiet spread for a tab while the library holds no books yet: the left page
+ * says what will gather here, the right page offers the first import.
+ */
+export function renderEmptyShelfSpread(ctx, scope, { activeTab, kicker, detail }) {
+  const shell = mountStudyBook(ctx, {
+    activeTab,
+    bookClass: "study-book-empty",
+    leftHtml: `
+      <div class="study-page-kicker">${e(kicker)}</div>
+      <p class="study-empty-detail">${e(detail)}</p>`,
+    rightHtml: `
+      <div class="study-empty-right">
+        <p class="study-empty-invite">这本书房还空着。</p>
+        <button type="button" class="study-plate-button" data-study-import>＋ 放进第一本书</button>
+      </div>`,
+    ariaLabel: kicker,
+  });
+  scope.on($("[data-study-import]", shell.right), "click", () => ctx.importText());
 }
 
 /**
