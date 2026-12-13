@@ -571,19 +571,23 @@ export class AnnotationReflow {
           if(index>=0 && (item.gloss||item.word)) {
             item.annotationIndex=index;
             node.dataset.annotation=index;
+            if(annotations[index].source) node.dataset.annotationSource=annotations[index].source;
             if(item.word) {node.dataset.target=annotations[index].target;node.dataset.kind=annotations[index].kind;}
             if(item.word) node.classList.add('annotation');
           }
           if(shown && !item.gloss) {
             item.annotated=true;
+            item.annotationSource=shown.source||'';
+            if(shown.source) node.dataset.annotationSource=shown.source;
             node.classList.add('reflow-annotated');
           }
+          if(shown && item.gloss) item.annotationSource=shown.source||'';
           node.textContent=item.text;
           Object.assign(node.style,{...item.style,left:'0px',top:'0px'});
           // Collapsed spaces still own source offsets, but no painted width.
           if(!item.r.width && /^\s+$/.test(item.text)) node.style.fontSize='0';
           line.append(node);item.node=node;item.template=node;pagePieces.push(item);
-          if(item.gloss)node.style.color='var(--gloss)';else if(item.style.color===this.inkColor)node.style.color='var(--ink)';
+          if(item.gloss)node.style.color=shown?.source==='curated-term'?'var(--term)':'var(--gloss)';else if(item.style.color===this.inkColor)node.style.color='var(--ink)';
           if(performance.now()-slice>4) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
         }
         }
@@ -667,7 +671,7 @@ export class AnnotationReflow {
         gloss.style.visibility='hidden';
         gloss.style.pointerEvents='none';
       }
-      node.style.borderColor='transparent';node.style.background='transparent';delete node.dataset.annotation;delete node.dataset.target;delete node.dataset.kind;
+      node.style.borderColor='transparent';node.style.textDecorationLine='none';node.style.background='transparent';delete node.dataset.annotation;delete node.dataset.target;delete node.dataset.kind;delete node.dataset.annotationSource;
       node.classList.remove('reflow-annotated','reflow-target-annotated');
       node.querySelectorAll('.reflow-annotated,.reflow-target-annotated').forEach(el=>el.classList.remove('reflow-annotated','reflow-target-annotated'));
       if(node!==this.targetNode) {node.removeAttribute('role');node.removeAttribute('tabindex');}
@@ -749,16 +753,17 @@ export class AnnotationReflow {
     this.targetNode.classList.toggle('reflow-target-annotated',Boolean(focused));
     const targetWrapper=this.targetNode.closest('.annotation,.annotation-slot');
     if(focused) {
-      this.targetNode.style.borderColor='';
-      if(targetWrapper && targetWrapper!==this.targetNode) targetWrapper.style.borderColor='';
+      this.targetNode.style.borderColor='';this.targetNode.style.textDecorationLine='';
+      if(targetWrapper && targetWrapper!==this.targetNode) {targetWrapper.style.borderColor='';targetWrapper.style.textDecorationLine='';}
       this.targetNode.dataset.annotation=this.annotationIndex(focused);this.targetNode.dataset.target=focused.target;
+      if(focused.source) this.targetNode.dataset.annotationSource=focused.source;
     } else {
-      this.targetNode.style.borderColor='transparent';
+      this.targetNode.style.borderColor='transparent';this.targetNode.style.textDecorationLine='none';
       if(targetWrapper && targetWrapper!==this.targetNode) {
-        targetWrapper.style.borderColor='transparent';
+        targetWrapper.style.borderColor='transparent';targetWrapper.style.textDecorationLine='none';
         targetWrapper.classList.remove('reflow-annotated','reflow-target-annotated');
       }
-      delete this.targetNode.dataset.annotation;delete this.targetNode.dataset.target;
+      delete this.targetNode.dataset.annotation;delete this.targetNode.dataset.target;delete this.targetNode.dataset.annotationSource;
     }
     this.canonicalState=state;
     if(window.nativeBenchmarkOptions?.profile) {
@@ -841,9 +846,10 @@ export class AnnotationReflow {
       Object.assign(node.style,{left:`${x-box.x}px`,top:`${y-box.y}px`,width:`${right-x}px`,height:`${bottom-y}px`});
       for(const {item,rect} of group.items) {
         const copy=document.createElement('span');copy.className=item.annotated && !item.gloss ? 'reflow-piece reflow-annotated' : 'reflow-piece';copy.textContent=item.text;
+        if(item.annotationSource) copy.dataset.annotationSource=item.annotationSource;
         copy.dataset.reflowVisual=item.key;
         if(item.gloss && item.annotationIndex!==undefined) copy.dataset.reflowAnnotation=item.annotationIndex;
-        Object.assign(copy.style,{...item.style,color:item.gloss?"var(--gloss)":item.style.color===this.inkColor?"var(--ink)":item.style.color,left:`${rect.x-x}px`,top:`${rect.y-y}px`,width:`${rect.width}px`,height:`${rect.height}px`});node.append(copy);
+        Object.assign(copy.style,{...item.style,color:item.gloss?(item.annotationSource==="curated-term"?"var(--term)":"var(--gloss)"):item.style.color===this.inkColor?"var(--ink)":item.style.color,left:`${rect.x-x}px`,top:`${rect.y-y}px`,width:`${rect.width}px`,height:`${rect.height}px`});node.append(copy);
         if(performance.now()-slice>4) {
           await pause();slice=performance.now();
           if(signal.aborted || !this.eligible()) return;
@@ -923,16 +929,16 @@ export class AnnotationReflow {
       target.classList.remove('annotation','reflow-annotated');target.classList.toggle('reflow-target-annotated',Boolean(state.focusedBinding));
       const targetWrapper=target.closest('.annotation,.annotation-slot');
       if(state.focusedBinding) {
-        target.style.borderColor='';
-        if(targetWrapper && targetWrapper!==target) targetWrapper.style.borderColor='';
+        target.style.borderColor='';target.style.textDecorationLine='';
+        if(targetWrapper && targetWrapper!==target) {targetWrapper.style.borderColor='';targetWrapper.style.textDecorationLine='';}
         target.dataset.annotation=state.focusedBinding.index;target.dataset.target=state.focusedBinding.target;
       } else {
-        target.style.borderColor='transparent';
+        target.style.borderColor='transparent';target.style.textDecorationLine='none';
         if(targetWrapper && targetWrapper!==target) {
-          targetWrapper.style.borderColor='transparent';
+          targetWrapper.style.borderColor='transparent';targetWrapper.style.textDecorationLine='none';
           targetWrapper.classList.remove('reflow-annotated','reflow-target-annotated');
         }
-        delete target.dataset.annotation;delete target.dataset.target;
+        delete target.dataset.annotation;delete target.dataset.target;delete target.dataset.annotationSource;
       }
     }
     leaf.querySelectorAll('.reflow-moving').forEach(node=>node.classList.remove('reflow-moving'));

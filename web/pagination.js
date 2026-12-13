@@ -986,7 +986,8 @@ export class ReadingPages {
     const carry=this.viewStart?.block_id===b.id && this.viewStart.start===start
       ? (this.incomingCarry||[]).map(item=>{
         const index=this.r.annotations.findIndex(a=>a.block.id===item.block_id && a.start===item.start && a.end===item.end && a.note===item.note);
-        return index<0?"":`<span class="annotation" data-annotation="${index}" data-kind="continuation" role="button" tabindex="0"><span class="gloss reflow-note-piece" data-reflow-key="${e(JSON.stringify([item.block_id,item.start,item.end,item.glyphStart]))}" aria-hidden="true">${e(item.text)}</span></span>`;
+        const sourceAttr=index>=0 && this.r.annotations[index]?.source?` data-annotation-source="${e(this.r.annotations[index].source)}"`:"";
+        return index<0?"":`<span class="annotation" data-annotation="${index}" data-kind="continuation"${sourceAttr} role="button" tabindex="0"><span class="gloss reflow-note-piece" data-reflow-key="${e(JSON.stringify([item.block_id,item.start,item.end,item.glyphStart]))}" aria-hidden="true">${e(item.text)}</span></span>`;
       }).join("") : "";
     const text = carry+(this.fragments.get(b.id) || [])
       .filter((f) => f.start < end && f.end > start)
@@ -1021,7 +1022,8 @@ export class ReadingPages {
         const cut=this.excludedCarry?.find(item=>item.block_id===b.id && item.start===f.start && item.end===f.end && item.note===f.note);
         const prefix=cut?[...new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(`〈${f.note}〉`)].slice(0,cut.glyphStart).map(s=>s.segment).join(""):null;
         const gloss=z!==f.end?"":cut?(prefix?`<span class="gloss reflow-note-piece" data-reflow-key="${e(JSON.stringify([b.id,f.start,f.end,0]))}" aria-hidden="true">${e(prefix)}</span>`:""):`<span class="gloss" aria-hidden="true">${e(f.note)}</span>`;
-        return `<span class="annotation" role="button" tabindex="0" data-target="${e(f.target)}" data-kind="${e(f.kind)}" data-annotation="${f.annotation}" aria-label="${e(source)}：${e(f.note)}"><span class="source-text">${rendered}</span>${gloss}</span>`;
+        const sourceAttr = f.source ? ` data-annotation-source="${e(f.source)}"` : "";
+        return `<span class="annotation" role="button" tabindex="0" data-target="${e(f.target)}" data-kind="${e(f.kind)}" data-annotation="${f.annotation}"${sourceAttr} aria-label="${e(source)}：${e(f.note)}"><span class="source-text">${rendered}</span>${gloss}</span>`;
       })
       .join("");
     const source = `<${tag} data-block="${b.id}" data-start="${start}" data-end="${end}" class="${b.type === "list-item" ? "list-block" : b.type}">${text}</${tag}>`;

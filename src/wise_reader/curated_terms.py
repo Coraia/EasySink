@@ -42,6 +42,13 @@ GLOSSES = {
     "hoi neoteroi": "较年轻的人（复数）",
     "aggeloi": "使者 / 天使（复数）",
     "diakonoi": "仆人 / 执事（复数）",
+    "episkopoi": "监督 / 主教（复数）",
+    "poimenes": "牧者 / 牧人（复数）",
+    "hegoumenoi": "治理者 / 引导者（复数）",
+    "proistamenoi": "管理者 / 治理者（复数）",
+    "kuberneseis": "治理 / 治理的恩赐（复数）",
+    "didaskalia": "教义 / 教导",
+    "agapae": "爱筵",
     "nous": "心智 / 理性",
     "eudokia": "美意 / 喜悦",
     # Hebrew theological terms
@@ -107,6 +114,8 @@ GLOSSES = {
     "foedus": "盟约 / 圣约",
     "testamentum": "约 / 遗约",
     "consummatio saeculi": "世代的终结",
+    "actu primo": "首要实践 / 潜在实现（第一实现）",
+    "actu secundo": "次要实践 / 实际运作（第二实现）",
     # Citation / comparison abbreviations
     "comp": "参见 / 比较（compare 缩写）",
     "cp": "参见 / 比较（compare 缩写）",

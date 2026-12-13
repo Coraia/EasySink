@@ -532,3 +532,45 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         [{"start": 0, "end": 44, "inline_styles": None}],
         [],
     ) == []
+
+    # Ecclesiology chapter 12 terms (#191): acceptance block (p649) + remaining 6 terms (p647/650/651).
+    p649 = (
+        "The officers of the church are called episkopoi, while hoi neoteroi served alongside "
+        "proistamenoi, kuberneseis, hegoumenoi, and poimenes in the congregation."
+    )
+    p649_terms = ["episkopoi", "hoi neoteroi", "proistamenoi", "kuberneseis", "hegoumenoi", "poimenes"]
+    p649_styles = [
+        {"start": p649.index(t), "end": p649.index(t) + len(t), "kind": "italic"}
+        for t in p649_terms
+    ]
+    p649_parsed = parse(p649)
+    p649_annos = curated_terms.annotations(
+        p649_parsed, [{"start": 0, "end": len(p649), "inline_styles": p649_styles}], []
+    )
+    assert [a.surface for a in sorted(p649_annos, key=lambda a: a.first_token)] == p649_terms
+    assert all(a.source == curated_terms.SOURCE and a.note for a in p649_annos)
+    hoi_anno = next(a for a in p649_annos if a.surface == "hoi neoteroi")
+    assert hoi_anno.kind.value == "phrase"
+
+    p647_651 = (
+        "This power exists actu primo before it is exercised actu secundo, and involves "
+        "didaskalia, aggeloi, diakonoi, and the early agapae."
+    )
+    p647_terms = ["actu primo", "actu secundo", "didaskalia", "aggeloi", "diakonoi", "agapae"]
+    p647_styles = [
+        {"start": p647_651.index(t), "end": p647_651.index(t) + len(t), "kind": "italic"}
+        for t in p647_terms
+    ]
+    p647_parsed = parse(p647_651)
+    p647_annos = curated_terms.annotations(
+        p647_parsed, [{"start": 0, "end": len(p647_651), "inline_styles": p647_styles}], []
+    )
+    assert [(a.surface, a.kind.value) for a in sorted(p647_annos, key=lambda a: a.first_token)] == [
+        ("actu primo", "phrase"),
+        ("actu secundo", "phrase"),
+        ("didaskalia", "word"),
+        ("aggeloi", "word"),
+        ("diakonoi", "word"),
+        ("agapae", "word"),
+    ]
+    assert all(a.source == curated_terms.SOURCE and a.note for a in p647_annos)

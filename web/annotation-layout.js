@@ -113,7 +113,8 @@ export function updateAnnotationLayout(layout, annotations) {
           .forEach(el => el.classList.remove("reflow-annotated", "reflow-target-annotated"));
       }
       slot.style.borderColor = value ? "" : "transparent";
-      for (const name of ["data-annotation", "data-target", "role", "tabindex", "aria-label"])
+      slot.style.textDecorationLine = value ? "" : "none";
+      for (const name of ["data-annotation", "data-target", "data-annotation-source", "role", "tabindex", "aria-label"])
         slot.removeAttribute(name);
       const gloss = slot.querySelector(".gloss");
       // A changed gloss uses the old inline space and a bounded visible label.
@@ -131,6 +132,7 @@ export function updateAnnotationLayout(layout, annotations) {
       const {item, index} = value;
       slot.dataset.annotation = index;
       slot.dataset.target = item.target;
+      if (item.source) slot.dataset.annotationSource = item.source;
       slot.setAttribute("role", "button");
       slot.setAttribute("tabindex", "0");
       slot.setAttribute("aria-label", `${item.text}：${item.note}`);
@@ -359,10 +361,12 @@ function commitRetainedSuffix(pages, request, state) {
     if(state.focused) {
       binding.dataset.annotation=pages.r.annotations.indexOf(state.focused);
       binding.dataset.target=state.focused.target;binding.dataset.kind=state.focused.kind;
-      binding.style.borderColor='';
+      if(state.focused.source) binding.dataset.annotationSource=state.focused.source;
+      else binding.removeAttribute('data-annotation-source');
+      binding.style.borderColor='';binding.style.textDecorationLine='';
     } else {
-      for(const name of ['data-annotation','data-target']) binding.removeAttribute(name);
-      binding.style.borderColor='transparent';
+      for(const name of ['data-annotation','data-target','data-annotation-source']) binding.removeAttribute(name);
+      binding.style.borderColor='transparent';binding.style.textDecorationLine='none';
     }
     if(restoreFocus) target.focus({preventScroll:true});
     if(!retainedPrefixUnchanged(request)) throw new Error('原文位置发生变化，已保留原来的页面。');
