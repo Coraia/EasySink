@@ -1,0 +1,442 @@
+diff --git a/web/study-book.css b/web/study-book.css
+index fbe6f87..661044f 100644
+--- a/web/study-book.css
++++ b/web/study-book.css
+@@ -14,12 +14,25 @@
+   --book-rule: var(--border);
+   --book-accent: var(--accent);
+   --book-gutter: rgba(45, 36, 24, 0.075);
+-  --book-board: #e6e0d4;
+-  --book-board-edge: #d3cbbb;
+-  --book-edge: #e2ddd1;
++  --book-gutter-deep: rgba(36, 27, 15, 0.13);
++  --book-curl: rgba(45, 36, 24, 0.085);
++  --book-board: #e0d7c4;
++  --book-board-edge: #d5cbb6;
++  --book-edge: #f5efe2;
++  --book-edge-dark: #e9e1cf;
+   --book-bar: #d3b994;
+   --tab-bg-inactive: #efeae0;
+   --tab-bg-children: #ede3d2;
++  --tab-notch: rgba(64, 52, 34, 0.3);
++  --tab-shadow: rgba(50, 38, 20, 0.16);
++  --tab-sheen: rgba(255, 253, 246, 0.32);
++  --tab-sheen-children: rgba(255, 251, 240, 0.3);
++  --tab-under: rgba(72, 56, 32, 0.05);
++  --tab-under-children: rgba(72, 52, 24, 0.08);
++  --tab-bite-x: 15px;
++  --tab-bite-y: 16px;
++  --tab-bite-inset: 0px;
++  --tab-bite-fill: #e3ddcd;
+   --pencil-line: rgba(92, 84, 72, 0.55);
+   --study-serif: Georgia, "Songti SC", "Noto Serif SC", "STSong", serif;
+   --study-hand: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif;
+@@ -29,12 +42,21 @@
+   --book-paper-alt: #ede1c9;
+   --book-muted: #65523d;
+   --book-gutter: rgba(52, 38, 18, 0.14);
+-  --book-board: #dccdb0;
+-  --book-board-edge: #c8b591;
+-  --book-edge: #e4d6bb;
++  --book-gutter-deep: rgba(44, 30, 12, 0.24);
++  --book-curl: rgba(52, 38, 18, 0.14);
++  --book-board: #d8c5a2;
++  --book-board-edge: #bda67d;
++  --book-edge: #ecdfc6;
++  --book-edge-dark: #d6c49e;
+   --book-bar: #c9a576;
+   --tab-bg-inactive: #e5dac2;
+   --tab-bg-children: #e4d4b7;
++  --tab-notch: rgba(66, 46, 18, 0.34);
++  --tab-shadow: rgba(58, 40, 16, 0.2);
++  --tab-sheen: rgba(255, 246, 226, 0.26);
++  --tab-sheen-children: rgba(255, 243, 218, 0.24);
++  --tab-under: rgba(62, 42, 14, 0.07);
++  --tab-under-children: rgba(62, 42, 14, 0.09);
+   --pencil-line: rgba(104, 86, 62, 0.6);
+ }
+ 
+@@ -42,12 +64,21 @@
+   --book-paper-alt: #2a332e;
+   --book-muted: var(--muted);
+   --book-gutter: rgba(0, 0, 0, 0.42);
+-  --book-board: #121614;
+-  --book-board-edge: #2c3430;
+-  --book-edge: #2b332e;
++  --book-gutter-deep: rgba(0, 0, 0, 0.6);
++  --book-curl: rgba(0, 0, 0, 0.42);
++  --book-board: #101513;
++  --book-board-edge: #2a332e;
++  --book-edge: #2c342f;
++  --book-edge-dark: #1d2420;
+   --book-bar: #6f5f48;
+   --tab-bg-inactive: #242c27;
+   --tab-bg-children: #2e2c22;
++  --tab-notch: rgba(0, 0, 0, 0.55);
++  --tab-shadow: rgba(0, 0, 0, 0.45);
++  --tab-sheen: rgba(231, 234, 223, 0.07);
++  --tab-sheen-children: rgba(231, 234, 223, 0.06);
++  --tab-under: rgba(0, 0, 0, 0.2);
++  --tab-under-children: rgba(0, 0, 0, 0.24);
+   --pencil-line: rgba(216, 206, 184, 0.48);
+ }
+ 
+@@ -216,14 +247,16 @@
+   height: clamp(540px, calc(100dvh - 86px), 960px);
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr);
+-  padding: 9px 12px 15px;
++  padding: 8px 10px 12px;
+   background: var(--book-board);
+   border: 1px solid var(--book-board-edge);
+-  border-radius: 14px;
++  border-radius: 13px 17px 17px 13px;
+   box-shadow:
+-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+-    0 24px 44px -22px rgba(40, 30, 18, 0.34),
+-    0 4px 10px rgba(40, 30, 18, 0.07);
++    inset 0 1px 0 rgba(255, 255, 255, 0.42),
++    inset 0 -1px 0 rgba(40, 30, 18, 0.09),
++    0 34px 44px -18px rgba(40, 30, 18, 0.42),
++    0 12px 20px -7px rgba(40, 30, 18, 0.2),
++    0 3px 5px rgba(40, 30, 18, 0.12);
+   transition: opacity 0.14s ease-out;
+ }
+ 
+@@ -258,41 +291,92 @@
+   display: none;
+ }
+ 
+-/* Inner-margin shading toward the spine plus the stacked fore-edge leaves. */
++/* Inner-margin shading toward the spine plus the stacked fore-edge leaves.
++   The stepped 1px offsets fan the page block diagonally into both bottom
++   corners, so the bottom edge reads as a layered stack of sheets; the final
++   darker line is the hardcover board lip showing past the leaves. */
+ .study-page-left,
+ .study-turn-page[data-side="left"] {
+   padding-right: calc(var(--page-pad-x) * 0.8);
+-  border-radius: 9px 2px 2px 9px;
+-  background-image: linear-gradient(
+-    to left,
+-    var(--book-gutter) 0,
+-    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
+-    transparent 60px
+-  );
++  border-radius: 11px 3px 3px 11px;
++  background-image:
++    linear-gradient(
++      to top,
++      color-mix(in srgb, var(--book-curl) 78%, transparent) 0,
++      color-mix(in srgb, var(--book-curl) 30%, transparent) 58px,
++      transparent 112px
++    ),
++    linear-gradient(
++      to top,
++      var(--book-curl) 0,
++      transparent 26px
++    ),
++    linear-gradient(
++      to left,
++      color-mix(in srgb, var(--book-gutter-deep) 52%, transparent) 0,
++      color-mix(in srgb, var(--book-gutter) 30%, transparent) 16px,
++      color-mix(in srgb, var(--book-gutter) 13%, transparent) 42px,
++      transparent 108px
++    );
+   box-shadow:
+-    -1px 1px 0 var(--book-edge),
+-    -2px 2px 0 var(--book-paper),
+-    -3px 3px 0 var(--book-edge),
+-    -4px 4px 0 var(--book-paper),
+-    -5px 5px 0 var(--book-board-edge);
++    -1px 1px 1px var(--book-edge),
++    -2px 2px 1px var(--book-paper),
++    -3px 3px 1px var(--book-edge),
++    -4px 4px 1px var(--book-edge-dark),
++    -5px 5px 1px var(--book-paper),
++    -6px 6px 1px var(--book-edge),
++    -7px 7px 1px var(--book-paper),
++    -8px 8px 1px var(--book-edge),
++    -9px 9px 1px var(--book-edge-dark),
++    -10px 10px 1px var(--book-paper),
++    -11px 11px 1px var(--book-edge),
++    -12px 12px 1px var(--book-paper),
++    -13px 13px 1px var(--book-edge-dark),
++    -14px 14px 1px var(--book-paper),
++    -15px 15px 1px var(--book-edge),
++    -16px 16px 1px var(--book-board-edge);
+ }
+ 
+ .study-page-right,
+ .study-turn-page[data-side="right"] {
+   padding-left: calc(var(--page-pad-x) * 0.8);
+-  border-radius: 2px 9px 9px 2px;
+-  background-image: linear-gradient(
+-    to right,
+-    var(--book-gutter) 0,
+-    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
+-    transparent 60px
+-  );
++  border-radius: 3px 11px 11px 3px;
++  background-image:
++    linear-gradient(
++      to top,
++      color-mix(in srgb, var(--book-curl) 78%, transparent) 0,
++      color-mix(in srgb, var(--book-curl) 30%, transparent) 58px,
++      transparent 112px
++    ),
++    linear-gradient(
++      to top,
++      var(--book-curl) 0,
++      transparent 26px
++    ),
++    linear-gradient(
++      to right,
++      color-mix(in srgb, var(--book-gutter-deep) 52%, transparent) 0,
++      color-mix(in srgb, var(--book-gutter) 30%, transparent) 16px,
++      color-mix(in srgb, var(--book-gutter) 13%, transparent) 42px,
++      transparent 108px
++    );
+   box-shadow:
+-    1px 1px 0 var(--book-edge),
+-    2px 2px 0 var(--book-paper),
+-    3px 3px 0 var(--book-edge),
+-    4px 4px 0 var(--book-paper),
+-    5px 5px 0 var(--book-board-edge);
++    1px 1px 1px var(--book-edge),
++    2px 2px 1px var(--book-paper),
++    3px 3px 1px var(--book-edge),
++    4px 4px 1px var(--book-edge-dark),
++    5px 5px 1px var(--book-paper),
++    6px 6px 1px var(--book-edge),
++    7px 7px 1px var(--book-paper),
++    8px 8px 1px var(--book-edge),
++    9px 9px 1px var(--book-edge-dark),
++    10px 10px 1px var(--book-paper),
++    11px 11px 1px var(--book-edge),
++    12px 12px 1px var(--book-paper),
++    13px 13px 1px var(--book-edge-dark),
++    14px 14px 1px var(--book-paper),
++    15px 15px 1px var(--book-edge),
++    16px 16px 1px var(--book-board-edge);
+ }
+ 
+ .study-spine {
+@@ -301,20 +385,6 @@
+   pointer-events: none;
+ }
+ 
+-.study-spine::before {
+-  content: "";
+-  position: absolute;
+-  top: 0;
+-  bottom: 0;
+-  left: -0.5px;
+-  width: 1px;
+-  background: rgba(40, 30, 18, 0.1);
+-}
+-
+-:root[data-theme="night"] .study-spine::before {
+-  background: rgba(0, 0, 0, 0.5);
+-}
+-
+ /* ---------- Page Turn (transient, removed when the turn settles) ---------- */
+ 
+ .study-turn-layer {
+@@ -334,74 +404,138 @@
+   backface-visibility: hidden;
+ }
+ 
+-/* ---------- 5+1 Right Fore-Edge Thumb Tabs (STRICTLY HORIZONTAL) ---------- */
++/* ---------- 5+1 Right Fore-Edge Thumb Tabs (STRICTLY HORIZONTAL) ----------
++   Each tab is a thick paper slip glued onto the page block's fore-edge: it
++   overlaps the fanned page edges, its left end lifts off the stack with a
++   soft notch shadow, and the active tab sits flush in the same paper as the
++   open page so it reads as one continuous leaf. */
+ 
+ .study-tabs {
+   position: relative;
+   z-index: 2;
+   display: flex;
+   flex-direction: column;
++  align-items: flex-end;
+   flex: 0 0 auto;
+-  gap: 10px;
+-  padding-top: clamp(28px, 6.5vh, 64px);
+-  margin-left: -12px;
++  gap: clamp(15px, 2vh, 18px);
++  padding-top: clamp(34px, 6.2vh, 58px);
++  width: 58px;
++  margin-left: -35px;
+ }
+ 
+ .study-tab {
++  position: relative;
+   writing-mode: horizontal-tb;
+   text-orientation: mixed;
+   white-space: nowrap;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  width: 54px;
+-  height: clamp(44px, 6.2vh, 58px);
+-  padding: 0 2px 0 5px;
++  width: 58px;
++  height: clamp(66px, 10vh, 96px);
++  padding: 0 0 0 2px;
+   font-family: var(--study-serif);
+-  font-size: clamp(13px, 1.3vw, 14px);
++  font-size: clamp(13.5px, 1.35vw, 14px);
+   font-weight: 500;
+-  letter-spacing: 1px;
+-  color: var(--book-muted);
+-  background: var(--tab-bg-inactive);
+-  border: 1px solid var(--book-board-edge);
+-  border-left: 0;
+-  border-radius: 0 9px 9px 0;
++  letter-spacing: 2px;
++  color: color-mix(in srgb, var(--book-ink) 90%, var(--book-muted));
++  background:
++    radial-gradient(
++      ellipse calc(var(--tab-bite-x) * 1.5) calc(var(--tab-bite-y) * 1.6) at calc(var(--tab-bite-inset) - 2px) calc(var(--tab-bite-y) + var(--tab-bite-inset)),
++      transparent 52%,
++      var(--tab-notch) 78%,
++      transparent 100%
++    ),
++    radial-gradient(
++      ellipse calc(var(--tab-bite-x) * 1.5) calc(var(--tab-bite-y) * 1.6) at calc(var(--tab-bite-inset) - 2px) calc(100% - var(--tab-bite-y) - var(--tab-bite-inset)),
++      transparent 52%,
++      var(--tab-notch) 78%,
++      transparent 100%
++    ),
++    linear-gradient(
++      to bottom,
++      var(--tab-sheen),
++      transparent 32%,
++      transparent 74%,
++      var(--tab-under)
++    ),
++    linear-gradient(
++      to right,
++      color-mix(in srgb, var(--tab-bg-inactive) 90%, var(--book-edge-dark)) 0%,
++      var(--tab-bg-inactive) 20%
++    );
++  border-radius: 4px 21px 21px 4px;
+   text-decoration: none;
++  -webkit-mask-image:
++    radial-gradient(ellipse var(--tab-bite-x) var(--tab-bite-y) at var(--tab-bite-inset) calc(var(--tab-bite-y) + var(--tab-bite-inset)), #000 94%, transparent 99.5%),
++    radial-gradient(ellipse var(--tab-bite-x) var(--tab-bite-y) at var(--tab-bite-inset) calc(100% - var(--tab-bite-y) - var(--tab-bite-inset)), #000 94%, transparent 99.5%),
++    linear-gradient(#000, #000);
++  -webkit-mask-composite: xor, xor;
++  mask-image:
++    radial-gradient(ellipse var(--tab-bite-x) var(--tab-bite-y) at var(--tab-bite-inset) calc(var(--tab-bite-y) + var(--tab-bite-inset)), #000 94%, transparent 99.5%),
++    radial-gradient(ellipse var(--tab-bite-x) var(--tab-bite-y) at var(--tab-bite-inset) calc(100% - var(--tab-bite-y) - var(--tab-bite-inset)), #000 94%, transparent 99.5%),
++    linear-gradient(#000, #000);
++  mask-composite: exclude, exclude;
+   box-shadow:
+-    inset 6px 0 8px -6px rgba(40, 30, 18, 0.18),
+-    2px 3px 6px rgba(40, 30, 18, 0.07);
++    2px 5px 9px -2px var(--tab-shadow),
++    1px 1px 2px rgba(50, 38, 20, 0.08);
+ }
+ 
++
+ .study-tab:hover {
+   color: var(--book-ink);
+ }
+ 
+ .study-tab.is-active {
+-  position: relative;
+   z-index: 2;
+-  width: 58px;
+-  font-weight: 600;
+-  background: var(--book-paper);
++  width: 76px;
++  height: calc(clamp(66px, 10vh, 96px) + 10px);
++  margin-top: -5px;
++  margin-bottom: -5px;
++    font-weight: 600;
+   color: var(--book-ink);
+-  box-shadow: 3px 3px 9px rgba(40, 30, 18, 0.1);
++  background: var(--book-paper);
++  border-radius: 0 21px 21px 0;
++  -webkit-mask-image: none;
++  mask-image: none;
++  box-shadow:
++    3px 4px 9px -3px var(--tab-shadow),
++    1px -1px 4px -1px rgba(50, 38, 20, 0.1);
+ }
+ 
+ /* Contrast holds at 4.5:1: a disabled tab is marked by its dashed edge, not fading. */
+ .study-tab.is-disabled {
+   color: var(--book-muted);
+-  border-style: dashed;
++  outline: 1px dashed color-mix(in srgb, var(--book-muted) 70%, transparent);
++  outline-offset: -4px;
+ }
+ 
+ .study-tab-gap {
+-  display: none;
++  display: block;
++  height: clamp(4px, 1vh, 10px);
+ }
+ 
+ .study-tab-children {
+-  margin-top: 2px;
+-  background: var(--tab-bg-children);
++  background:
++    linear-gradient(
++      to bottom,
++      var(--tab-sheen-children),
++      transparent 32%,
++      transparent 74%,
++      var(--tab-under-children)
++    ),
++    linear-gradient(
++      to right,
++      color-mix(in srgb, var(--tab-bg-children) 82%, var(--book-edge-dark)) 0%,
++      var(--tab-bg-children) 34%
++    );
+   color: var(--book-ink);
+ }
+ 
++.study-tab-children.is-active {
++  background: var(--book-paper);
++}
++
+ /* ---------- Shared Typography Helpers ---------- */
+ 
+ .study-page-kicker {
+@@ -1766,6 +1900,7 @@
+   .study-tabs {
+     flex-direction: row;
+     flex-wrap: wrap;
++    width: auto;
+     padding-top: 0;
+     margin-left: 0;
+     margin-bottom: 10px;
+@@ -1778,9 +1913,25 @@
+     padding: 0 14px;
+     font-size: 14px;
+     margin-top: 0;
++    margin-bottom: 0;
++    margin-left: 0;
+     border-radius: 6px;
+     border: 1px solid var(--book-rule);
++    background: var(--tab-bg-inactive);
+     box-shadow: none;
++    outline: none;
++    -webkit-mask-image: none;
++    mask-image: none;
++  }
++  .study-tab.is-active {
++    background: var(--book-paper);
++  }
++  .study-tab::before,
++  .study-tab::after {
++    display: none;
++  }
++  .study-tab-children {
++    background: var(--tab-bg-children);
+   }
+   .study-tab-gap {
+     display: block;
