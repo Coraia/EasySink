@@ -90,6 +90,45 @@ for (const row of books.trim().split("\n")) {
   }
 }
 
+const longAliases = [
+  ["Gospel according to Matthew", "Matt"],
+  ["Gospel according to Mark", "Mark"],
+  ["Gospel according to Luke", "Luke"],
+  ["Gospel according to John", "John"],
+  ["Gospel of Matthew", "Matt"],
+  ["Gospel of Mark", "Mark"],
+  ["Gospel of Luke", "Luke"],
+  ["Gospel of John", "John"],
+  ["Acts of the Apostles", "Acts"],
+  ["Epistle to the Romans", "Rom"],
+  ["First Epistle to the Corinthians", "1Cor"],
+  ["Second Epistle to the Corinthians", "2Cor"],
+  ["Epistle to the Galatians", "Gal"],
+  ["Epistle to the Ephesians", "Eph"],
+  ["Epistle to the Philippians", "Phil"],
+  ["Epistle to the Colossians", "Col"],
+  ["First Epistle to the Thessalonians", "1Thess"],
+  ["Second Epistle to the Thessalonians", "2Thess"],
+  ["First Epistle to Timothy", "1Tim"],
+  ["Second Epistle to Timothy", "2Tim"],
+  ["Epistle to Titus", "Titus"],
+  ["Epistle to Philemon", "Phlm"],
+  ["Epistle to the Hebrews", "Heb"],
+  ["Epistle of James", "Jas"],
+  ["First Epistle of Peter", "1Pet"],
+  ["Second Epistle of Peter", "2Pet"],
+  ["First Epistle of John", "1John"],
+  ["Second Epistle of John", "2John"],
+  ["Third Epistle of John", "3John"],
+  ["Epistle of Jude", "Jude"],
+  ["Revelation of John", "Rev"],
+  ["Apocalypse of John", "Rev"],
+];
+for (const [name, id] of longAliases) {
+  aliases.set(name.replace(/\s/g, "").toLowerCase(), id);
+  patterns.push(name.replaceAll(" ", "\\s+"));
+}
+
 const bookPattern = new RegExp(
   String.raw`(?<![\p{L}\p{N}_/])(?:${patterns
     .filter((p) => /^[A-Za-z0-9]/.test(p))

@@ -44,6 +44,34 @@ test("parses English and Chinese aliases and explicit chapter carry-over", () =>
   );
 });
 
+test("recognizes full Gospel and Epistle titles only with explicit chapters (#168)", () => {
+  assert.deepEqual(
+    compact("First Epistle to the Corinthians, 10:32; 11:22; 12:28"),
+    [
+      ["First Epistle to the Corinthians, 10:32", "1Cor", 10, 32, 32],
+      ["11:22", "1Cor", 11, 22, 22],
+      ["12:28", "1Cor", 12, 28, 28],
+    ],
+  );
+  assert.deepEqual(compact("Second Epistle to Timothy, 2:15"), [
+    ["Second Epistle to Timothy, 2:15", "2Tim", 2, 15, 15],
+  ]);
+  assert.deepEqual(compact("Gospel according to John, 3:16"), [
+    ["Gospel according to John, 3:16", "John", 3, 16, 16],
+  ]);
+  assert.deepEqual(compact("Epistle to the Romans, 8:28"), [
+    ["Epistle to the Romans, 8:28", "Rom", 8, 28, 28],
+  ]);
+
+  for (const prose of [
+    "The First Epistle to the Corinthians, written by Paul, is central here.",
+    "The Gospel according to John, unlike the Synoptics, begins with the Word.",
+    "An Epistle to the Romans, loosely speaking, is a letter.",
+  ]) {
+    assert.deepEqual(compact(prose), [], prose);
+  }
+});
+
 test("ignores dates, plain numbers, non-Bible titles and malformed references", () => {
   for (const text of [
     "3:16, 2025-03-16, § 6.3, vv. 3-5",
