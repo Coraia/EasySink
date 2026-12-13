@@ -1,7 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { enableAll, read, readerDefaults } from "./reader-helpers.js";
+import { enableAll, read, readerDefaults, resetUsageFeedbackWords } from "./reader-helpers.js";
 
 const engine = process.env.WR_E2E_ENGINE || "chromium";
+
+test.afterEach(async ({ page }) => {
+  for (const reset of page.__resetUsageFeedback || []) await reset();
+});
 test.use({
   browserName: engine,
   channel: engine === "chromium" ? "chrome" : "",
@@ -31,6 +35,9 @@ for (const word of ["un-Scriptural", "unScriptural"]) {
           data: { title: "Native word wrapping", text },
         })
       ).json();
+      const reset = () => resetUsageFeedbackWords(request, doc, ["river", "small"]);
+      page.__resetUsageFeedback = [reset];
+      await reset();
       await read(page, doc.id);
       await page.evaluate(() => {
         window.nativeReflowLayouts = [];

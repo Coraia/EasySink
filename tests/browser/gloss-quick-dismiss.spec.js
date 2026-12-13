@@ -5,34 +5,11 @@ import {
   pageCount,
   read,
   readerDefaults,
+  resetUsageFeedbackWords as resetWords,
   tools,
 } from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
-
-async function resetWords(request, doc, words) {
-  const block = doc.blocks[0];
-  for (const word of words) {
-    const pos = block.text.toLowerCase().indexOf(word.toLowerCase());
-    if (pos < 0) continue;
-    const quote = block.text.slice(pos, pos + word.length);
-    const response = await request.post("/api/collections/usage-feedback", {
-      data: {
-        doc_id: doc.id,
-        anchor: {
-          version: doc.version,
-          block_id: block.id,
-          start: pos,
-          end: pos + word.length,
-          quote,
-        },
-        action: "auto",
-        scope_id: "default",
-      },
-    });
-    expect(response.ok()).toBe(true);
-  }
-}
 
 async function visibleGlossCount(page, target) {
   return page.locator("#article").evaluate((article, wanted) => {

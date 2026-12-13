@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { enableAll, goPage, pageCount, pageIndex, read, readerDefaults, requireDigitalPdf } from "./reader-helpers.js";
+import { enableAll, goPage, pageCount, pageIndex, read, readerDefaults, requireDigitalPdf, resetUsageFeedbackWords } from "./reader-helpers.js";
 
 const provider = `http://127.0.0.1:${process.env.WR_E2E_PROVIDER_PORT || "18768"}`;
 
@@ -673,9 +673,7 @@ test("usage feedback coalesces state/doc refetch into a single draw and surfaces
     await expect(page.locator("#toast")).toContainText("已保存，当前页未更新");
     await page.locator("#toast button").click();
   } finally {
-    await request.post("/api/collections/cleanup", {
-      data: { doc_id: doc.id, feedback: true, confirm: true },
-    });
+    await resetUsageFeedbackWords(request, doc, ["lantern"]);
     await request.delete(`/api/documents/${doc.id}`);
   }
 });

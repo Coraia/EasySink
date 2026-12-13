@@ -3,6 +3,7 @@ import { sourceRuns } from './selection-range.js';
 const inkKey = (block, start, end) => `${block}:${start}:${end}`;
 const rectOf = r => ({x:r.x,y:r.y,width:r.width,height:r.height});
 const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+const annotationKey = a => JSON.stringify([a.block.id,a.start,a.end,a.note]);
 const cssText = css => ({font:css.font, color:css.color, letterSpacing:css.letterSpacing,
   fontKerning:css.fontKerning, fontFeatureSettings:css.fontFeatureSettings, fontVariantLigatures:css.fontVariantLigatures});
 
@@ -513,10 +514,9 @@ export class AnnotationReflow {
   }
   syncAnnotationBindings(state) {
     const annotations=this.pages.r.annotations;
-    const annKey=a=>`${a.block.id}:${a.start}:${a.end}:${a.note}`;
     const registryIndex=new Map();
     for(let i=0;i<annotations.length;i++) {
-      const k=annKey(annotations[i]);
+      const k=annotationKey(annotations[i]);
       if(!registryIndex.has(k)) registryIndex.set(k,i);
     }
     const stateAnnosByBlock=new Map();
@@ -528,7 +528,7 @@ export class AnnotationReflow {
     for(const item of state.suffixPieces || state.pieces) {
       if(!(item.gloss || item.word)) continue;
       const shown=stateAnnosByBlock.get(item.block)?.find(a=>a.start<=item.start && a.end>=item.end);
-      const index=shown?(registryIndex.get(annKey(shown)) ?? -1):-1;
+      const index=shown?(registryIndex.get(annotationKey(shown)) ?? -1):-1;
       for(const node of new Set([item.node,item.template].filter(Boolean))) {
         if(index>=0) {
           item.annotationIndex=index;
@@ -559,10 +559,9 @@ export class AnnotationReflow {
     let slice=performance.now();
     const doms=[];
     const p=this.pages, annotations=p.r.annotations;
-    const annKey=a=>`${a.block.id}:${a.start}:${a.end}:${a.note}`;
     const registryIndex=new Map();
     for(let i=0;i<annotations.length;i++) {
-      const k=annKey(annotations[i]);
+      const k=annotationKey(annotations[i]);
       if(!registryIndex.has(k)) registryIndex.set(k,i);
     }
     const stateAnnosByBlock=new Map();
@@ -629,7 +628,7 @@ export class AnnotationReflow {
             node.setAttribute('role','button');node.setAttribute('tabindex','0');node.setAttribute('aria-label',`查阅 ${item.word}`);
           }
           const shown=stateAnnosByBlock.get(item.block)?.find(a=>a.start<=item.start && a.end>=item.end);
-          const index=shown?(registryIndex.get(annKey(shown)) ?? -1):-1;
+          const index=shown?(registryIndex.get(annotationKey(shown)) ?? -1):-1;
           if(index>=0 && (item.gloss||item.word)) {
             item.annotationIndex=index;
             node.dataset.annotation=index;

@@ -109,6 +109,31 @@ export async function selectParagraph(page, index = 0) {
   await row.locator("[data-select-block]").click();
   await expect(page.locator("#reading-selection")).toBeVisible();
 }
+
+export async function resetUsageFeedbackWords(request, doc, words) {
+  const block = doc.blocks[0];
+  for (const word of words) {
+    const pos = block.text.toLowerCase().indexOf(word.toLowerCase());
+    if (pos < 0) continue;
+    const quote = block.text.slice(pos, pos + word.length);
+    const response = await request.post("/api/collections/usage-feedback", {
+      data: {
+        doc_id: doc.id,
+        anchor: {
+          version: doc.version,
+          block_id: block.id,
+          start: pos,
+          end: pos + word.length,
+          quote,
+        },
+        action: "auto",
+        scope_id: "default",
+      },
+    });
+    expect(response.ok()).toBe(true);
+  }
+}
+
 export async function read(page, id) {
   await page.goto("/#/read/" + id);
   await expect(page.locator(".reader")).toHaveAttribute(

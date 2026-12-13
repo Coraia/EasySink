@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { enableAll, readerDefaults } from './reader-helpers.js';
+import { enableAll, readerDefaults, resetUsageFeedbackWords } from './reader-helpers.js';
 
 const engine = process.env.WR_E2E_ENGINE || 'chromium';
 test.use({ browserName: engine, channel: engine === 'chromium' ? 'chrome' : '' });
@@ -16,6 +16,7 @@ test('backward pages after reopening preserve the opening and contiguous source'
   expect(response.ok()).toBe(true);
   const book = await response.json(), id = book.chapters[0].doc_id;
   const doc = await (await request.get(`/api/documents/${id}`)).json();
+  await resetUsageFeedbackWords(request, doc, ['river', 'small']);
   const steps = [];
   const settled = () => expect.poll(() => page.evaluate(() => document.querySelector('.reader')?.__curlRendererTest?.pages.r.interaction.canRecordPosition())).toBe(true);
   const record = async name => {
@@ -107,6 +108,7 @@ test('backward pages after reopening preserve the opening and contiguous source'
       expect(cursor, `${view.name}: complete visible window`).toBe(view.end);
     }
   } finally {
+    await resetUsageFeedbackWords(request, doc, ['river', 'small']);
     await info.attach('source-windows', { body: JSON.stringify(steps, null, 2), contentType: 'application/json' });
   }
 });
