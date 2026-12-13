@@ -114,8 +114,8 @@ GLOSSES = {
     "foedus": "盟约 / 圣约",
     "testamentum": "约 / 遗约",
     "consummatio saeculi": "世代的终结",
-    "actu primo": "首要实践 / 潜在实现（第一实现）",
-    "actu secundo": "次要实践 / 实际运作（第二实现）",
+    "actu primo": "第一实现 / 潜能已具（能力层面）",
+    "actu secundo": "第二实现 / 实际运作（行动层面）",
     # Citation / comparison abbreviations
     "comp": "参见 / 比较（compare 缩写）",
     "cp": "参见 / 比较（compare 缩写）",
