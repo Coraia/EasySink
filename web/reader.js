@@ -203,6 +203,9 @@ export class Reader {
       local.remove(`jump:${d.id}`);
       await this.restore(selector, { automatic: selector.resume_position === true, mark: !selector.resume_position, alignStart: selector.resume_position === true });
     }
+    if (s.signal.aborted) return;
+    await this.pages.observeViewport();
+    if (s.signal.aborted) return;
     const translationJump = this.handoff ? null : local.get(`translation-jump:${d.id}`);
     if (translationJump) {
       local.remove(`translation-jump:${d.id}`);

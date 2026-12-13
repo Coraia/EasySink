@@ -68,9 +68,18 @@ export class ReadingPages {
       this.wake();
       this.measure.remove();
     });
+  }
+  async observeViewport() {
+    const scope = this.r.scope;
+    // During initial pagination the visible spread can still be page one.
+    // Resizing from that provisional position would cancel a pending source jump.
+    if (this.layoutChanged($(".reading-columns").getBoundingClientRect())) {
+      await this.reflow(this.position(), {reason: "viewport"});
+      if (scope.signal.aborted) return;
+    }
     let timer;
     const resize = new ResizeObserver(() => {
-      if (reader.scope.signal.aborted) return;
+      if (scope.signal.aborted) return;
       const rect = $(".reading-columns")?.getBoundingClientRect();
       if (!rect || !this.layoutChanged(rect)) return;
       clearTimeout(timer);

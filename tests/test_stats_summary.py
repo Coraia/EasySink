@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from wise_reader.app import create_app
+from wise_reader.plugins.stats import _trim_quote
 from wise_reader.reading_assist import utf16
 
 
@@ -174,3 +175,22 @@ def test_stats_summary_respects_collections_plugin_switch_for_quote():
 
         assert off_data["top_books"][0]["quote"] is None
         assert not any("wr_collection" in sql for sql in seen_sql)
+
+
+def test_ranking_threshold_is_per_book_not_per_chapter_or_period():
+    with TestClient(create_app()) as c:
+        _, chapters = _create_book(c, "Two halves", "", "epub", [
+            ("One", "The first chapter."), ("Two", "The second chapter."),
+        ])
+        short = _add_doc(c, "Just opened", "A short essay.")
+        for doc, seconds in [(chapters[0], 30), (chapters[1], 30), (short, 59)]:
+            c.post("/api/stats/heartbeat", json={"doc_id": doc["id"], "seconds": seconds}).raise_for_status()
+        data = c.get("/api/stats/summary").json()
+        assert data["period_seconds"] == 119
+        assert [book["title"] for book in data["top_books"]] == ["Two halves"]
+
+
+def test_record_quote_never_splits_a_long_word():
+    assert _trim_quote("One " + "a" * 141) == "One…"
+    assert _trim_quote("a" * 141) is None
+    assert _trim_quote("a" * 139 + " more") == "a" * 139 + "…"

@@ -1,12 +1,17 @@
 import { $, e, devToolsEnabled } from "./core.js";
 import { createPageTurner, liftSpread, turnDirection } from "./study-page-turn.js";
+import {
+  ensureShellDefs,
+  measureShellMetrics,
+  renderBookShellSvgs,
+} from "./study-book-geometry.js";
 
 export const STUDY_TABS = [
   { id: "now", label: "此刻", href: "#/" },
-  { id: "catalog", label: "目录", href: "#/library" },
+  { id: "catalog", label: "书架", href: "#/library" },
   { id: "notes", label: "批注", href: "#/notes" },
   { id: "vocabulary", label: "词汇", href: "#/vocabulary" },
-  { id: "records", label: "书目", href: "#/records" },
+  { id: "records", label: "记录", href: "#/records" },
 ];
 
 export const CHILDREN_TAB = {
@@ -62,6 +67,9 @@ export function mountStudyBook(
   const cls = ["study-book", bookClass].filter(Boolean).join(" ");
   ctx.root.innerHTML = `<div class="study-stage" data-study-view="${e(activeTab)}">
     <div class="study-book-wrap">
+      <svg class="study-shell-svg is-decks" aria-hidden="true" focusable="false"></svg>
+      <svg class="study-shell-svg is-inactive" aria-hidden="true" focusable="false"></svg>
+      <svg class="study-shell-svg is-active-page" aria-hidden="true" focusable="false"></svg>
       <div class="${cls}" role="region" aria-label="${e(ariaLabel)}">
         <div class="study-page study-page-left">${leftHtml}</div>
         <div class="study-spine" aria-hidden="true"></div>
@@ -70,12 +78,69 @@ export function mountStudyBook(
       ${renderTabsHtml(ctx, activeTab)}
     </div>
   </div>`;
+  const wrap = $(".study-book-wrap", ctx.root);
+  ensureShellDefs();
+
+  const svgLayers = {
+    decksSvg: $(".study-shell-svg.is-decks", wrap),
+    inactiveSvg: $(".study-shell-svg.is-inactive", wrap),
+    activePageSvg: $(".study-shell-svg.is-active-page", wrap),
+  };
+
+  let lastMetricsKey = "";
+  const syncShellSvg = () => {
+    const metrics = measureShellMetrics(wrap);
+    if (!metrics) {
+      if (lastMetricsKey !== "collapsed") {
+        lastMetricsKey = "collapsed";
+        svgLayers.decksSvg.innerHTML = "";
+        svgLayers.inactiveSvg.innerHTML = "";
+        svgLayers.activePageSvg.innerHTML = "";
+      }
+      return;
+    }
+    const key = [
+      metrics.width.toFixed(1),
+      metrics.height.toFixed(1),
+      metrics.leftX.toFixed(1),
+      metrics.topY.toFixed(1),
+      metrics.spineX.toFixed(1),
+      metrics.rightX.toFixed(1),
+      metrics.bottomY.toFixed(1),
+      ...metrics.tabs.map((t) => `${t.id}:${t.y.toFixed(1)}:${t.h.toFixed(1)}:${t.protrude.toFixed(1)}:${t.active ? 1 : 0}${t.disabled ? "d" : ""}`),
+    ].join("|");
+    if (key === lastMetricsKey) return;
+    lastMetricsKey = key;
+    renderBookShellSvgs(svgLayers, metrics, activeTab);
+  };
+
+  syncShellSvg();
+
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(syncShellSvg);
+    observer.observe(wrap);
+    const bookEl = $(".study-book", wrap);
+    if (bookEl) observer.observe(bookEl);
+    ctx.scope?.cleanup(() => observer.disconnect());
+  }
+
+  for (const tabEl of wrap.querySelectorAll(".study-tab:not(.is-active)")) {
+    const tabId = tabEl.dataset.studyTab;
+    const setHovered = (on) => {
+      const group = svgLayers.inactiveSvg.querySelector(`[data-shell-tab="${tabId}"]`);
+      group?.classList.toggle("is-hovered", on);
+    };
+    tabEl.addEventListener("mouseenter", () => setHovered(true));
+    tabEl.addEventListener("mouseleave", () => setHovered(false));
+  }
+
   const shell = {
     stage: $(".study-stage", ctx.root),
     book: $(".study-book", ctx.root),
     left: $(".study-page-left", ctx.root),
     right: $(".study-page-right", ctx.root),
     tabs: $(".study-tabs", ctx.root),
+    syncShellSvg,
   };
   const turner = createPageTurner(shell, ctx.scope, lifted && { lifted, direction });
   shell.turn = turner.turn;

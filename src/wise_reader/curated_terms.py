@@ -39,6 +39,9 @@ GLOSSES = {
     "mesites": "中保 / 调停者",
     "presbuteros": "长老",
     "presbuteroi": "长老（复数）",
+    "hoi neoteroi": "较年轻的人（复数）",
+    "aggeloi": "使者 / 天使（复数）",
+    "diakonoi": "仆人 / 执事（复数）",
     "nous": "心智 / 理性",
     "eudokia": "美意 / 喜悦",
     # Hebrew theological terms

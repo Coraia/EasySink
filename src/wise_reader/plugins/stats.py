@@ -45,8 +45,10 @@ def _trim_quote(raw: str | None) -> str | None:
     if len(text) <= QUOTE_MAX_CHARS:
         return text
     cut = text[: QUOTE_MAX_CHARS - 1]
-    if " " in cut[80:]:
-        cut = cut.rsplit(" ", 1)[0]
+    if text[len(cut)] != " ":
+        cut = cut.rpartition(" ")[0]
+        if not cut:
+            return None
     return cut.rstrip(" ,;:-") + "…"
 
 
@@ -230,7 +232,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
 
         combined = list(book_agg.values()) + article_entries
         combined.sort(key=lambda item: (-item["seconds"], item["title"]))
-        top_raw = combined[:5]
+        top_raw = [entry for entry in combined[:5] if entry["seconds"] >= 60]
 
         collections_enabled = ctx.store.is_plugin_enabled("collections", True)
         top_books: list[dict] = []

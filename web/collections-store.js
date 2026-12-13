@@ -100,10 +100,16 @@ export function createCollectionsStore() {
   };
 }
 
+export function sourceTitle(bookTitle, chapterTitle) {
+  const book = bookTitle?.trim() || "";
+  const chapter = chapterTitle?.trim() || "";
+  // PDF range titles already include the book name followed by the page range.
+  if (!book || chapter === book || chapter.startsWith(`${book} · `)) return chapter;
+  return chapter ? `${book} · ${chapter}` : book;
+}
+
 export const collectionSource = (item) =>
-  [item.book_title, item.title]
-    .filter((value, i, all) => value && all.indexOf(value) === i)
-    .join(" · ") || "保存的来源";
+  sourceTitle(item.book_title, item.title) || "保存的来源";
 export const contextText = (context) =>
   sourceExcerpt(
     typeof context === "string"

@@ -88,10 +88,10 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     );
     expect(tabInfo.map((t) => t.text)).toEqual([
       "此刻",
-      "目录",
+      "书架",
       "批注",
       "词汇",
-      "书目",
+      "记录",
       "绘本",
     ]);
     for (const t of tabInfo) {
@@ -349,7 +349,7 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(page.locator(".study-tabs .study-tab")).toHaveCount(6);
 
     for (const [tab, kicker] of [
-      ["catalog", "目录"],
+      ["catalog", "书架"],
       ["notes", "批注"],
       ["vocabulary", "词汇"],
       ["records", "阅读记录"],
@@ -421,8 +421,12 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
 
     await page.goto("/#/library");
     await expect(page.locator(".study-book")).toBeVisible();
-    await expect(page.locator('[data-catalog-part="reading"]')).toBeVisible();
-    await expect(page.locator('[data-catalog-part="unread"]')).toBeVisible();
+    await expect(page.locator('.study-page-left [data-catalog-part="reading"]')).toBeVisible();
+    await expect(page.locator('.study-page-right [data-catalog-part="unread"]')).toBeVisible();
+    for (const [width, height] of [[960, 640], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator('[data-az="Z"]')).toBeInViewport({ ratio: 0.99 });
+    }
 
     // Independent numbering starts at 1. in each part
     await expect(
@@ -511,13 +515,14 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     expect(patchRes.ok()).toBeTruthy();
 
     await page.goto("/#/notes");
+    await page.locator(`[data-notes-book="doc:${doc.id}"]`).click();
     await expect(page.locator(".notes-quote-box").first()).toContainText(
       "A careful sentence worth excerpting",
     );
     await expect(page.locator(".study-book")).not.toContainText("短暂的事物");
 
     // A3 manage dialog opens instead of throwing on the selection scope.
-    await page.locator("[data-notes-manage]").click();
+    await page.getByRole("button", { name: "资料管理 ⋯" }).click();
     await expect(page.locator(".collections-dialog")).toBeVisible();
     await page.locator(".collections-dialog [data-close]").click();
     await expect(page.locator(".collections-dialog")).toHaveCount(0);
@@ -530,7 +535,7 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
 
     // Compatibility route: #/collections?kind=word routes to A4 词汇
     await page.goto("/#/collections?kind=word");
-    await expect(page.locator(".vocab-word").first()).toContainText("ephemera");
+    await expect(page.locator(`[data-word-id="${wordRec.id}"] .vocab-word`)).toHaveText("ephemera");
   });
 
   test("A3 gathers every chapter of a book under one heading", async ({ request, page }) => {
@@ -556,10 +561,29 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     ).toBeTruthy();
 
     await page.goto("/#/notes");
+    const summary = page.locator(`[data-notes-book="book:${book.id}"]`);
+    await expect(summary).toContainText("共 2 条");
+    await expect(page.locator(".notes-entry")).toHaveCount(0);
+    await summary.click();
     const heads = page.locator(".study-page-left .notes-book-head", { hasText: "Grouped Tales" });
     await expect(heads).toHaveCount(1);
     await expect(heads).toContainText("共 2 条");
     await expect(page.locator(".study-book")).not.toContainText("Grouped Tales · First Tale");
+    await page.getByRole("button", { name: /^笔记/ }).click();
+    await expect(heads).toContainText("共 1 条");
+    await expect(page.locator(".notes-entry")).toContainText("山丘上的结尾");
+    await page.locator(".notes-entry").hover();
+    await page.locator("[data-delete-uid]").click();
+    await expect(page.locator(".notes-book-head")).toContainText("共 0 条");
+    await page.locator("[data-notes-back]").click();
+    await expect(summary).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^笔记/ })).toHaveClass(/is-active/);
+    await page.getByRole("button", { name: /^摘录划线/ }).click();
+    await expect(summary).toContainText("共 1 条");
+    await summary.click();
+    await expect(page.locator(".notes-entry")).toContainText("beside a quiet river");
+    await page.locator("[data-jump-uid]").click();
+    await expect(page).toHaveURL(new RegExp(`/read/${chapters[0].id}$`));
   });
   test("A4 vocabulary shows honest old-backend degradation and #185 mastery toggle (true/false only)", async ({
     request,
@@ -606,10 +630,11 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     });
 
     await page.goto("/#/vocabulary");
-    await expect(page.locator(".vocab-word").first()).toContainText(
+    const saved = page.locator(`[data-word-id="${wordRec.id}"]`);
+    await expect(saved.locator(".vocab-word")).toContainText(
       "Serendipity",
     );
-    await expect(page.locator(".vocab-meaning").first()).toContainText(
+    await expect(saved.locator(".vocab-meaning")).toContainText(
       "意外发现珍奇事物的运气",
     );
     await expect(page.locator("[data-mastery-degraded]").first()).toContainText(
@@ -680,6 +705,47 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     );
   });
 
+  test("light review persists separate feedback for the same word and never writes on skip", async ({ page, request }) => {
+    const ids = [];
+    for (const text of ["A bank beside a river.", "The bank lends money.", "Read a book today."]) {
+      const doc = await createDoc(request, text, text);
+      const saved = await saveCollection(request, doc, "word", text.includes("bank") ? "bank" : "book");
+      ids.push(saved.item.id);
+    }
+    await page.route("**/api/collections?kind=word*", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const items = data.items.filter(item => ids.includes(item.id));
+      await route.fulfill({ response, json: { ...data, items, total: items.length } });
+    });
+    const writes = [];
+    page.on("request", req => {
+      if (req.url().endsWith("/collections/feedback")) writes.push(req.postDataJSON());
+    });
+    await page.goto("/#/vocabulary");
+    await expect(page.locator(".vocab-word")).toHaveText(["bank", "bank", "book"]);
+    await expect(page.locator(".vocab-phonetic").first()).toHaveText(/^\/.+\/$/);
+    await expect(page.locator(".vocab-meaning").first()).toContainText("本地词典");
+    await expect(page.locator("[data-pending]")).toHaveText("待复习 3");
+    await page.locator("[data-pending]").click();
+    await page.locator("[data-review-start]").click();
+    await expect(page.locator(".vocab-context")).toContainText("lends money");
+    await page.locator("[data-feedback=true]").click();
+    await expect(page.locator(".vocab-context")).toContainText("beside a river");
+    await page.locator("[data-feedback=false]").click();
+    await expect(page.locator(".vocab-word")).toHaveText("book");
+    await page.locator("[data-skip]").click();
+    await expect(page.locator(".vocab-review")).toContainText("本轮复习结束");
+    await page.locator("[data-review-end]").click();
+    await expect(page.locator(".vocab-word")).toHaveText(["bank", "book"]);
+    await page.reload();
+    await expect(page.locator("[data-pending]")).toHaveText("待复习 2");
+    await expect(page.locator("[data-toggle-word]")).toHaveText([/已掌握/, /待巩固/, /未反馈/]);
+    expect(writes.map(w => w.understood)).toEqual([true, false]);
+    await page.locator(".vocab-source-btn").first().click();
+    await expect(page.locator(".reader")).toHaveAttribute("data-document-id", String(writes[0].doc_id));
+  });
+
   test("A5 records degrades honestly on 404 (no fake zero), renders #185 summary, and surfaces 500", async ({
     page,
   }) => {
@@ -731,8 +797,12 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
       });
     });
     await page.reload();
-    await expect(page.locator("[data-records-period]")).toContainText("1 小时 30 分");
+    // The rolling response starts Saturday. Only Monday through Friday belong to this week.
+    await expect(page.locator("[data-records-period]")).toContainText("1 小时 5 分");
     await expect(page.locator(".records-bar-col")).toHaveCount(7);
+    await expect(page.locator(".records-bar-label")).toHaveText(["一", "二", "三", "四", "五", "六", "日"]);
+    await expect(page.locator(".records-bar-col").first()).toHaveAttribute("title", /2026-12-07/);
+    await expect(page.locator(".records-bar-fill")).toHaveCount(5);
     await expect(page.locator(".records-top-row")).toContainText("Focused Reading");
 
     // 3) 500 surfaces explicit error

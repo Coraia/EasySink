@@ -292,11 +292,12 @@ test("notes on re-projected merged PDF blocks jump to converted reading text ins
   expect(created.ok()).toBeTruthy();
 
   await page.goto("/#/notes");
-  const item = page.locator("#notes-list .list-item", {
+  await page.locator("[data-notes-book]", { hasText: "Re-projected merged block note" }).click();
+  const item = page.getByRole("article").filter({
     hasText: "Re-projected merged block note",
   });
   await expect(item).toBeVisible();
-  await item.locator("[data-jump-note]").click();
+  await item.getByRole("button", { name: "回原文 →" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/read/${docId}$`));
   await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");

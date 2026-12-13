@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from wise_reader.assist_context import public_payload
 from wise_reader.collections_source import anchor_key, content, digest, exists, index, is_body_anchor, packed, resolve, union_anchor, validate
 from wise_reader.content import Anchor
+from wise_reader.lexicon import normalize_query
 
 MAX_ROWS = 2000
 TABLES = {"collections": "wr_collection", "feedback": "wr_collection_feedback"}
@@ -494,6 +495,7 @@ class Collections:
         if kind != "word":
             return {"items": items, "total": total}
         if items:
+            dictionary = self.lexicon.lookup_exact_many(entry["quote"] for entry in items) if self.lexicon else {}
             dedupes = [key(entry, "feedback") for entry in items]
             placeholders = ",".join("?" for _ in dedupes)
             fb_rows = self.store.query(
@@ -505,6 +507,9 @@ class Collections:
             }
             for entry, dedupe in zip(items, dedupes):
                 entry["understood"] = understood_by_dedupe.get(dedupe)
+                if match := dictionary.get(normalize_query(entry["quote"])):
+                    entry["phonetic"] = match.phonetic
+                    entry["dictionary_meaning"] = match.gloss()
         since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="microseconds")
         week_new = self.store.query_one(
             "SELECT COUNT(*) AS n FROM wr_collection WHERE deleted=0 AND kind='word' AND created_at>=?",
@@ -568,13 +573,23 @@ class Collections:
                     current = None
             if not state["enabled"]:
                 return {"enabled": False, "item": None, "reason": "已关闭再次遇见"}
+            count = self.store.query_one(
+                "SELECT COUNT(*) AS n FROM wr_collection c LEFT JOIN wr_collection_seen s ON s.item_id=c.id"
+                " WHERE c.deleted=0 AND COALESCE(s.snoozed_until,'')<=?", (day,)
+            )["n"]
+            interval = 7 if count < 5 else 3 if count < 15 else 1
+            result = {"enabled": True, "interval_days": interval}
             if current and state["day"] == day and action != "next":
-                return {"enabled": True, "item": item(current)}
+                return {**result, "item": item(current)}
+            if current and action is None and state["day"]:
+                elapsed = (today - date.fromisoformat(state["day"])).days
+                if 0 < elapsed < interval:
+                    return {**result, "item": None, "reason": "尚未到下次重温时间"}
             recent = (today - timedelta(days=7)).isoformat()
             exclude = state["item_id"] if action == "next" else -1
             choice = self.store.query_one("SELECT c.* FROM wr_collection c LEFT JOIN wr_collection_seen s ON s.item_id=c.id WHERE c.deleted=0 AND c.id!=? AND COALESCE(s.snoozed_until,'')<=? AND (s.last_day IS NULL OR s.last_day<=?) ORDER BY (s.last_day IS NOT NULL),s.last_day,c.id LIMIT 1", (exclude or -1, day, recent))
-            self.store.execute("UPDATE wr_collection_resurface SET day=?,item_id=? WHERE id=1", (day, choice["id"] if choice else None))
             if not choice:
-                return {"enabled": True, "item": None, "reason": "暂无未在近期展示的收藏"}
+                return {**result, "item": None, "reason": "暂无未在近期展示的收藏"}
+            self.store.execute("UPDATE wr_collection_resurface SET day=?,item_id=? WHERE id=1", (day, choice["id"]))
             self.store.execute("INSERT INTO wr_collection_seen(item_id,last_day,seen_count) VALUES(?,?,1) ON CONFLICT(item_id) DO UPDATE SET last_day=excluded.last_day,seen_count=wr_collection_seen.seen_count+1", (choice["id"], day))
-            return {"enabled": True, "item": item(choice)}
+            return {**result, "item": item(choice)}

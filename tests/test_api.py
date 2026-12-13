@@ -58,6 +58,21 @@ def test_curated_terms_take_precedence_over_repeated_dictionary_words(tmp_path, 
     assert any(f["text"] == "specie" and "硬币" in f["note"] for f in created["fragments"])
 
 
+def test_greek_church_terms_override_dictionary_without_reinterpreting_game(tmp_path, monkeypatch):
+    c = client(tmp_path, monkeypatch)
+    text = "The church called them hoi neoteroi, aggeloi and diakonoi. HOI is a game."
+    doc = c.post("/api/documents", json={"title": "Greek terms", "text": text}).json()
+    curated = {
+        f["text"]: f["note"] for block in doc["blocks"] for f in block["fragments"]
+        if f.get("source") == "curated-term"
+    }
+    assert curated == {
+        "hoi neoteroi": "较年轻的人（复数）",
+        "aggeloi": "使者 / 天使（复数）",
+        "diakonoi": "仆人 / 执事（复数）",
+    }
+
+
 def test_feedback_known_disappears_on_refetch(tmp_path, monkeypatch):
     c = client(tmp_path, monkeypatch)
     text = "The ubiquitous serendipity of photosynthesis is rare."

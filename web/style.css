@@ -2684,7 +2684,7 @@ body.immersive .tool-panel {
 /* Production spread: chrome is an overlay, never part of pagination geometry. */
 body.paged-reading {
   overflow: hidden;
-  overscroll-behavior-x: none;
+  overscroll-behavior: none;
 }
 body.paged-reading .top,
 body.paged-reading .sidebar {

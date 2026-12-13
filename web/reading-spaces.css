@@ -22,11 +22,13 @@ body.children-space #app {
 }
 
 .cs-header {
-  height: 54px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--book-rule, var(--border)) 60%, transparent);
 }
 
 .cs-brand {
@@ -50,26 +52,67 @@ body.children-space #app {
 }
 
 .cs-today-badge {
-  padding: 7px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 15px;
   border-radius: 10px;
   background: var(--book-paper, var(--paper));
   border: 1px solid var(--book-rule, var(--border));
-  font-size: 13px;
+  font-family: var(--study-serif, Georgia, serif);
+  font-size: 13.5px;
   color: var(--book-ink, var(--ink));
+  box-shadow: 0 2px 6px rgba(40, 30, 18, 0.05);
 }
 
 .cs-today-badge strong {
+  color: #b46233;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+:root[data-theme="night"] .cs-today-badge strong {
   color: var(--book-accent, var(--accent));
-  font-size: 15px;
+}
+
+.cs-badge-icon {
+  width: 17px;
+  height: 17px;
+  stroke: #b46233;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
+}
+
+:root[data-theme="night"] .cs-badge-icon {
+  stroke: var(--book-accent, var(--accent));
 }
 
 .cs-parent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 14px;
   border-radius: 10px;
   border: 1px solid var(--book-rule, var(--border));
   background: var(--book-paper, var(--paper));
   color: var(--book-ink, var(--ink));
-  font-size: 13px;
+  font-family: var(--study-serif, Georgia, serif);
+  font-size: 13.5px;
+  box-shadow: 0 2px 6px rgba(40, 30, 18, 0.05);
+}
+
+.cs-lock-icon {
+  width: 14px;
+  height: 14px;
+  stroke: var(--book-muted, var(--muted));
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
 }
 
 .cs-stats-error {
@@ -104,16 +147,21 @@ body.children-space #app {
   border-radius: 9px 2px 2px 9px;
   background-image: linear-gradient(
     to left,
-    var(--book-gutter) 0,
-    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
-    transparent 60px
+    color-mix(in srgb, var(--book-gutter) 135%, transparent) 0,
+    var(--book-gutter) 10px,
+    color-mix(in srgb, var(--book-gutter) 35%, transparent) 28px,
+    transparent 68px
   );
   box-shadow:
-    -1px 1px 0 var(--book-edge),
-    -2px 2px 0 var(--book-paper),
-    -3px 3px 0 var(--book-edge),
-    -4px 4px 0 var(--book-paper),
-    -5px 5px 0 var(--book-board-edge);
+    -2px 0 0 var(--book-paper),
+    -3px 0 0 var(--book-edge),
+    -5px 0 0 var(--book-paper),
+    -6px 0 0 var(--book-edge),
+    -8px 0 0 var(--book-paper),
+    -9px 0 0 var(--book-board-edge),
+    0 2px 0 var(--book-edge),
+    0 4px 0 var(--book-paper),
+    0 5px 0 var(--book-board-edge);
 }
 
 .cs-art {
@@ -170,16 +218,21 @@ body.children-space #app {
   border-radius: 2px 9px 9px 2px;
   background-image: linear-gradient(
     to right,
-    var(--book-gutter) 0,
-    color-mix(in srgb, var(--book-gutter) 40%, transparent) 16px,
-    transparent 60px
+    color-mix(in srgb, var(--book-gutter) 135%, transparent) 0,
+    var(--book-gutter) 10px,
+    color-mix(in srgb, var(--book-gutter) 35%, transparent) 28px,
+    transparent 68px
   );
   box-shadow:
-    1px 1px 0 var(--book-edge),
-    2px 2px 0 var(--book-paper),
-    3px 3px 0 var(--book-edge),
-    4px 4px 0 var(--book-paper),
-    5px 5px 0 var(--book-board-edge);
+    2px 0 0 var(--book-paper),
+    3px 0 0 var(--book-edge),
+    5px 0 0 var(--book-paper),
+    6px 0 0 var(--book-edge),
+    8px 0 0 var(--book-paper),
+    9px 0 0 var(--book-board-edge),
+    0 2px 0 var(--book-edge),
+    0 4px 0 var(--book-paper),
+    0 5px 0 var(--book-board-edge);
 }
 
 .cs-story-excerpt {
@@ -265,18 +318,20 @@ body.children-space #app {
 
 .cs-book-cover {
   position: relative;
-  height: 170px;
-  border-radius: 3px 6px 6px 3px;
-  border-left: 8px solid #c77b55;
+  height: 184px;
+  border-radius: 4px 8px 8px 4px;
+  border-left: 10px solid #c77b55;
   background: var(--book-paper-alt, #f2eee4);
   overflow: hidden;
-  padding: 14px;
+  padding: 16px 14px 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   box-shadow:
-    inset 2px 0 4px rgba(0, 0, 0, 0.12),
-    2px 5px 12px rgba(40, 30, 18, 0.16);
+    inset 3px 0 5px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 6px 14px -4px rgba(40, 30, 18, 0.2),
+    2px 4px 8px rgba(40, 30, 18, 0.12);
 }
 
 .cs-book-cover-title {
@@ -290,13 +345,14 @@ body.children-space #app {
 
 .cs-book-cover img {
   position: absolute;
-  right: 8px;
-  bottom: 4px;
-  height: 92px;
+  right: 10px;
+  bottom: 6px;
+  height: 98px;
   object-fit: contain;
 }
 
 .cs-book-name {
+  font-family: var(--study-serif, Georgia, serif);
   font-size: 13px;
   font-weight: 500;
   color: var(--book-ink, var(--ink));
@@ -304,14 +360,16 @@ body.children-space #app {
 
 /* An empty wooden cubby waiting for the next book. */
 .cs-empty-slot {
-  min-height: 170px;
-  border-radius: 6px;
-  border: 9px solid #d7b98d;
-  border-top-width: 6px;
-  background: linear-gradient(180deg, #efdcbd 0%, #e5cba3 100%);
+  height: 184px;
+  border-radius: 8px;
+  border: 10px solid #d7b98d;
+  border-top-width: 7px;
+  border-bottom-width: 14px;
+  background: linear-gradient(180deg, #ecd8b8 0%, #e1c69d 100%);
   box-shadow:
-    inset 0 3px 7px rgba(80, 55, 20, 0.2),
-    2px 5px 12px rgba(40, 30, 18, 0.12);
+    inset 0 5px 10px rgba(80, 55, 20, 0.22),
+    inset 0 -3px 6px rgba(255, 255, 255, 0.25),
+    0 6px 14px -4px rgba(40, 30, 18, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -319,13 +377,14 @@ body.children-space #app {
 }
 
 .cs-wooden-plaque {
-  padding: 7px 14px;
+  padding: 8px 16px;
   border-radius: 5px;
-  background: #f3e4cb;
+  background: #f5e7cf;
   border: 1px solid #c7a97e;
   color: #5b4324;
-  font-size: 13px;
+  font-size: 13.5px;
   font-family: var(--study-serif, Georgia, serif);
+  box-shadow: 0 2px 5px rgba(80, 55, 20, 0.16);
 }
 
 :root[data-theme="night"] .cs-empty-slot {
