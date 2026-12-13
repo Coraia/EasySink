@@ -60,9 +60,42 @@ export function setupReadingInteractions(r) {
     r.renderSelection();
   };
   r.paragraphAnchor = (id) => paragraphAnchor(r, id);
+  // WKWebView can leave stale raster tiles after CSS.highlights.delete("reader-selection")
+  // (#172). Flipping opacity on the previously highlighted [data-block] for one
+  // frame forces a paint-only tile invalidation without triggering layout reflow.
+  let selectionHighlightBlocks = new Set();
+  let selectionRepaintFrame = 0;
+  let selectionRepaintBlocks = [];
+  const finishSelectionRepaint = () => {
+    if (selectionRepaintFrame) {
+      cancelAnimationFrame(selectionRepaintFrame);
+      selectionRepaintFrame = 0;
+    }
+    for (const block of selectionRepaintBlocks) {
+      if (block.isConnected) block.style.opacity = "";
+    }
+    selectionRepaintBlocks = [];
+  };
+  const invalidateSelectionRepaint = (blocks) => {
+    const targets = [...blocks].filter((el) => el?.isConnected);
+    if (!targets.length) return;
+    finishSelectionRepaint();
+    selectionRepaintBlocks = targets;
+    for (const block of targets) block.style.opacity = "0.999";
+    selectionRepaintFrame = requestAnimationFrame(() => {
+      selectionRepaintFrame = 0;
+      for (const block of selectionRepaintBlocks) {
+        if (block.isConnected) block.style.opacity = "";
+      }
+      selectionRepaintBlocks = [];
+    });
+  };
+  r.scope.cleanup(finishSelectionRepaint);
   r.paintSelection = () => {
     const anchor = r.selection;
     const precise = Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
+    const previousBlocks = selectionHighlightBlocks;
+    const nextBlocks = new Set();
     $(".reader").classList.toggle("precise-selection", precise);
     $("#article").classList.toggle("has-reader-selection", Boolean(anchor && anchor.kind !== "image"));
     globalThis.CSS?.highlights?.delete("reader-selection");
@@ -72,9 +105,20 @@ export function setupReadingInteractions(r) {
         const range = selection.getRangeAt(0);
         if (range.intersectsNode($("#article"))) {
           const live = liveSelectionRanges(r, range);
-          if (live.length) CSS.highlights.set("reader-selection", new Highlight(...live));
+          if (live.length) {
+            CSS.highlights.set("reader-selection", new Highlight(...live));
+            for (const item of live) {
+              const el = item.startContainer.nodeType === 1
+                ? item.startContainer
+                : item.startContainer.parentElement;
+              const block = el?.closest("[data-block]");
+              if (block) nextBlocks.add(block);
+            }
+          }
         }
       }
+      selectionHighlightBlocks = nextBlocks;
+      if (!nextBlocks.size && previousBlocks.size) invalidateSelectionRepaint(previousBlocks);
       return;
     }
     const parts = anchorSegments(anchor);
@@ -91,8 +135,11 @@ export function setupReadingInteractions(r) {
     $$("#article [data-pdf-object]").forEach((el) =>
       el.classList.toggle("is-selected", Boolean(anchor?.kind === "image" && el.dataset.pdfObject === anchor.block_id)),
     );
-    if (!anchor) return;
-    if (anchor.kind === "image") return;
+    if (!anchor || anchor.kind === "image") {
+      selectionHighlightBlocks = nextBlocks;
+      if (precise && previousBlocks.size) invalidateSelectionRepaint(previousBlocks);
+      return;
+    }
     const ranges = [];
     $$("#article [data-block]").forEach((block) => {
       const part = parts.find(p => p.block_id === block.dataset.block);
@@ -107,10 +154,16 @@ export function setupReadingInteractions(r) {
           );
           ranges.push(range);
           r.selectedTextRanges.push({ range, start: offset, end, block });
+          nextBlocks.add(block);
         }
       }
     });
-    if (precise) CSS.highlights.set("reader-selection", new Highlight(...ranges));
+    selectionHighlightBlocks = nextBlocks;
+    if (precise) {
+      CSS.highlights.set("reader-selection", new Highlight(...ranges));
+      const cleared = [...previousBlocks].filter((block) => !nextBlocks.has(block));
+      if (cleared.length) invalidateSelectionRepaint(cleared);
+    }
   };
   r.positionSelection = () => {
     const menu = $("#reading-selection");

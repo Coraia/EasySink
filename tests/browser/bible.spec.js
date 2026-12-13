@@ -474,6 +474,20 @@ test("colon-terminated and cross-block Bible citations highlight both halves and
           ),
         )
         .toEqual(["Phil. 2:9-11", "I Cor.", "6:14; 15:20-22", "II Cor. 4:10"]);
+      // #175: highlight ranges must stay connected and repaint nudges must clear.
+      await expect
+        .poll(() =>
+          page.evaluate(() => ({
+            connected: [...(CSS.highlights.get("bible-reference") || [])].every(
+              (r) => r.startContainer.isConnected && r.endContainer.isConnected,
+            ),
+            hoverPriority: CSS.highlights.get("bible-reference-hover")?.priority,
+            cleanOpacity: [...document.querySelectorAll("#article [data-block]")].every(
+              (el) => el.style.opacity === "",
+            ),
+          })),
+        )
+        .toEqual({ connected: true, hoverPriority: 1, cleanOpacity: true });
 
       const card = page.getByRole("dialog", { name: "圣经经文" });
       const heading = card.getByRole("heading");

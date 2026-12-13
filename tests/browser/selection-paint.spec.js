@@ -96,7 +96,14 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     await expect(page.locator('#reading-selection')).toBeHidden();
     await expect(page.locator('#article .is-selected')).toHaveCount(0);
     await expect(page.locator('#article')).not.toHaveClass(/has-reader-selection/);
-    if (precise) expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
+    if (precise) {
+      expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
+      await expect.poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+        ),
+      ).toBe(true);
+    }
   });
 }
 
