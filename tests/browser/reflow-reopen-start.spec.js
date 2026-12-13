@@ -42,17 +42,20 @@ test('backward pages after reopening preserve the opening and contiguous source'
           to: p.offsets.get(block.dataset.block) + +block.dataset.end, text, inside };
       }).filter(part => part.end > part.start);
       const view = p.currentPresentation();
-      return { name, index: p.index, position: p.r.position(), start: global(view.start), end: global(view.end), fragments };
+      const opening = p.pages[0].map(part => ({ from: p.offsets.get(part.id) + part.start, to: p.offsets.get(part.id) + part.end }));
+      return { name, index: p.index, position: p.r.position(), start: global(view.start), end: global(view.end), fragments, opening,
+        overflow: Math.max(...[...document.querySelectorAll('#article .page-leaf')].map(leaf => leaf.scrollHeight - leaf.clientHeight)) };
     }, name);
     steps.push(step);
     console.log(name, JSON.stringify({ start: step.start, end: step.end, ratio: step.position.ratio }));
     return step;
   };
-  const turn = async (direction, index) => {
+  const turn = async (direction, name) => {
+    const before = await page.locator('.reader').getAttribute('data-source-position');
     await page.locator(`#reading-edge-${direction}`).click();
-    await expect(page.locator('.reader')).toHaveAttribute('data-page-index', String(index));
+    await expect(page.locator('.reader')).not.toHaveAttribute('data-source-position', before);
     await settled();
-    return record(`${direction}-${index + 1}`);
+    return record(name);
   };
   try {
     await page.goto(`/?readingPerf=1#/read/${id}`);
@@ -70,7 +73,7 @@ test('backward pages after reopening preserve the opening and contiguous source'
     await page.locator('.annotation-pop .close').click();
     await settled();
     await record('marked');
-    for (let i = 1; i <= 3; i++) await turn('next', i);
+    for (let i = 1; i <= 3; i++) await turn('next', `next-${i + 1}`);
     const departed = steps.at(-1);
     await page.evaluate(async () => {
       const pending = [];
@@ -87,8 +90,14 @@ test('backward pages after reopening preserve the opening and contiguous source'
     const reopened = await record('reopened');
     expect(reopened.start).toBe(departed.start);
     const backward = [reopened];
-    for (let i = 2; i >= 0; i--) backward.unshift(await turn('prev', i));
+    // A reverse-packed window may not end on a canonical boundary; at most one
+    // extra junction turn precedes the canonical opening, never a split opening.
+    while (backward[0].start > 0 && backward.length <= reopened.index + 1) backward.unshift(await turn('prev', `prev-${backward.length}`));
+    expect(backward.length).toBeLessThanOrEqual(reopened.index + 2);
     expect(backward[0].start).toBe(0);
+    expect(backward[0].index).toBe(0);
+    expect(backward.slice(1).map(view => view.index).every(index => index > 0)).toBe(true);
+    expect(backward[0].fragments.map(({ from, to }) => ({ from, to }))).toEqual(backward[0].opening);
     expect(backward[0].position.start).toBe(0);
     expect(backward[0].position.ratio).toBe(0);
     await expect(page.locator(`#article [data-word="small"][data-source-block="${doc.blocks[0].id}"]`)).toHaveCount(7);
@@ -105,6 +114,7 @@ test('backward pages after reopening preserve the opening and contiguous source'
         expect(normalize(fragment.text), `${view.name}: rendered source`).toBe(normalize(source));
         cursor = fragment.to;
       }
+      expect(view.overflow, `${view.name}: page leaf does not overflow`).toBeLessThanOrEqual(1);
       expect(cursor, `${view.name}: complete visible window`).toBe(view.end);
     }
   } finally {

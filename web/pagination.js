@@ -440,7 +440,8 @@ export class ReadingPages {
         !packet.incomingCarry.length && !packet.excludedCarry?.length &&
         (forward?boundary>=0:boundary>=this.count) && boundary%this.count===0
         ? this.pages.slice(forward?boundary:boundary-this.count,forward?boundary+this.count:boundary) : null;
-      const builder=canonical?(forward?canonical:canonical.reverse()).values():forward?packet.buildPages():packet.reversePages(current.start);
+      const floor=!forward && this.complete && !this.canonicalDirty ? this.pages[this.count]?.[0] : null;
+      const builder=canonical?(forward?canonical:canonical.reverse()).values():forward?packet.buildPages():packet.reversePages(current.start,floor);
       try {
         let done=false;
         while(!done && packet.pages.length<this.count) {
@@ -463,7 +464,9 @@ export class ReadingPages {
         });
         const points=this.presentationPoints(snapshots);
         if(!points.start || !points.end)return null;
-        const index=history?history.canonicalIndex:from?this.spreadFor(points.start):Math.max(0,current.canonicalIndex+direction*this.count);
+        const opening=points.start.block_id===this.r.doc.blocks[0].id && points.start.start===0;
+        const index=history?history.canonicalIndex:from?this.spreadFor(points.start):
+          Math.max(forward||opening?0:this.count,current.canonicalIndex+direction*this.count);
         const view={snapshots,...points,identity,boundaryIdentity:this.presentationBoundaryIdentity(),canonicalIndex:index,
           incomingCarry:packet.incomingCarry,outgoingCarry:[]};
         return this.presentationPacket(view,history?{historyIndex}:{direction});
@@ -569,22 +572,27 @@ export class ReadingPages {
       2
     );
   }
-  *reversePages(cursor) {
-    let order=this.r.doc.blocks.findIndex(b=>b.id===cursor.block_id),end=cursor.start,page=[],used=0,slice=performance.now();
-    const height=this.height;
+  // `floor` is the first part after the canonical opening. A backward page
+  // either absorbs the whole opening or ends at the floor, so the next turn
+  // lands on the canonical opening instead of a split-off opening remnant.
+  *reversePages(cursor, floor=null) {
+    let order=this.r.doc.blocks.findIndex(b=>b.id===cursor.block_id),end=cursor.start,page=[],used=0,slice=performance.now(),atFloor=null;
+    const height=this.height,floorOrder=floor?this.r.doc.blocks.findIndex(b=>b.id===floor.id):-1;
     const measure=function*(part){
       const value=this.measurePartHeight(part);
       if(performance.now()-slice>=4){yield null;slice=performance.now();}return value;
     }.bind(this);
     while(order>=0) {
+      if(!atFloor && (order<floorOrder || order===floorOrder && end<=floor.start))atFloor=page.map(part=>({...part}));
       const block=this.r.doc.blocks[order],object=this.visualBlock(block);
       if(object && (block.id!==cursor.block_id || cursor.afterObject)) {
         const part={id:block.id,start:0,end:block.text.length,object:true},h=yield*measure(part);
-        if(page.length && used+h>height){yield page;page=[];used=0;continue;}
+        if(page.length && used+h>height){if(atFloor){if(atFloor.length)yield atFloor;return;}yield page;page=[];used=0;continue;}
         page.unshift(part);used+=Math.min(height,h);--order;end=this.r.doc.blocks[order]?.text.length||0;continue;
       }
       if(!end || object){--order;end=this.r.doc.blocks[order]?.text.length||0;continue;}
-      const starts=[...block.text.slice(0,end).matchAll(/\S+\s*|\s+/g)].map(m=>m.index);
+      const lower=order===floorOrder && end>floor.start ? floor.start : 0;
+      const starts=[...block.text.slice(0,end).matchAll(/\S+\s*|\s+/g)].map(m=>m.index).filter(v=>v>=lower);
       if(!starts.length){--order;end=this.r.doc.blocks[order]?.text.length||0;continue;}
       let lo=0,hi=starts.length-1,best=-1,bestHeight=0;
       const wholeHeight=yield*measure({id:block.id,start:starts[0],end});
@@ -594,7 +602,7 @@ export class ReadingPages {
         while(lo<=hi){const mid=(lo+hi)>>1,h=yield*measure({id:block.id,start:starts[mid],end});
           if(h<=height-used){best=mid;bestHeight=h;hi=mid-1;}else lo=mid+1;}
       }
-      if(best<0 && page.length){yield page;page=[];used=0;continue;}
+      if(best<0 && page.length){if(atFloor){if(atFloor.length)yield atFloor;return;}yield page;page=[];used=0;continue;}
       if(best<0){best=starts.length-1;bestHeight=height;}
       const crossing=this.fragments.get(block.id)?.find(
         f=>f.type!=="plain" && f.start<starts[best] && f.end>starts[best]);
@@ -602,8 +610,11 @@ export class ReadingPages {
         const after=starts.findIndex((v,n)=>n>best && v>=crossing.end);
         if(after>best){best=after;bestHeight=yield*measure({id:block.id,start:starts[best],end});}
       }
-      const start=starts[best];page.unshift({id:block.id,start,end});used+=bestHeight;end=start;
-      if(start>0){yield page;page=[];used=0;}
+      const start=starts[best];used+=bestHeight;
+      if(page[0]?.id===block.id && page[0].start===end)page[0].start=start;else page.unshift({id:block.id,start,end});
+      end=start;
+      if(lower && best===0)continue;
+      if(start>0){if(atFloor){if(atFloor.length)yield atFloor;return;}yield page;page=[];used=0;}
       else{--order;end=this.r.doc.blocks[order]?.text.length||0;}
     }
     if(page.length)yield page;
