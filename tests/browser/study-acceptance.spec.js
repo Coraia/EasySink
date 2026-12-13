@@ -88,20 +88,44 @@ test("switching covers interrupts feedback and respects reduced motion", async (
 
 test("desktop suppresses viewport swipes and browser menus, not scrolling or editing", async ({ page }) => {
   await page.addInitScript(() => { window.wiseReaderDesktop = { nativeTrackpad: true }; });
+  await page.route("**/api/progress/reading-now*", route => route.fulfill({ json: {
+    items: Array.from({ length: 5 }, (_, i) => ({
+      item_type: "book", doc_id: i + 1, title: `Book ${i + 1}`, snippet,
+    })),
+  }}));
+  await page.route("**/api/documents/*/progress/excerpt", route =>
+    route.fulfill({ json: { blocks: [{ id: "p1", text: snippet }] } }));
+  await page.route("**/api/collections/resurface", route =>
+    route.fulfill({ json: { enabled: false, item: null } }));
+  await page.setViewportSize({ width: 1200, height: 780 });
   await page.goto("/#/");
-  await expect(page.locator(".study-book")).toBeVisible();
+  await expect(page.locator(".now-list")).toBeVisible();
   const result = await page.evaluate(() => {
     const tab = document.querySelector(".study-tab");
+    const list = document.querySelector(".now-list");
     const options = { bubbles: true, cancelable: true };
     const menu = el => el.dispatchEvent(new MouseEvent("contextmenu", options));
-    const wheel = (deltaX, deltaY) => tab.dispatchEvent(new WheelEvent("wheel", { ...options, deltaX, deltaY }));
+    const wheel = (el, deltaX, deltaY) => el.dispatchEvent(new WheelEvent("wheel", { ...options, deltaX, deltaY }));
+    const rootStyle = getComputedStyle(document.documentElement);
     return {
-      bounce: getComputedStyle(document.documentElement).overscrollBehaviorX,
-      horizontal: wheel(80, 2), vertical: wheel(2, 80),
-      menu: menu(tab), edit: menu(document.querySelector("#shelf-search")),
+      bounceX: rootStyle.overscrollBehaviorX,
+      bounceY: rootStyle.overscrollBehaviorY,
+      horizontal: wheel(tab, 80, 2),
+      verticalChrome: wheel(tab, 2, 80),
+      verticalList: wheel(list, 2, 80),
+      menu: menu(tab),
+      edit: menu(document.querySelector("#shelf-search")),
     };
   });
-  expect(result).toEqual({ bounce: "none", horizontal: false, vertical: true, menu: false, edit: true });
+  expect(result).toEqual({
+    bounceX: "none",
+    bounceY: "none",
+    horizontal: false,
+    verticalChrome: false,
+    verticalList: true,
+    menu: false,
+    edit: true,
+  });
 });
 
 test("vocabulary keeps the full page range without repeating the book title", async ({ page }) => {
@@ -425,4 +449,85 @@ test("layered thumb tabs, hardcover cover templates, and A2/A3/A4 prototype geom
   });
   expect(vocabAlign.diff).toBeLessThanOrEqual(2);
   expect(vocabAlign.colScroll).toEqual([0, 0]);
+});
+
+test("responsive SVG book shell survives animated tab turns, centers the book, tracks themes, and collapses below 960px", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/progress/reading-now*", route => route.fulfill({ json: {
+    items: [{ item_type: "book", doc_id: 1, title: "Dune", snippet }],
+  }}));
+  await page.route("**/api/documents/*/progress/excerpt", route =>
+    route.fulfill({ json: { blocks: [{ id: "p1", text: snippet }] } }));
+  await page.route("**/api/collections/resurface", route =>
+    route.fulfill({ json: { enabled: false, item: null } }));
+  await page.route("**/api/bookmarks", route => route.fulfill({ json: [] }));
+  await page.route("**/api/collections?*", route => route.fulfill({ json: { items: [], total: 0 } }));
+  await page.route("**/api/notes", route => route.fulfill({ json: [
+    { id: 1, doc_id: 1, book_id: 1, book_title: "Dune", title: "Dune · Ch 1", quote: snippet, body: "批注", created_at: "2026-05-01T00:00:00Z" },
+  ] }));
+
+  await page.goto("/#/");
+  await expect(page.locator('.study-shell-svg.is-active-page path[data-unified-tab="now"]')).toHaveCount(1);
+  await expect(page.locator(".study-shell-svg.is-inactive [data-shell-tab]")).toHaveCount(5);
+  await expect(page.locator(".study-shell-svg.is-decks [data-deck]")).toHaveCount(12);
+
+  // Open book is centered horizontally (left margin balances protruding right tabs).
+  const centering = await page.evaluate(() => {
+    const bookRect = document.querySelector(".study-book").getBoundingClientRect();
+    const spineRect = document.querySelector(".study-spine").getBoundingClientRect();
+    return {
+      bookOffset: Math.abs((bookRect.left + bookRect.right) / 2 - window.innerWidth / 2),
+      spineOffset: Math.abs(spineRect.left - window.innerWidth / 2),
+    };
+  });
+  expect(centering.bookOffset).toBeLessThanOrEqual(2);
+  expect(centering.spineOffset).toBeLessThanOrEqual(2);
+
+  // Animated 3D page turns must never wipe out the SVG shell or tabs.
+  for (const tab of ["notes", "now"]) {
+    await page.locator(`[data-study-tab="${tab}"]`).click();
+    await expect(page.locator(`.study-stage[data-study-view="${tab}"]`)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+    await expect(page.locator(`.study-shell-svg.is-active-page path[data-unified-tab="${tab}"]`)).toHaveCount(1);
+    await expect(page.locator(".study-shell-svg.is-inactive [data-shell-tab]")).toHaveCount(5);
+    await expect(page.locator(".study-shell-svg.is-decks [data-deck]")).toHaveCount(12);
+  }
+
+  // Paper color of unified SVG page matches --paper across all three themes (0 color delta).
+  for (const theme of ["paper", "sepia", "night"]) {
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const colors = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--paper)";
+      document.body.appendChild(probe);
+      const expected = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const fill = getComputedStyle(document.querySelector(".es-book-right-unified")).fill;
+      return { expected, fill };
+    });
+    expect(colors.fill).toBe(colors.expected);
+    await page.locator("#study-theme-cycle").click();
+  }
+
+  // Asymmetric settings spread aligns SVG spine to the 27% divider with no active ear.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#/profile");
+  await expect(page.locator('.study-shell-svg.is-active-page path[data-unified-tab="none"]')).toHaveCount(1);
+  await expect(page.locator(".study-shell-svg.is-inactive [data-shell-tab]")).toHaveCount(6);
+  const spineDelta = await page.evaluate(() => {
+    const wrap = document.querySelector(".study-book-wrap").getBoundingClientRect();
+    const domSpine = document.querySelector(".study-spine").getBoundingClientRect().left - wrap.left;
+    const svgSpine = Number(document.querySelector(".es-book-spine-line").getAttribute("x1"));
+    return Math.abs(domSpine - svgSpine);
+  });
+  expect(spineDelta).toBeLessThanOrEqual(2);
+
+  // Below 960px, SVG shell collapses cleanly and pages fall back to solid paper backgrounds.
+  await page.setViewportSize({ width: 820, height: 900 });
+  await expect(page.locator(".study-shell-svg.is-active-page path")).toHaveCount(0);
+  await expect(page.locator(".study-page-left")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  // Widening back above 960px restores the SVG shell via ResizeObserver.
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(page.locator('.study-shell-svg.is-active-page path[data-unified-tab="none"]')).toHaveCount(1);
 });

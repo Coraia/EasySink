@@ -5,7 +5,7 @@
    ========================================================================== */
 
 :root {
-  overscroll-behavior-x: none;
+  overscroll-behavior: none;
   --book-desk: var(--bg);
   --book-paper: var(--paper);
   --book-paper-alt: #f2eee4;
@@ -14,12 +14,40 @@
   --book-rule: var(--border);
   --book-accent: var(--accent);
   --book-gutter: rgba(45, 36, 24, 0.1);
-  --book-board: #e6e0d4;
-  --book-board-edge: #d3cbbb;
+  --book-board: #d2cabe;
+  --book-board-deep: #bcb3a4;
+  --book-board-edge: rgba(138, 128, 113, 0.52);
+  --book-spine-foot: #b6ada0;
   --book-edge: #e2ddd1;
+  --book-deck-light: #f6f2e8;
+  --book-deck-dark: #dfd7c6;
+  --book-deck-stroke: rgba(154, 144, 129, 0.44);
+  --book-paper-stroke: rgba(158, 148, 132, 0.56);
+  --book-inner-highlight: rgba(255, 255, 255, 0.58);
+  --book-gutter-soft: rgba(96, 84, 66, 0.08);
+  --book-gutter-deep: rgba(74, 62, 46, 0.14);
+  --book-gutter-crease: rgba(64, 54, 40, 0.24);
+  --book-spine-lift: rgba(255, 253, 248, 0.34);
+  --book-gutter-whisper: rgba(120, 108, 88, 0.045);
+  --book-spine-line: rgba(104, 92, 74, 0.28);
+  --book-curl-soft: rgba(88, 74, 52, 0.025);
+  --book-curl-deep: rgba(76, 62, 42, 0.062);
+  --book-edge-tint: rgba(126, 112, 92, 0.032);
   --book-bar: #d3b994;
   --tab-bg-inactive: #efeae0;
+  --tab-bg-root: #e4ded2;
+  --tab-bg-tip: #ece7dc;
   --tab-bg-children: #ede3d2;
+  --tab-children-root: #e0d5c1;
+  --tab-children-tip: #e8decb;
+  --tab-occlusion-strong: rgba(76, 65, 48, 0.24);
+  --tab-occlusion-soft: rgba(76, 65, 48, 0.08);
+  --tab-stroke: rgba(154, 144, 129, 0.56);
+  --book-shadow-color: #4a3f30;
+  --book-shadow-ground-wide: 0.17;
+  --book-shadow-ground-tight: 0.12;
+  --book-shadow-active: 0.16;
+  --book-shadow-inactive: 0.12;
   --pencil-line: rgba(92, 84, 72, 0.55);
   --study-serif: Georgia, "Songti SC", "Noto Serif SC", "STSong", serif;
   --study-hand: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif;
@@ -29,12 +57,40 @@
   --book-paper-alt: #ede1c9;
   --book-muted: #65523d;
   --book-gutter: rgba(52, 38, 18, 0.14);
-  --book-board: #dccdb0;
-  --book-board-edge: #c8b591;
+  --book-board: #cdbba0;
+  --book-board-deep: #b6a181;
+  --book-board-edge: rgba(126, 104, 74, 0.56);
+  --book-spine-foot: #ae9878;
   --book-edge: #e4d6bb;
+  --book-deck-light: #efe2c8;
+  --book-deck-dark: #d4c19e;
+  --book-deck-stroke: rgba(132, 110, 78, 0.46);
+  --book-paper-stroke: rgba(138, 116, 84, 0.58);
+  --book-inner-highlight: rgba(255, 248, 232, 0.48);
+  --book-gutter-soft: rgba(68, 50, 26, 0.11);
+  --book-gutter-deep: rgba(54, 38, 18, 0.19);
+  --book-gutter-crease: rgba(46, 32, 14, 0.28);
+  --book-spine-lift: rgba(255, 247, 230, 0.26);
+  --book-gutter-whisper: rgba(84, 62, 34, 0.06);
+  --book-spine-line: rgba(78, 58, 32, 0.34);
+  --book-curl-soft: rgba(68, 48, 22, 0.035);
+  --book-curl-deep: rgba(58, 40, 18, 0.08);
+  --book-edge-tint: rgba(96, 72, 42, 0.045);
   --book-bar: #c9a576;
   --tab-bg-inactive: #e5dac2;
+  --tab-bg-root: #d7c8ab;
+  --tab-bg-tip: #e1d4b8;
   --tab-bg-children: #e4d4b7;
+  --tab-children-root: #d5c19e;
+  --tab-children-tip: #decba8;
+  --tab-occlusion-strong: rgba(66, 48, 24, 0.28);
+  --tab-occlusion-soft: rgba(66, 48, 24, 0.1);
+  --tab-stroke: rgba(136, 114, 82, 0.6);
+  --book-shadow-color: #3d2c18;
+  --book-shadow-ground-wide: 0.22;
+  --book-shadow-ground-tight: 0.15;
+  --book-shadow-active: 0.19;
+  --book-shadow-inactive: 0.15;
   --pencil-line: rgba(104, 86, 62, 0.6);
 }
 
@@ -42,12 +98,40 @@
   --book-paper-alt: #2a332e;
   --book-muted: var(--muted);
   --book-gutter: rgba(0, 0, 0, 0.42);
-  --book-board: #121614;
-  --book-board-edge: #2c3430;
+  --book-board: #141a17;
+  --book-board-deep: #0e1311;
+  --book-board-edge: rgba(74, 90, 80, 0.48);
+  --book-spine-foot: #111613;
   --book-edge: #2b332e;
+  --book-deck-light: #2a332e;
+  --book-deck-dark: #181f1b;
+  --book-deck-stroke: rgba(76, 92, 82, 0.45);
+  --book-paper-stroke: rgba(82, 98, 88, 0.55);
+  --book-inner-highlight: rgba(231, 234, 223, 0.09);
+  --book-gutter-soft: rgba(0, 0, 0, 0.22);
+  --book-gutter-deep: rgba(0, 0, 0, 0.36);
+  --book-gutter-crease: rgba(0, 0, 0, 0.54);
+  --book-spine-lift: rgba(231, 234, 223, 0.06);
+  --book-gutter-whisper: rgba(0, 0, 0, 0.12);
+  --book-spine-line: rgba(0, 0, 0, 0.65);
+  --book-curl-soft: rgba(0, 0, 0, 0.09);
+  --book-curl-deep: rgba(0, 0, 0, 0.2);
+  --book-edge-tint: rgba(0, 0, 0, 0.12);
   --book-bar: #6f5f48;
   --tab-bg-inactive: #242c27;
+  --tab-bg-root: #181e1b;
+  --tab-bg-tip: #212924;
   --tab-bg-children: #2e2c22;
+  --tab-children-root: #201f17;
+  --tab-children-tip: #2a281e;
+  --tab-occlusion-strong: rgba(0, 0, 0, 0.48);
+  --tab-occlusion-soft: rgba(0, 0, 0, 0.2);
+  --tab-stroke: rgba(84, 100, 90, 0.55);
+  --book-shadow-color: #000000;
+  --book-shadow-ground-wide: 0.42;
+  --book-shadow-ground-tight: 0.28;
+  --book-shadow-active: 0.36;
+  --book-shadow-inactive: 0.28;
   --pencil-line: rgba(216, 206, 184, 0.48);
 }
 
@@ -188,6 +272,7 @@
 /* ---------- Open Book Stage & Spread Container ---------- */
 
 .study-stage {
+  --study-tab-protrude: 42px;
   --fs-kicker: clamp(24px, min(2.35vw, 3.8vh), 34px);
   --fs-body: clamp(16px, min(1.42vw, 2.3vh), 21px);
   --fs-title: clamp(17px, min(1.6vw, 2.6vh), 23px);
@@ -201,43 +286,159 @@
   justify-content: center;
 }
 
+@media (min-width: 960px) {
+  html:has(.study-stage),
+  body:has(.study-stage) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  #app:has(.study-stage) {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
 .study-book-wrap {
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: stretch;
   width: 100%;
-  max-width: 1400px;
+  max-width: 1440px;
+  padding-left: var(--study-tab-protrude);
 }
 
-/* Hardcover board around the open text block; kept non-isolating so right-edge
-   thumb tabs interleave above the board (z:0) and beneath/above the right page (z:2). */
+/* Layered responsive SVG book shell (hardcover board, fanned decks, die-cut tabs,
+   unified seamless right page + active ear, and spine crease). */
+.study-shell-defs {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.study-shell-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.study-shell-svg.is-decks       { z-index: 0; }
+.study-shell-svg.is-inactive    { z-index: 1; }
+.study-shell-svg.is-active-page { z-index: 2; }
+
+.es-stop-clear            { stop-color: transparent; stop-opacity: 0; }
+.es-stop-board            { stop-color: var(--book-board); }
+.es-stop-board-deep       { stop-color: var(--book-board-deep); }
+.es-stop-edge-tint        { stop-color: var(--book-edge-tint); }
+.es-stop-gutter-soft      { stop-color: var(--book-gutter-soft); }
+.es-stop-gutter-deep      { stop-color: var(--book-gutter-deep); }
+.es-stop-gutter-crease    { stop-color: var(--book-gutter-crease); }
+.es-stop-gutter-whisper   { stop-color: var(--book-gutter-whisper); }
+.es-stop-spine-lift       { stop-color: var(--book-spine-lift); }
+.es-stop-curl-soft        { stop-color: var(--book-curl-soft); }
+.es-stop-curl-deep        { stop-color: var(--book-curl-deep); }
+.es-stop-tab-root         { stop-color: var(--tab-bg-root); }
+.es-stop-tab-body         { stop-color: var(--tab-bg-inactive); }
+.es-stop-tab-tip          { stop-color: var(--tab-bg-tip); }
+.es-stop-children-root    { stop-color: var(--tab-children-root); }
+.es-stop-children-body    { stop-color: var(--tab-bg-children); }
+.es-stop-children-tip     { stop-color: var(--tab-children-tip); }
+.es-stop-occlusion-strong { stop-color: var(--tab-occlusion-strong); }
+.es-stop-occlusion-soft   { stop-color: var(--tab-occlusion-soft); }
+
+.es-shadow-ground-wide {
+  flood-color: var(--book-shadow-color);
+  flood-opacity: var(--book-shadow-ground-wide);
+}
+.es-shadow-ground-tight {
+  flood-color: var(--book-shadow-color);
+  flood-opacity: var(--book-shadow-ground-tight);
+}
+.es-shadow-active-page {
+  flood-color: var(--book-shadow-color);
+  flood-opacity: var(--book-shadow-active);
+}
+.es-shadow-inactive-tab {
+  flood-color: var(--book-shadow-color);
+  flood-opacity: var(--book-shadow-inactive);
+}
+
+.es-book-cover {
+  stroke: var(--book-board-edge);
+  stroke-width: 1;
+}
+
+.es-book-spine-foot {
+  fill: var(--book-spine-foot);
+  stroke: var(--book-board-edge);
+  stroke-width: 1;
+}
+
+.es-book-deck {
+  stroke: var(--book-deck-stroke);
+  stroke-width: 0.9;
+}
+.es-book-deck-1 { fill: color-mix(in srgb, var(--book-deck-light) 92%, var(--book-deck-dark)); }
+.es-book-deck-2 { fill: color-mix(in srgb, var(--book-deck-light) 78%, var(--book-deck-dark)); }
+.es-book-deck-3 { fill: color-mix(in srgb, var(--book-deck-light) 64%, var(--book-deck-dark)); }
+.es-book-deck-4 { fill: color-mix(in srgb, var(--book-deck-light) 48%, var(--book-deck-dark)); }
+.es-book-deck-5 { fill: color-mix(in srgb, var(--book-deck-light) 30%, var(--book-deck-dark)); }
+.es-book-deck-6 { fill: var(--book-deck-dark); }
+
+.es-book-page-base {
+  fill: var(--book-paper);
+  stroke: var(--book-paper-stroke);
+  stroke-width: 1;
+}
+
+.es-book-inner-highlight {
+  stroke: var(--book-inner-highlight);
+  stroke-width: 1.1;
+  opacity: 0.75;
+}
+
+.es-book-spine-line {
+  stroke: var(--book-spine-line);
+  stroke-width: 1;
+}
+
+.es-inactive-tab-group {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.es-inactive-tab-group.is-hovered {
+  transform: translateX(3px);
+}
+
+.es-inactive-tab-shape {
+  stroke: var(--tab-stroke);
+  stroke-width: 1;
+}
+
+.es-inactive-tab-shape.is-disabled {
+  stroke-dasharray: 4 3;
+}
+
+/* Open text block container; kept non-isolating so SVG layers, HTML pages (z:2),
+   and right-edge thumb tabs (inactive z:1, active z:3) interleave cleanly. */
 .study-book {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  height: clamp(540px, calc(100dvh - 86px), 960px);
+  height: clamp(360px, calc(100dvh - 86px), 960px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr);
-  padding: 8px 14px 14px;
+  padding: 8px 16px 16px;
   background: transparent;
   border: 0;
   transition: opacity 0.14s ease-out;
-}
-
-.study-book::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: var(--book-board);
-  border: 1px solid var(--book-board-edge);
-  border-radius: 14px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 24px 44px -22px rgba(40, 30, 18, 0.34),
-    0 4px 10px rgba(40, 30, 18, 0.07);
 }
 
 .study-book.is-opening-reader {
@@ -254,12 +455,12 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior-x: none;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   padding: var(--page-pad-y) var(--page-pad-x) calc(var(--page-pad-y) * 0.78);
   color: var(--book-ink);
-  background-color: var(--book-paper);
+  background-color: transparent;
 }
 
 .study-page,
@@ -272,71 +473,18 @@
   display: none;
 }
 
-/* Inner-margin spine valley plus horizontal stacked fore-edge leaves. */
-.study-page-left,
-.study-turn-page[data-side="left"] {
+.study-page-left {
   padding-right: calc(var(--page-pad-x) * 0.8);
-  border-radius: 9px 2px 2px 9px;
-  background-image: linear-gradient(
-    to left,
-    color-mix(in srgb, var(--book-gutter) 135%, transparent) 0,
-    var(--book-gutter) 10px,
-    color-mix(in srgb, var(--book-gutter) 35%, transparent) 28px,
-    transparent 68px
-  );
-  box-shadow:
-    -2px 0 0 var(--book-paper),
-    -3px 0 0 var(--book-edge),
-    -5px 0 0 var(--book-paper),
-    -6px 0 0 var(--book-edge),
-    -8px 0 0 var(--book-paper),
-    -9px 0 0 var(--book-board-edge),
-    0 2px 0 var(--book-edge),
-    0 4px 0 var(--book-paper),
-    0 5px 0 var(--book-board-edge);
 }
 
-.study-page-right,
-.study-turn-page[data-side="right"] {
+.study-page-right {
   padding-left: calc(var(--page-pad-x) * 0.8);
-  border-radius: 2px 9px 9px 2px;
-  background-image: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--book-gutter) 135%, transparent) 0,
-    var(--book-gutter) 10px,
-    color-mix(in srgb, var(--book-gutter) 35%, transparent) 28px,
-    transparent 68px
-  );
-  box-shadow:
-    2px 0 0 var(--book-paper),
-    3px 0 0 var(--book-edge),
-    5px 0 0 var(--book-paper),
-    6px 0 0 var(--book-edge),
-    8px 0 0 var(--book-paper),
-    9px 0 0 var(--book-board-edge),
-    0 2px 0 var(--book-edge),
-    0 4px 0 var(--book-paper),
-    0 5px 0 var(--book-board-edge);
 }
 
 .study-spine {
   position: relative;
   z-index: 5;
   pointer-events: none;
-}
-
-.study-spine::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -0.5px;
-  width: 1px;
-  background: rgba(40, 30, 18, 0.14);
-}
-
-:root[data-theme="night"] .study-spine::before {
-  background: rgba(0, 0, 0, 0.5);
 }
 
 /* ---------- Page Turn (transient, removed when the turn settles) ---------- */
@@ -351,6 +499,45 @@
 .study-turn-page {
   overflow: hidden;
   backface-visibility: hidden;
+  background-color: var(--book-paper);
+}
+
+.study-turn-page[data-side="left"],
+.study-page-left.is-landing {
+  background-color: var(--book-paper);
+  border-radius: 12px 2px 2px 12px;
+  background-image:
+    linear-gradient(
+      to top,
+      var(--book-curl-deep) 0,
+      var(--book-curl-soft) 48px,
+      transparent 110px
+    ),
+    linear-gradient(
+      to left,
+      var(--book-gutter-deep) 0,
+      var(--book-gutter-soft) 18px,
+      transparent 68px
+    );
+}
+
+.study-turn-page[data-side="right"],
+.study-page-right.is-landing {
+  background-color: var(--book-paper);
+  border-radius: 2px 12px 12px 2px;
+  background-image:
+    linear-gradient(
+      to top,
+      var(--book-curl-deep) 0,
+      var(--book-curl-soft) 48px,
+      transparent 110px
+    ),
+    linear-gradient(
+      to right,
+      var(--book-gutter-deep) 0,
+      var(--book-gutter-soft) 18px,
+      transparent 68px
+    );
 }
 
 .study-page.is-landing {
@@ -365,9 +552,9 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  gap: 10px;
-  padding-top: clamp(32px, 5.5vh, 52px);
-  margin-left: -18px;
+  gap: clamp(11px, 1.5vh, 14px);
+  padding-top: clamp(28px, 5.2vh, 52px);
+  margin-left: -16px;
 }
 
 .study-tab {
@@ -379,67 +566,35 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 72px;
-  height: clamp(54px, 7.6vh, 70px);
-  padding: 0 4px 0 18px;
+  width: 56px;
+  height: clamp(56px, 8vh, 76px);
+  padding: 0 4px 0 8px;
   font-family: var(--study-serif);
-  font-size: clamp(13px, 1.15vw, 14px);
+  font-size: clamp(13px, 1.12vw, 14px);
   font-weight: 500;
   letter-spacing: 0.08em;
   color: var(--book-muted);
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--tab-bg-inactive) 84%, #5c4e38) 0,
-    var(--tab-bg-inactive) 25px,
-    var(--tab-bg-inactive) 100%
-  );
-  border: 1px solid var(--book-board-edge);
-  border-left: 0;
-  border-radius: 0 9px 9px 0;
+  background: transparent;
+  border: 0;
   text-decoration: none;
-  box-shadow:
-    inset 11px 0 10px -8px rgba(40, 30, 18, 0.28),
-    2px 3px 6px rgba(40, 30, 18, 0.06);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-:root[data-theme="night"] .study-tab:not(.is-active):not(.study-tab-children) {
-  background: linear-gradient(
-    to right,
-    #161b18 0,
-    var(--tab-bg-inactive) 25px,
-    var(--tab-bg-inactive) 100%
-  );
-}
-
-.study-tab:hover {
+.study-tab:hover:not(.is-active) {
   color: var(--book-ink);
+  transform: translateX(3px);
 }
 
 .study-tab.is-active {
   z-index: 3;
-  width: 76px;
+  width: 58px;
   font-weight: 600;
-  background: var(--book-paper);
   color: var(--book-ink);
-  box-shadow: 3px 3px 9px rgba(40, 30, 18, 0.1);
 }
 
-/* Bridge the fore-edge leaf stripes so the active page flows straight into its tab. */
-.study-tab.is-active::before {
-  content: "";
-  position: absolute;
-  left: -2px;
-  top: 0;
-  bottom: 0;
-  width: 22px;
-  background: var(--book-paper);
-  pointer-events: none;
-}
-
-/* Contrast holds at 4.5:1: a disabled tab is marked by its dashed edge, not fading. */
+/* Contrast holds at 4.5:1: a disabled tab is marked by its dashed SVG edge, not fading. */
 .study-tab.is-disabled {
   color: var(--book-muted);
-  border-style: dashed;
 }
 
 .study-tab-gap {
@@ -447,23 +602,8 @@
 }
 
 .study-tab-children {
-  margin-top: 4px;
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--tab-bg-children) 84%, #5c4e38) 0,
-    var(--tab-bg-children) 25px,
-    var(--tab-bg-children) 100%
-  );
+  margin-top: 8px;
   color: var(--book-ink);
-}
-
-:root[data-theme="night"] .study-tab-children {
-  background: linear-gradient(
-    to right,
-    #1c1b15 0,
-    var(--tab-bg-children) 25px,
-    var(--tab-bg-children) 100%
-  );
 }
 
 /* ---------- Shared Typography Helpers ---------- */
@@ -2182,8 +2322,12 @@
   #app {
     padding: 64px 12px 24px;
   }
+  .study-shell-svg {
+    display: none;
+  }
   .study-book-wrap {
     flex-direction: column-reverse;
+    padding-left: 0;
   }
   .study-tabs {
     flex-direction: row;
@@ -2204,12 +2348,16 @@
     border: 1px solid var(--book-rule);
     background: var(--tab-bg-inactive);
     box-shadow: none;
+    transform: none;
   }
   .study-tab.is-active {
     background: var(--book-paper);
   }
-  .study-tab.is-active::before {
-    display: none;
+  .study-tab.is-disabled {
+    border-style: dashed;
+  }
+  .study-tab-children {
+    background: var(--tab-bg-children);
   }
   .study-tab-gap {
     display: block;
@@ -2222,6 +2370,9 @@
     height: auto;
     padding: 8px;
     grid-template-columns: 1fr;
+    background: var(--book-board);
+    border: 1px solid var(--book-board-edge);
+    border-radius: 12px;
   }
   .study-spine {
     display: none;
@@ -2230,6 +2381,7 @@
   .study-page-right {
     padding: 22px 18px;
     border-radius: 8px;
+    background-color: var(--book-paper);
     box-shadow: none;
     background-image: none;
   }
@@ -2277,7 +2429,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .study-book {
+  .study-book,
+  .study-tab,
+  .es-inactive-tab-group {
     transition: none;
   }
 }
