@@ -469,7 +469,13 @@ test("responsive SVG book shell survives animated tab turns, centers the book, t
   await page.goto("/#/");
   await expect(page.locator('.study-shell-svg.is-active-page path[data-unified-tab="now"]')).toHaveCount(1);
   await expect(page.locator(".study-shell-svg.is-inactive [data-shell-tab]")).toHaveCount(5);
-  await expect(page.locator(".study-shell-svg.is-decks [data-deck]")).toHaveCount(12);
+  await expect(page.locator(".study-shell-svg [data-deck]")).toHaveCount(20);
+
+  // Physical z-order: deepest tab paints first, shallowest tab paints last (directly beneath active sheet).
+  const nowOrder = await page.locator(".study-shell-svg.is-inactive [data-shell-tab]").evaluateAll((nodes) =>
+    nodes.map((node) => node.dataset.shellTab),
+  );
+  expect(nowOrder).toEqual(["children", "records", "vocabulary", "notes", "catalog"]);
 
   // Open book is centered horizontally (left margin balances protruding right tabs).
   const centering = await page.evaluate(() => {
@@ -483,14 +489,20 @@ test("responsive SVG book shell survives animated tab turns, centers the book, t
   expect(centering.bookOffset).toBeLessThanOrEqual(2);
   expect(centering.spineOffset).toBeLessThanOrEqual(2);
 
-  // Animated 3D page turns must never wipe out the SVG shell or tabs.
+  // Animated 3D page turns must never wipe out the SVG shell or tabs, and depth order updates around the active tab.
   for (const tab of ["notes", "now"]) {
     await page.locator(`[data-study-tab="${tab}"]`).click();
     await expect(page.locator(`.study-stage[data-study-view="${tab}"]`)).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
     await expect(page.locator(`.study-shell-svg.is-active-page path[data-unified-tab="${tab}"]`)).toHaveCount(1);
     await expect(page.locator(".study-shell-svg.is-inactive [data-shell-tab]")).toHaveCount(5);
-    await expect(page.locator(".study-shell-svg.is-decks [data-deck]")).toHaveCount(12);
+    await expect(page.locator(".study-shell-svg [data-deck]")).toHaveCount(20);
+    if (tab === "notes") {
+      const notesDepths = await page.locator(".study-shell-svg.is-inactive [data-shell-tab]").evaluateAll((nodes) =>
+        nodes.map((node) => Number(node.dataset.tabDepth)),
+      );
+      expect(notesDepths).toEqual([3, 2, 2, 1, 1]);
+    }
   }
 
   // Paper color of unified SVG page matches --paper across all three themes (0 color delta).
