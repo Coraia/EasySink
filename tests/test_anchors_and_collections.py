@@ -460,6 +460,33 @@ def test_passio_magna_and_curated_greek_latin_terms_prevent_dictionary_misglosse
         parse(secular), [{"start": 0, "end": len(secular), "inline_styles": None}], []
     ) == []
 
+    # Etymological Greek roots (#169): short forms require both italic evidence
+    # and theological document context, so ordinary prose is never mis-glossed.
+    roots = "In ecclesiology, ekklesia is explained through ek and kaleo as the called-out assembly."
+    root_styles = [
+        {"kind": "italic", "start": roots.index("ek and"), "end": roots.index("ek and") + 2},
+        {"kind": "italic", "start": roots.index("kaleo"), "end": roots.index("kaleo") + 5},
+    ]
+    root_annos = curated_terms.annotations(
+        parse(roots), [{"start": 0, "end": len(roots), "inline_styles": root_styles}], []
+    )
+    assert {(a.surface, a.note) for a in root_annos if a.surface in {"ek", "kaleo"}} == {
+        ("ek", "出 / 从……而出"),
+        ("kaleo", "呼召"),
+    }
+    roman_root_annos = curated_terms.annotations(
+        parse(roots), [{"start": 0, "end": len(roots), "inline_styles": None}], []
+    )
+    assert not any(a.surface in {"ek", "kaleo"} for a in roman_root_annos)
+    secular_roots = "The romanized tokens ek and kaleo appear in this otherwise ordinary note."
+    secular_root_styles = [
+        {"kind": "italic", "start": secular_roots.index("ek and"), "end": secular_roots.index("ek and") + 2},
+        {"kind": "italic", "start": secular_roots.index("kaleo"), "end": secular_roots.index("kaleo") + 5},
+    ]
+    assert curated_terms.annotations(
+        parse(secular_roots), [{"start": 0, "end": len(secular_roots), "inline_styles": secular_root_styles}], []
+    ) == []
+
     # Exact Berkhof p381 sentence (#163): opera ad extra covered by italic span; standalone opera untouched.
     berkhof = (
         "And if the resurrection of Christ can be called a work of God, then it follows that the Holy Spirit "

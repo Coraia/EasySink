@@ -15,6 +15,8 @@ GLOSSES = {
     "energeia": "作用、运作",
     "kenosis": "虚己 / 倒空",
     "ekklesia": "教会 / 会众",
+    "ek": "出 / 从……而出",
+    "kaleo": "呼召",
     "metanoia": "悔改 / 心意回转",
     "pneuma": "灵 / 圣灵",
     "baptizo": "施洗 / 浸入",
@@ -125,9 +127,11 @@ SOURCE = "curated-term"
 # Homographs / loanwords with common non-theological English or mythology senses
 # (e.g. "company logos", Greek myth "Hades", business "credo", British "nous").
 # Require italic evidence or theological document context (plus capitalization
-# for "Logos") so ordinary non-theological books are never mis-glossed.
+# for "Logos") so ordinary non-theological books are never mis-glossed. Very
+# short etymological roots require both italic evidence and theological context.
 ITALIC_ONLY = frozenset({"logos"})
 CONTEXT_GATED = frozenset({"logos", "hades", "credo", "nous"})
+ITALIC_CONTEXT_GATED = frozenset({"ek", "kaleo"})
 ABBREV_CITE_ONLY = frozenset({"comp", "cp"})
 _ABBREV_CITE = re.compile(r"^\.\s*(?:\d|also\b|pp?\.|vol\.|chap\.|[A-Z])")
 _THEOLOGY_SIGNALS = frozenset({
@@ -247,6 +251,8 @@ def _is_bibliography_block(text):
 
 
 def _admits_term(term, raw_surface, surface_key, italic_match, theology_doc):
+    if term in ITALIC_CONTEXT_GATED and surface_key == term:
+        return italic_match and theology_doc
     if term not in CONTEXT_GATED or surface_key != term:
         return True
     if term == "logos":
