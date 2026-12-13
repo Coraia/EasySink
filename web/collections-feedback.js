@@ -1,6 +1,8 @@
 // Shared usage-feedback commit, refresh, and atomic undo flow used by both
 // the word card and inline quick-dismiss.
 
+import { api } from "./core.js";
+
 const inFlightAnchors = new Set();
 
 export const feedbackAnchorKey = (docId, anchor) =>
@@ -42,9 +44,8 @@ export async function submitUsageFeedback({
       { handledBy: controller },
     );
     if (reader.scope.signal.aborted) return result;
-    let updated;
+    let updated = false;
     try {
-      const needsGloss = result.state.annotation_preference === "need";
       if (!reader.pages?.wordReflow?.eligible()) {
         reader.pages?.invalidatePaint?.();
       }
@@ -52,15 +53,27 @@ export async function submitUsageFeedback({
       if (!reader.pages?.wordReflow?.eligible()) {
         reader.pages?.warmRanges?.();
       }
-      const redraw = !needsGloss && action !== "auto";
-      const loaded = await controller.reload({ redraw, beforeDraw });
+      const docPromise = api(`/documents/${reader.doc.id}?compact=true`, {
+        signal: reader.scope.signal,
+      }).then(
+        (doc) => ({ doc }),
+        (error) => ({ error }),
+      );
+      const [loaded, docResult] = await Promise.all([
+        controller.reload({ redraw: false }),
+        docPromise,
+      ]);
       if (reader.scope.signal.aborted) return result;
-      if (loaded && redraw) afterDraw?.(result);
+      if (docResult.error) throw docResult.error;
+      if (loaded) beforeDraw?.(docResult.doc);
       if (action === "auto") reader.pages?.wordReflow?.dispose();
       const refreshed = await reader.refresh(undefined, {
+        nextDocument: docResult.doc,
         preserveLayout: true,
       });
-      updated = loaded && refreshed;
+      if (reader.scope.signal.aborted) return result;
+      if (loaded && refreshed) afterDraw?.(result);
+      updated = Boolean(loaded && refreshed);
     } catch (error) {
       if (!reader.scope.signal.aborted) console.error(error);
     }

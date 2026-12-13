@@ -117,6 +117,8 @@ export class AnnotationReflow {
   }
   capture() {
     const pieces=[]; const range=document.createRange();const order=new Map(this.pages.r.doc.blocks.map((b,i)=>[b.id,i]));
+    const styleCache=new WeakMap();
+    const styleOf=el=>{let s=styleCache.get(el);if(!s){s=cssText(getComputedStyle(el));styleCache.set(el,s);}return s;};
     for(const run of sourceRuns()) {
       for(const m of sourceRects(run.node,range)) {
         const previous=pieces.at(-1)?.r;
@@ -125,7 +127,7 @@ export class AnnotationReflow {
         const annotated=Boolean(parent.closest('.annotation, .reflow-target-annotated, .reflow-annotated'));
         pieces.push({key:inkKey(run.block.dataset.block,run.start+m.index,run.start+m.index+m.text.length),
           block:run.block.dataset.block,start:run.start+m.index,end:run.start+m.index+m.text.length,
-          order:order.get(run.block.dataset.block),text:m.text,r:rectOf(r),style:cssText(getComputedStyle(parent)),
+          order:order.get(run.block.dataset.block),text:m.text,r:rectOf(r),style:styleOf(parent),
           word:word?.dataset.word,wordStart:word?+word.dataset.sourceStart:null,wordEnd:word?+word.dataset.sourceEnd:null,
           annotated,page:this.leaves.indexOf(run.block.closest('.page-leaf'))});
       }
@@ -310,7 +312,7 @@ export class AnnotationReflow {
       let state=this.cache.get(signature);
       if(warming) state=await warming;
       if(!state) {
-        state=await this.layout(signal);
+        state=await this.layout(signal,undefined,{interactive:true});
         if(!state || signal.aborted || !this.eligible()) return false;
         // Retain the reversible endpoints; repeated +/- does no text measurement.
         if(this.cache.size>=4) this.cache.delete(this.cache.keys().next().value);
@@ -320,7 +322,7 @@ export class AnnotationReflow {
       if(signature===this.signature) { applied=true; return true; }
 
       state.suffixPieces ||= state.pieces.filter(piece=>!this.prefix.includes(piece));
-      await this.prepareDOM(state,signal);
+      await this.prepareDOM(state,signal,{interactive:true});
       if(signal.aborted || !this.eligible() || !state.doms) return false;
       await this.transition(state,signature,{signal});
       if(signal.aborted || !this.eligible()) return false;
@@ -357,8 +359,12 @@ export class AnnotationReflow {
     })().catch(()=>null).finally(()=>{if(map.get(key)===warming)map.delete(key);});
     map.set(key,warming);
   }
-  async layout(signal, override) {
+  async layout(signal, override, { interactive = false } = {}) {
     if(signal.aborted || !this.eligible()) return null;
+    const budget=interactive?16:4;
+    let chunkSlice=performance.now();
+    const styleCache=new WeakMap();
+    const styleOf=el=>{let s=styleCache.get(el);if(!s){s=cssText(getComputedStyle(el));styleCache.set(el,s);}return s;};
     const p=this.pages, a=this.anchor, col=this.column, box=this.prose[col];
     const textBox=this.textBox;
     const left=textBox.x, width=textBox.width;
@@ -418,8 +424,10 @@ export class AnnotationReflow {
           if(last) covered=col+Math.floor((last.getBoundingClientRect().x-left+.5)/stride)>=this.count+1;
         }
         chunkStart=chunkEnd;
-        await pause();
-        if(signal.aborted || !this.eligible()) {measure.remove();return null;}
+        if(!interactive || performance.now()-chunkSlice>budget) {
+          await pause();chunkSlice=performance.now();
+          if(signal.aborted || !this.eligible()) {measure.remove();return null;}
+        }
         if(covered)break;
       }
     }
@@ -431,10 +439,12 @@ export class AnnotationReflow {
       const id=gloss.dataset.reflowNote || (()=>{const item=this.registryItems[+gloss.closest('[data-annotation]').dataset.annotation];return JSON.stringify([item.block.id,item.start,item.end]);})();
       const text=`〈${gloss.textContent}〉`;gloss.textContent='';gloss.classList.add('reflow-glyph-note');
       [...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text)].forEach(({segment:c},i)=>{const span=document.createElement('span');span.textContent=c;span.dataset.reflowGlyph=`${id}:${i}`;gloss.append(span);});
-      if(performance.now()-noteSlice>4) {await pause();noteSlice=performance.now();if(signal.aborted || !this.eligible()) {measure.remove();return null;}}
+      if(performance.now()-noteSlice>budget) {await pause();noteSlice=performance.now();if(signal.aborted || !this.eligible()) {measure.remove();return null;}}
     }
-    await pause();
-    if(signal.aborted || !this.eligible()) {measure.remove();return null;}
+    if(!interactive) {
+      await pause();
+      if(signal.aborted || !this.eligible()) {measure.remove();return null;}
+    }
     const measured=rectOf(measure.getBoundingClientRect());let result=[...this.prefix];
     const unfinished=new Map();
 
@@ -456,11 +466,11 @@ export class AnnotationReflow {
           const page=pageFor(r),word=node.parentElement.closest('[data-word]');
           if(page<this.count+1) result.push({key:inkKey(block.dataset.block,offset+m.index,offset+m.index+m.text.length),block:block.dataset.block,
             start:offset+m.index,end:offset+m.index+m.text.length,order:order.get(block.dataset.block),text:m.text,r:place(r),
-            style:cssText(getComputedStyle(node.parentElement)),word:word?.dataset.word,
+            style:styleOf(node.parentElement),word:word?.dataset.word,
             wordStart:word?+word.dataset.sourceStart:null,wordEnd:word?+word.dataset.sourceEnd:null,page});
         }
         offset+=node.length;
-        if(performance.now()-readSlice>4) {
+        if(performance.now()-readSlice>budget) {
           await pause();readSlice=performance.now();
           if(signal.aborted || !this.eligible()) {measure.remove();return null;}
         }
@@ -473,8 +483,8 @@ export class AnnotationReflow {
       if(page>=this.count) overflowGloss.push({block_id:parts[0],start:parts[1],end:parts[2],glyphStart:+encoded.slice(encoded.lastIndexOf(':')+1),text:glyph.textContent});
       if(page>=this.count+1) {unfinished.set(JSON.stringify(parts),parts);continue;}
       result.push({key:`g:${encoded}`,block:parts[0],start:parts[1],end:parts[2],order:order.get(parts[0]),text:glyph.textContent,
-        r:place(r),style:cssText(getComputedStyle(glyph)),gloss:true,page});
-      if(performance.now()-readSlice>4) {await pause();readSlice=performance.now();if(signal.aborted || !this.eligible()){measure.remove();return null;}}
+        r:place(r),style:styleOf(glyph),gloss:true,page});
+      if(performance.now()-readSlice>budget) {await pause();readSlice=performance.now();if(signal.aborted || !this.eligible()){measure.remove();return null;}}
     }
     measure.remove();
     // The unseen overflow leaf may end beside another annotation. Move that
@@ -501,14 +511,66 @@ export class AnnotationReflow {
     if(fragments.some((parts,i)=>!parts.length && this.pages.pages[this.index+i]?.length)) return null;
     return {pieces:result,fragments,overflowGloss,fonts:blockFonts,annotations:[...this.annotationItems.filter(n=>!(n.block.id===a.block_id && n.start<=a.start && n.end>=a.end)),...(focused?[focused]:[])]};
   }
-  async prepareDOM(state, signal) {
-    if(state.doms) return;
-    await this.preparePrefix(signal);
+  syncAnnotationBindings(state) {
+    const annotations=this.pages.r.annotations;
+    const annKey=a=>`${a.block.id}:${a.start}:${a.end}:${a.note}`;
+    const registryIndex=new Map();
+    for(let i=0;i<annotations.length;i++) {
+      const k=annKey(annotations[i]);
+      if(!registryIndex.has(k)) registryIndex.set(k,i);
+    }
+    const stateAnnosByBlock=new Map();
+    for(const item of state.annotations) {
+      let list=stateAnnosByBlock.get(item.block.id);
+      if(!list){list=[];stateAnnosByBlock.set(item.block.id,list);}
+      list.push(item);
+    }
+    for(const item of state.suffixPieces || state.pieces) {
+      if(!(item.gloss || item.word)) continue;
+      const shown=stateAnnosByBlock.get(item.block)?.find(a=>a.start<=item.start && a.end>=item.end);
+      const index=shown?(registryIndex.get(annKey(shown)) ?? -1):-1;
+      for(const node of new Set([item.node,item.template].filter(Boolean))) {
+        if(index>=0) {
+          item.annotationIndex=index;
+          node.dataset.annotation=index;
+          if(annotations[index].source) node.dataset.annotationSource=annotations[index].source;
+          if(item.word) {
+            node.dataset.target=annotations[index].target;
+            node.dataset.kind=annotations[index].kind;
+            node.classList.add('annotation');
+          }
+        } else {
+          delete item.annotationIndex;
+          delete node.dataset.annotation;
+          if(item.word) {
+            delete node.dataset.target;
+            delete node.dataset.kind;
+            node.classList.remove('annotation');
+          }
+        }
+      }
+    }
+  }
+  async prepareDOM(state, signal, { interactive = false } = {}) {
+    if(state.doms) {this.syncAnnotationBindings(state);return;}
+    await this.preparePrefix(signal,{interactive});
     if(signal.aborted || !this.eligible() || !this.prefixState) return;
+    const budget=interactive?16:4;
     let slice=performance.now();
     const doms=[];
     const p=this.pages, annotations=p.r.annotations;
-    for(const item of state.annotations) if(!annotations.some(a=>a.block.id===item.block.id && a.start===item.start && a.end===item.end && a.note===item.note)) annotations.push(item);
+    const annKey=a=>`${a.block.id}:${a.start}:${a.end}:${a.note}`;
+    const registryIndex=new Map();
+    for(let i=0;i<annotations.length;i++) {
+      const k=annKey(annotations[i]);
+      if(!registryIndex.has(k)) registryIndex.set(k,i);
+    }
+    const stateAnnosByBlock=new Map();
+    for(const item of state.annotations) {
+      let list=stateAnnosByBlock.get(item.block.id);
+      if(!list){list=[];stateAnnosByBlock.set(item.block.id,list);}
+      list.push(item);
+    }
     for(let page=0;page<this.leaves.length;page++) {
       const leaf=this.leaves[page],prose=document.createElement('div'),pagePieces=[];
       for(const part of state.fragments[page]) {
@@ -566,8 +628,8 @@ export class AnnotationReflow {
             node.dataset.sourceStart=item.wordStart;node.dataset.sourceEnd=item.wordEnd;
             node.setAttribute('role','button');node.setAttribute('tabindex','0');node.setAttribute('aria-label',`查阅 ${item.word}`);
           }
-          const shown=state.annotations.find(a=>a.block.id===item.block && a.start<=item.start && a.end>=item.end);
-          const index=shown?annotations.indexOf(shown)>=0?annotations.indexOf(shown):annotations.findIndex(a=>a.block.id===shown.block.id && a.start===shown.start && a.end===shown.end && a.note===shown.note):-1;
+          const shown=stateAnnosByBlock.get(item.block)?.find(a=>a.start<=item.start && a.end>=item.end);
+          const index=shown?(registryIndex.get(annKey(shown)) ?? -1):-1;
           if(index>=0 && (item.gloss||item.word)) {
             item.annotationIndex=index;
             node.dataset.annotation=index;
@@ -588,7 +650,7 @@ export class AnnotationReflow {
           if(!item.r.width && /^\s+$/.test(item.text)) node.style.fontSize='0';
           line.append(node);item.node=node;item.template=node;pagePieces.push(item);
           if(item.gloss)node.style.color=shown?.source==='curated-term'?'var(--term)':'var(--gloss)';else if(item.style.color===this.inkColor)node.style.color='var(--ink)';
-          if(performance.now()-slice>4) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
+          if(performance.now()-slice>budget) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
         }
         }
         if(sourcePieces.length && p.blocks.get(part.id)?.type!=='heading') {
@@ -607,24 +669,26 @@ export class AnnotationReflow {
       Object.assign(stage.style,{left:`${this.boxes[page].x}px`,top:`${this.boxes[page].y}px`,width:`${this.boxes[page].width}px`,height:`${this.boxes[page].height}px`});
       stage.append(prose);document.querySelector('.reader').append(stage);
       try {
-        for(const item of pagePieces) {
-          const actual=item.node.getBoundingClientRect();
+        // Batch all layout reads before writing relative offsets to avoid O(N) forced layouts.
+        const rects=pagePieces.map(item=>item.node.getBoundingClientRect());
+        for(let i=0;i<pagePieces.length;i++) {
+          const item=pagePieces[i],actual=rects[i];
           item.node.style.left=`${item.r.x-actual.x}px`;item.node.style.top=`${item.r.y-actual.y}px`;
-          if(performance.now()-slice>4) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
         }
       } finally {stage.remove();}
       doms.push([...prose.childNodes]);
     }
     state.doms=doms;
   }
-  async preparePrefix(signal) {
+  async preparePrefix(signal, options) {
     if(this.prefixState) return;
-    this.prefixPreparing ||= this.buildPrefix(signal);
+    this.prefixPreparing ||= this.buildPrefix(signal, options);
     const preparing=this.prefixPreparing;
     try {await preparing;} finally {if(this.prefixPreparing===preparing)this.prefixPreparing=null;}
   }
-  async buildPrefix(signal) {
+  async buildPrefix(signal, { interactive = false } = {}) {
     const leaves=this.leaves;
+    const budget=interactive?16:4;
     let slice=performance.now();
     const order=new Map(this.pages.r.doc.blocks.map((b,i)=>[b.id,i]));
     const targetOrder=order.get(this.anchor.block_id),a={...this.anchor};
@@ -635,7 +699,7 @@ export class AnnotationReflow {
         let spacer=run.node.parentElement.closest('.reflow-reservation-text');
         if(!spacer) {spacer=document.createElement('span');spacer.className='reflow-reservation-text';run.node.replaceWith(spacer);spacer.append(run.node);}
         spacers.push(spacer);
-        if(performance.now()-slice>4) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
+        if(performance.now()-slice>budget) {await pause();slice=performance.now();if(signal.aborted || !this.eligible())return;}
       }
       for(const node of leaf.querySelectorAll('[data-annotation]')) {
         const item=this.pages.r.annotations[+node.dataset.annotation];
@@ -838,7 +902,7 @@ export class AnnotationReflow {
     }
     for(const item of old.values()) add({...item,node:null},[{opacity:1,offset:0},{opacity:0,offset:.24},{opacity:0,offset:1}],item.r);
     const ghosts=document.createElement('div');ghosts.className='annotation-reflow-ghosts';ghosts.setAttribute('aria-hidden','true');ghosts.inert=true;
-    const prepared=[];let slice=performance.now();
+    const prepared=[];const budget=prepareOnly?4:16;let slice=performance.now();
     for(const group of grouped.values()) {
       const x=Math.min(...group.items.map(i=>i.rect.x)),y=Math.min(...group.items.map(i=>i.rect.y));
       const right=Math.max(...group.items.map(i=>i.rect.x+i.rect.width)),bottom=Math.max(...group.items.map(i=>i.rect.y+i.rect.height));
@@ -850,7 +914,7 @@ export class AnnotationReflow {
         copy.dataset.reflowVisual=item.key;
         if(item.gloss && item.annotationIndex!==undefined) copy.dataset.reflowAnnotation=item.annotationIndex;
         Object.assign(copy.style,{...item.style,color:item.gloss?(item.annotationSource==="curated-term"?"var(--term)":"var(--gloss)"):item.style.color===this.inkColor?"var(--ink)":item.style.color,left:`${rect.x-x}px`,top:`${rect.y-y}px`,width:`${rect.width}px`,height:`${rect.height}px`});node.append(copy);
-        if(performance.now()-slice>4) {
+        if(performance.now()-slice>budget) {
           await pause();slice=performance.now();
           if(signal.aborted || !this.eligible()) return;
         }
@@ -858,18 +922,28 @@ export class AnnotationReflow {
       prepared.push({node,frames:group.frames});
     }
     if(signal.aborted || !this.eligible()) return;
-    // Stage a bounded compositor surface per frame. A first mount of every
-    // glyph layer together stalls native WebKit even when JS itself is short.
+    // Background warming stages 2 groups per frame to keep reading smooth;
+    // foreground clicks mount all groups in one batch to avoid multi-frame stalls.
     ghosts.style.opacity='.01';
     document.querySelector('#article').append(ghosts);
     const warmed=[];
-    for(let index=0;index<prepared.length;index++) {
-      const group=prepared[index];
-      ghosts.append(group.node);
-      const animation=group.node.animate(group.frames,{duration:220,fill:'both',easing:'linear'});
-      animation.pause();animation.currentTime=group.frames[0].opacity===0?220:0;warmed.push(animation);
-      if(index%2===1 || index===prepared.length-1) await new Promise(requestAnimationFrame);
-      if(signal.aborted || !this.eligible()) {warmed.forEach(a=>a.cancel());ghosts.remove();return;}
+    if(prepareOnly) {
+      for(let index=0;index<prepared.length;index++) {
+        const group=prepared[index];
+        ghosts.append(group.node);
+        const animation=group.node.animate(group.frames,{duration:220,fill:'both',easing:'linear'});
+        animation.pause();animation.currentTime=group.frames[0].opacity===0?220:0;warmed.push(animation);
+        if(index%2===1 || index===prepared.length-1) await new Promise(requestAnimationFrame);
+        if(signal.aborted || !this.eligible()) {warmed.forEach(a=>a.cancel());ghosts.remove();return;}
+      }
+    } else if(prepared.length) {
+      const frag=document.createDocumentFragment();
+      for(const group of prepared) frag.append(group.node);
+      ghosts.append(frag);
+      for(const group of prepared) {
+        const animation=group.node.animate(group.frames,{duration:220,fill:'both',easing:'linear'});
+        animation.pause();animation.currentTime=group.frames[0].opacity===0?220:0;warmed.push(animation);
+      }
     }
     const keys=new Set([...grouped.values()].flatMap(g=>g.items.map(i=>i.item.key)));
     if(prepareOnly) {
@@ -882,7 +956,6 @@ export class AnnotationReflow {
     this.ghosts=ghosts;ghosts.style.opacity='1';
     this.groups=warmed;
     this.groups.forEach(animation=>{animation.currentTime=0;});
-    await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     if(signal.aborted || !this.eligible())return;
     if(this.ghosts!==ghosts) {this.adopt(state,signature);return;}

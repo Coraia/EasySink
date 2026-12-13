@@ -143,8 +143,10 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
         message: isPhrase
           ? "已标为认识；此短语后续不再自动标注"
           : "已标为认识；后续不再自动标注",
-        beforeDraw: () => {
-          const nextBlocks = controller.applyAnnotations(reader.sourceBlocks);
+        beforeDraw: (nextDoc) => {
+          const nextBlocks = controller.applyAnnotations(
+            nextDoc?.blocks || reader.sourceBlocks,
+          );
           const nextKeys = activeKeysFromBlocks(nextBlocks);
           disappeared = [...beforeTargets.values()]
             .filter((snap) => !nextKeys.has(snap.key))

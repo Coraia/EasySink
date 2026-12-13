@@ -614,3 +614,68 @@ test("PDF spread with furniture and list-block supports need gloss and quick-dis
   await expect.poll(glosses).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test("usage feedback coalesces state/doc refetch into a single draw and surfaces refresh errors honestly", async ({
+  page,
+  request,
+}) => {
+  await request.patch("/api/profile", { data: { density: 0 } });
+  const created = await request.post("/api/documents", {
+    data: {
+      title: "Usage feedback refetch regression",
+      text: "The quiet village keeps a careful lantern near the wooden bridge every autumn evening.",
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const doc = await created.json();
+  try {
+    await read(page, doc.id);
+
+    let stateFetches = 0;
+    let docFetches = 0;
+    let failNextDocFetch = false;
+    await page.route(`**/api/collections/state/${doc.id}*`, async (route) => {
+      stateFetches += 1;
+      await route.continue();
+    });
+    await page.route(`**/api/documents/${doc.id}?compact=true*`, async (route) => {
+      docFetches += 1;
+      if (failNextDocFetch) {
+        failNextDocFetch = false;
+        await route.fulfill({ status: 503, json: { detail: "Document refresh unavailable" } });
+        return;
+      }
+      await route.continue();
+    });
+
+    const target = page.locator('#article [data-word="lantern"]').first();
+    await target.click();
+    await expect(page.locator('.annotation-pop [data-usage-action="need"]')).toBeEnabled();
+
+    stateFetches = 0;
+    docFetches = 0;
+    await page.locator('.annotation-pop [data-usage-action="need"]').click();
+    await expect(page.locator('.annotation-pop [data-usage-action="need"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#article")).not.toHaveAttribute("data-reflow-phase", /preparing|playing/);
+    expect(stateFetches).toBe(1);
+    expect(docFetches).toBe(1);
+
+    stateFetches = 0;
+    docFetches = 0;
+    await page.locator('.annotation-pop [data-usage-action="known"]').click();
+    await expect(page.locator('.annotation-pop [data-usage-action="known"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#article")).not.toHaveAttribute("data-reflow-phase", /preparing|playing/);
+    expect(stateFetches).toBe(1);
+    expect(docFetches).toBe(1);
+
+    failNextDocFetch = true;
+    await page.locator('.annotation-pop [data-usage-action="need"]').click();
+    await expect(page.locator("#toast")).toContainText("已保存，当前页未更新");
+    await page.locator("#toast button").click();
+  } finally {
+    await request.post("/api/collections/cleanup", {
+      data: { doc_id: doc.id, feedback: true, confirm: true },
+    });
+    await request.delete(`/api/documents/${doc.id}`);
+  }
+});
