@@ -24,6 +24,28 @@ _NUMBERED_CAPS_SOLO = re.compile(
     r"[A-Z][A-Z0-9'’\"“”(),;:/&\-–—.]*"
     r"(?:\s+[A-Z0-9'’\"“”(),;:/&\-–—.]+)+[.?!:]?)$"
 )
+_UNNUMBERED_CAPS_RUNIN = re.compile(
+    r"^([A-Z][A-Z'’\"“”(),;/&\-–—]*"
+    r"(?:\s+[A-Z'’\"“”(),;/&\-–—]+)*\.)"
+    r"\s+(.+)$",
+    re.DOTALL,
+)
+_SMALL_CAPS_FONT = re.compile(
+    r"(?i:small.?caps|smcp|csc\d*|(?<![a-z])sc(?![a-z]))|(?<=[a-z])SC(?![a-z])"
+)
+_NON_HEADING_METADATA = re.compile(
+    r"\b(?:ISBN|ISSN|DOI|LCCN|COPYRIGHT|ALL\s+RIGHTS\s+RESERVED|"
+    r"PRINTED\s+IN|PUBLISHED\s+BY|LIBRARY\s+OF\s+CONGRESS|"
+    r"CATALOGING|TRADEMARK|PERMISSION)\b"
+)
+_EMPHASIS_CLAUSE_START = re.compile(
+    r"^(?:DO\s+NOT|DON['’]T|PLEASE|WARNING|CAUTION|DANGER|IMPORTANT|"
+    r"(?:I|WE|YOU|HE|SHE|IT|THEY|THIS|THAT|THESE|THOSE|THERE|HERE)\s+"
+    r"(?:AM|IS|ARE|WAS|WERE|BE|BEEN|HAVE|HAS|HAD|DO|DOES|DID|"
+    r"WILL|WOULD|SHALL|SHOULD|CAN|COULD|MAY|MIGHT|MUST))\b"
+)
+_RUNIN_BODY_START = re.compile(r'^(?:["“‘(\[]\s*)*(?:[A-Z]|\d+[.)]\s)')
+_NON_HEADING_ABBREVS = frozenset({"IBID", "COMP", "CONT"})
 _CAPS_WORD = re.compile(r"[A-Z]{2,}")
 _SENTENCE_OR_INTRO_END = re.compile(r'[.!?:]["”’\')\]]*$')
 _NUMBERED_LINE = re.compile(r"^\d+[.)]\s")
@@ -56,6 +78,78 @@ def split_numbered_caps_heading(text):
         heading = m.group(1)
         if _valid_caps_heading(heading):
             return heading, ""
+    return None
+
+
+def _dominant_font(chars):
+    counts = {}
+    for c in chars:
+        name = c.get("fontname") or ""
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    return max(counts, key=counts.get) if counts else ""
+
+
+def _has_heading_font_evidence(h_chars, b_chars):
+    h_alpha = [c for c in h_chars if any(ch.isalpha() for ch in c.get("text", ""))]
+    if not h_alpha:
+        return False
+    if sum(bool(_SMALL_CAPS_FONT.search(c.get("fontname") or "")) for c in h_alpha) > len(h_alpha) * 0.5:
+        return True
+    b_alpha = [c for c in b_chars if any(ch.isalpha() for ch in c.get("text", ""))]
+    if not b_alpha:
+        return False
+    h_font = _dominant_font(h_alpha)
+    b_font = _dominant_font(b_alpha)
+    if h_font and b_font and h_font != b_font:
+        h_low, b_low = h_font.lower(), b_font.lower()
+        h_italic = "italic" in h_low or "oblique" in h_low
+        b_italic = "italic" in b_low or "oblique" in b_low
+        if ("bold" in h_low or "bx" in h_low) and not ("bold" in b_low or "bx" in b_low):
+            return True
+        if not h_italic and not b_italic:
+            return True
+    if len(h_alpha) >= 3:
+        b_sizes = [c["size"] for c in b_alpha if c.get("size")]
+        tail_sizes = [c["size"] for c in h_alpha[1:] if c.get("size")]
+        if b_sizes and tail_sizes and median(tail_sizes) <= median(b_sizes) * 0.88:
+            return True
+    return False
+
+
+def _valid_unnumbered_caps_heading(heading, body, has_font_evidence=False):
+    core = heading[:-1].strip()
+    if not core or any(ch.islower() or ch.isdigit() for ch in core):
+        return False
+    upper_count = sum(ch.isupper() for ch in core)
+    if upper_count < (3 if has_font_evidence else 4):
+        return False
+    words = core.split()
+    max_words = 10 if has_font_evidence else 8
+    max_len = 80 if has_font_evidence else 70
+    if not (1 <= len(words) <= max_words) or len(heading) > max_len:
+        return False
+    if len(words) == 1 and not has_font_evidence and core in _NON_HEADING_ABBREVS:
+        return False
+    if _NON_HEADING_METADATA.search(core) or _EMPHASIS_CLAUSE_START.match(core):
+        return False
+    return bool(_RUNIN_BODY_START.match(body) and any(ch.islower() for ch in body))
+
+
+def split_unnumbered_caps_heading(text, chars=None):
+    """Detect unnumbered ALL-CAPS / small-caps run-in headings (e.g. 'ORGANS. While...')."""
+    stripped = (text or "").strip()
+    m = _UNNUMBERED_CAPS_RUNIN.match(stripped)
+    if not m:
+        return None
+    heading, body = m.group(1), m.group(2).strip()
+    has_font_evidence = False
+    if chars:
+        h_chars, b_chars = split_glyphs_by_text(chars, heading, body)
+        if h_chars and b_chars:
+            has_font_evidence = _has_heading_font_evidence(h_chars, b_chars)
+    if _valid_unnumbered_caps_heading(heading, body, has_font_evidence=has_font_evidence):
+        return heading, body
     return None
 
 
@@ -538,6 +632,16 @@ class DigitalAdapter:
                 and abs(bbox[0] - previous_text_box[0]) <= base_size * 1.5
                 and is_wrapped_numbered_continuation(previous['text'], content)
             )
+            mid_paragraph_continuation = (
+                previous is not None
+                and previous['type'] in ('paragraph', 'list')
+                and page.rotation == 0
+                and previous_baseline is not None
+                and 0 < baseline(line) - previous_baseline <= join_leading
+                and -base_size * .3 <= bbox[1] - previous_text_box[3]
+                and abs(bbox[0] - previous_text_box[0]) <= base_size * 0.5
+                and not _SENTENCE_OR_INTRO_END.search(previous['text'].rstrip())
+            )
             if marker:
                 kind='list'
             elif re.fullmatch(r'(?:\*\s*){3,}',content):
@@ -546,6 +650,10 @@ class DigitalAdapter:
                 heading_text, body_text = runin
                 if body_text:
                     runin_body = (heading_text, body_text)
+                kind = 'heading'
+            elif not mid_paragraph_continuation and (runin := split_unnumbered_caps_heading(content, chars=chars)) is not None:
+                heading_text, body_text = runin
+                runin_body = (heading_text, body_text)
                 kind = 'heading'
             elif size > base_size*1.25 or (re.match(r'^\d+(?:\.\d+)*\.?\s+[A-Za-z]',content)
                 and sum('bold' in c['fontname'].lower() or 'bx' in c['fontname'].lower() for c in chars)>len(chars)*.65):
@@ -572,6 +680,8 @@ class DigitalAdapter:
                 if h_styles:
                     blocks[-1]['inline_styles'] = h_styles
                 blocks[-1]['text_bbox'] = h_bbox
+                blocks[-1]['_order_bbox'] = bbox
+                blocks[-1]['_order_rank'] = 0
                 append('paragraph', body_text, b_bbox, raw_text=body_text,
                        raw_glyph_text=''.join(g['text'] for g in b_glyphs))
                 blocks[-1]['source']['glyphs'] = b_glyphs
@@ -579,6 +689,8 @@ class DigitalAdapter:
                     blocks[-1]['inline_styles'] = b_styles
                 # Keep the full line's left margin so the following prose line joins into this paragraph.
                 blocks[-1]['text_bbox'] = [bbox[0], b_bbox[1], b_bbox[2], b_bbox[3]]
+                blocks[-1]['_order_bbox'] = bbox
+                blocks[-1]['_order_rank'] = 1
                 previous_baseline = baseline(line)
                 continue
             # Join nearby prose lines; preserve raw line/glyph source mapping.
@@ -620,12 +732,16 @@ class DigitalAdapter:
                 blocks[-1]['source_regions']=region['regions']
         # Rotation is reversed for order but source boxes always refer to displayed PDF.
         def unrotated_order(block):
-            x0,y0,x1,y1=block['source']['bbox']
-            if page.rotation == 90: return (width-x1,y0)
-            if page.rotation == 180: return (height-y1,width-x1)
-            if page.rotation == 270: return (x0,height-y1)
-            return (y0,x0)
+            x0, y0, x1, y1 = block.get('_order_bbox', block['source']['bbox'])
+            rank = block.get('_order_rank', 0)
+            if page.rotation == 90: return (width-x1, y0, rank)
+            if page.rotation == 180: return (height-y1, width-x1, rank)
+            if page.rotation == 270: return (x0, height-y1, rank)
+            return (y0, x0, rank)
         blocks.sort(key=unrotated_order)
+        for b in blocks:
+            b.pop('_order_bbox', None)
+            b.pop('_order_rank', None)
         # Reliable title-based running furniture is retained as source metadata,
         # rather than repeated as paragraphs in the reading edition.
         title=normalized_text(self.renderer.get_metadata_dict(skip_empty=True).get('Title','')).lower()

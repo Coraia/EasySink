@@ -790,3 +790,145 @@ def test_wrapped_numbered_citation_merges_into_paragraph_while_real_lists_stay_l
     intro_page["blocks"][3]["source"]["bbox"] = [72.0, 140.0, 220.0, 152.0]
     _, list_blocks, _ = build_representation([intro_page], 1, "fixture")
     assert [b["type"] for b in list_blocks[1:4]] == ["paragraph", "list-item", "list-item"]
+
+
+def test_unnumbered_caps_runin_heading_splits_and_controls_false_positives():
+    from wise_reader.pdf_lab.adapters.digital import split_unnumbered_caps_heading
+
+    # Positive cases from #192: single-word and multi-word unnumbered ALL-CAPS run-in headings.
+    assert split_unnumbered_caps_heading(
+        "ORGANS. While Christ committed power to the Church as a whole, He provided offices."
+    ) == (
+        "ORGANS.",
+        "While Christ committed power to the Church as a whole, He provided offices.",
+    )
+    assert split_unnumbered_caps_heading(
+        "LOCAL CHURCH. It is one of the fundamental principles of Reformed church government."
+    ) == (
+        "LOCAL CHURCH.",
+        "It is one of the fundamental principles of Reformed church government.",
+    )
+    for line, expected_heading in (
+        ("TRICHOTOMY. Some theologians hold that man consists of three parts.", "TRICHOTOMY."),
+        ("NATURE. The nature of the Church is spiritual.", "NATURE."),
+        ("SPIRIT. In Scripture the word has several senses.", "SPIRIT."),
+        ("LITERATURE. Bavinck, Gereformeerde Dogmatiek IV, p. 300.", "LITERATURE."),
+        ("THE COUNSEL OF REDEMPTION. This covenant is eternal.", "THE COUNSEL OF REDEMPTION."),
+        ("THE RESURRECTION. The resurrection of Christ is foundational.", "THE RESURRECTION."),
+        ("QUESTIONS FOR FURTHER STUDY. 1. What is the nature of the Church?", "QUESTIONS FOR FURTHER STUDY."),
+        ("LOCAL CHURCH. A. B. Smith wrote about this principle.", "LOCAL CHURCH."),
+    ):
+        result = split_unnumbered_caps_heading(line)
+        assert result is not None, line
+        assert result[0] == expected_heading
+
+    # Font / small-caps evidence allows shorter (3-letter) headings like 'GOD.' without opening plain text.
+    short_text = "GOD. In Reformed theology the knowledge of God is central."
+    assert split_unnumbered_caps_heading(short_text) is None
+    sc_chars = [
+        {"text": ch, "fontname": "ABCDEF+MinionPro-RegularSC" if i < 4 else "GHIJKL+MinionPro-Regular", "size": 10.0}
+        for i, ch in enumerate(short_text)
+    ]
+    assert split_unnumbered_caps_heading(short_text, chars=sc_chars) == (
+        "GOD.",
+        "In Reformed theology the knowledge of God is central.",
+    )
+    faux_sc_chars = [
+        {
+            "text": ch,
+            "fontname": "Times-Roman",
+            "size": 7.5 if 0 < i < 3 else 10.0,
+        }
+        for i, ch in enumerate(short_text)
+    ]
+    assert split_unnumbered_caps_heading(short_text, chars=faux_sc_chars) == (
+        "GOD.",
+        "In Reformed theology the knowledge of God is central.",
+    )
+
+    # Negative cases: ISBN/copyright metadata, abbreviations, and ALL-CAPS emphasis stay body text.
+    for non_heading in (
+        "ISBN978-0-8024-1444-1",
+        "ISBN 978-0-8024-1444-1. Published by Moody Press.",
+        "ISBN-13: 978-0-8024-1444-1. Printed in the United States.",
+        "ALL RIGHTS RESERVED. No part of this book may be reproduced.",
+        "COPYRIGHT. This edition is published by permission.",
+        "PRINTED IN THE UNITED STATES OF AMERICA. First printing.",
+        "U.S.A. is a large country.",
+        "U.S.A. The United States was founded in 1776.",
+        "N.B. The author argues that this holds.",
+        "DR. Smith argued that the text is clear.",
+        "VOL. II contains the doctrine of the Church.",
+        "IBID. The same author continues on the next page.",
+        "HE IS RISEN INDEED. The disciples rejoiced.",
+        "DO NOT TOUCH THIS. It is very hot.",
+        "THIS IS VERY IMPORTANT. Please read carefully.",
+        "EVERY SINGLE WORD OF THIS ENTIRE PARAGRAPH IS WRITTEN IN ALL CAPS.",
+    ):
+        assert split_unnumbered_caps_heading(non_heading) is None, non_heading
+
+
+def test_digital_adapter_splits_unnumbered_caps_runin_headings(digital_worker, tmp_path):
+    from wise_reader.pdf_lab.adapters.digital import DigitalAdapter
+
+    # End-to-end digital PDF extraction + representation check on a synthetic page.
+    rows = [
+        (92, 740, 11, "ORGANS. While Christ committed power to the Church as a whole,"),
+        (72, 726, 11, "yet He did not leave it without proper offices and gifts"),
+        (72, 712, 11, "for the orderly administration of the congregation."),
+        (92, 676, 11, "LOCAL CHURCH. It is one of the fundamental principles of Reformed"),
+        (72, 662, 11, "church government that power belongs to the local body"),
+        (72, 648, 11, "under the headship of Christ the King."),
+        (72, 612, 11, "The apostle Paul wrote about the"),
+        (72, 598, 11, "CHURCH. It is the body of Christ."),
+        (72, 562, 11, "ISBN978-0-8024-1444-1"),
+        (72, 526, 11, "ISBN 978-0-8024-1444-1. Published by Moody Press."),
+        (72, 490, 11, "ALL RIGHTS RESERVED. No part of this publication may be reproduced."),
+        (72, 454, 11, "DO NOT DO THIS. It is dangerous."),
+    ]
+    stream = "\n".join(
+        f"BT /F1 {size} Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET" for x, y, size, text in rows
+    ).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream",
+    ]
+    pdf_bytes, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(pdf_bytes))
+        pdf_bytes.extend(f"{i} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref_pos = len(pdf_bytes)
+    pdf_bytes.extend(f"xref\n0 {len(offsets) + 1}\n0000000000 65535 f \n".encode())
+    pdf_bytes.extend(b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets))
+    pdf_bytes.extend(f"trailer\n<< /Size {len(offsets) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode())
+
+    pdf_path = tmp_path / "unnumbered_runin.pdf"
+    pdf_path.write_bytes(bytes(pdf_bytes))
+    adapter = DigitalAdapter(pdf_path, tmp_path / "out")
+    try:
+        raw_page = adapter.convert_page(1)
+    finally:
+        adapter.close()
+
+    _, blocks, _ = build_representation([raw_page], 1, "fixture")
+    pairs = [(b["type"], b["text"]) for b in blocks]
+    assert pairs == [
+        ("heading", "ORGANS."),
+        (
+            "paragraph",
+            "While Christ committed power to the Church as a whole, yet He did not leave it without proper offices and gifts for the orderly administration of the congregation.",
+        ),
+        ("heading", "LOCAL CHURCH."),
+        (
+            "paragraph",
+            "It is one of the fundamental principles of Reformed church government that power belongs to the local body under the headship of Christ the King.",
+        ),
+        ("paragraph", "The apostle Paul wrote about the CHURCH. It is the body of Christ."),
+        ("paragraph", "ISBN978-0-8024-1444-1"),
+        ("paragraph", "ISBN 978-0-8024-1444-1. Published by Moody Press."),
+        ("paragraph", "ALL RIGHTS RESERVED. No part of this publication may be reproduced."),
+        ("paragraph", "DO NOT DO THIS. It is dangerous."),
+    ]

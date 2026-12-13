@@ -228,3 +228,70 @@ test("recognizes single-chapter books without explicit chapter numbers (#167)", 
     assert.deepEqual(compact(bad), [], bad);
   }
 });
+
+test("recognizes book names followed by a comma while ignoring ordinary prose (#193)", () => {
+  const expectedFour = [
+    ["Acts, 14:23", "Acts", 14, 23, 23],
+    ["15:6", "Acts", 15, 6, 6],
+    ["22", "Acts", 15, 22, 22],
+    ["16:4", "Acts", 16, 4, 4],
+  ];
+  assert.deepEqual(compact("Acts, 14:23; 15:6,22; 16:4"), expectedFour);
+  assert.deepEqual(
+    compact("in Acts, 14:23; 15:6,22; 16:4 we read"),
+    expectedFour,
+  );
+  assert.deepEqual(compact("elders in Acts, 14:23"), [
+    ["Acts, 14:23", "Acts", 14, 23, 23],
+  ]);
+  assert.deepEqual(
+    compact(
+      "Rom., 5:12; I Cor., 10:32; Matt., x. 15; Deut. 4:10, comp. Acts, 14:23; Philemon, 2; Acts，14:23",
+    ),
+    [
+      ["Rom., 5:12", "Rom", 5, 12, 12],
+      ["I Cor., 10:32", "1Cor", 10, 32, 32],
+      ["Matt., x. 15", "Matt", 10, 15, 15],
+      ["Deut. 4:10", "Deut", 4, 10, 10],
+      ["Acts, 14:23", "Acts", 14, 23, 23],
+      ["Philemon, 2", "Phlm", 1, 2, 2],
+      ["Acts，14:23", "Acts", 14, 23, 23],
+    ],
+  );
+
+  const bridged = bibleReferencesAcrossBlocks([
+    { id: "p1", type: "paragraph", text: "elders in Acts," },
+    { id: "p2", type: "paragraph", text: "14:23; 15:6,22; 16:4." },
+  ]);
+  assert.deepEqual(
+    bridged
+      .get("p1")[0]
+      .passages.map(({ book, chapter, first, last }) => [
+        book,
+        chapter,
+        first,
+        last,
+      ]),
+    [
+      ["Acts", 14, 23, 23],
+      ["Acts", 15, 6, 6],
+      ["Acts", 15, 22, 22],
+      ["Acts", 16, 4, 4],
+    ],
+  );
+
+  for (const prose of [
+    "Acts, and",
+    "Acts, the",
+    "in Acts, and in Romans, we find this teaching",
+    "in Acts, i.e. the apostles",
+    "in Acts, vv. 3-5",
+    "in Acts, 14",
+    "in Acts, 1998",
+    "Jude, 1998",
+    "Jude, 2:1",
+    "Philemon, 2a",
+  ]) {
+    assert.deepEqual(compact(prose), [], prose);
+  }
+});

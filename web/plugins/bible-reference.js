@@ -94,7 +94,7 @@ const bookPattern = new RegExp(
   String.raw`(?<![\p{L}\p{N}_/])(?:${patterns
     .filter((p) => /^[A-Za-z0-9]/.test(p))
     .sort((a, b) => b.length - a.length)
-    .join("|")})\.?(?=\s|\d)|(?:${patterns
+    .join("|")})\.?(?:,(?=\s*(?:\d|[ivxlcdm]+\.\s))|(?=\s|\d))|(?:${patterns
     .filter((p) => !/^[A-Za-z0-9]/.test(p))
     .sort((a, b) => b.length - a.length)
     .join("|")})(?=\s*\d)`,
@@ -137,7 +137,7 @@ export function bibleReferences(source) {
   const references = [];
   for (const book of text.matchAll(bookPattern)) {
     if (book.index < (references.at(-1)?.end ?? 0)) continue;
-    const id = aliases.get(book[0].replace(/[.\s]/g, "").toLowerCase());
+    const id = aliases.get(book[0].replace(/[.,\s]/g, "").toLowerCase());
     const singleMax = SINGLE_CHAPTER_MAX_VERSE.get(id) || 0;
     const passages = [];
     let start = book.index;
