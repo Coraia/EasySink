@@ -42,6 +42,29 @@ struct WiseReaderMain {
 }
 
 @MainActor
+private final class ReaderWebView: WKWebView {
+    private static let browserMenuIdentifiers: Set<String> = [
+        "WKMenuItemIdentifierReload",
+        "WKMenuItemIdentifierGoBack",
+        "WKMenuItemIdentifierGoForward",
+        "WKMenuItemIdentifierOpenLinkInNewWindow",
+        "WKMenuItemIdentifierOpenFrameInNewWindow",
+        "WKMenuItemIdentifierDownloadLinkedFile",
+        "WKMenuItemIdentifierOpenImageInNewWindow",
+        "WKMenuItemIdentifierDownloadImage",
+        "WKMenuItemIdentifierOpenMediaInNewWindow",
+        "WKMenuItemIdentifierDownloadMedia",
+    ]
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items where item.identifier.map({ Self.browserMenuIdentifiers.contains($0.rawValue) }) == true {
+            menu.removeItem(item)
+        }
+    }
+}
+
+@MainActor
 final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
     private var window: NSWindow!
@@ -152,11 +175,12 @@ final class ReaderApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         configuration.websiteDataStore = .default()
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.userContentController.add(self, name: "readerLifecycle")
-        webView = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
+        webView = ReaderWebView(frame: window.contentView!.bounds, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
         window.contentView!.addSubview(webView)
         status = NSTextField(wrappingLabelWithString: "正在打开你的阅读空间…")
         status.alignment = .center

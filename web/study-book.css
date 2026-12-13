@@ -6,6 +6,7 @@
 
 :root {
   overscroll-behavior: none;
+  overflow-x: clip;
   --book-desk: var(--bg);
   --book-paper: var(--paper);
   --book-paper-alt: #f2eee4;
@@ -328,6 +329,12 @@
   justify-content: center;
 }
 
+html:has(.study-stage),
+body:has(.study-stage) {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
 @media (min-width: 960px) {
   html:has(.study-stage),
   body:has(.study-stage) {
@@ -524,8 +531,10 @@
   z-index: 2;
   min-width: 0;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   display: flex;
   flex-direction: column;
   padding: var(--page-pad-y) var(--page-pad-x) calc(var(--page-pad-y) * 0.78);
@@ -534,12 +543,16 @@
 }
 
 .study-page,
-.now-list {
+.now-list,
+.catalog-section,
+.vocab-col {
   scrollbar-width: none;
 }
 
 .study-page::-webkit-scrollbar,
-.now-list::-webkit-scrollbar {
+.now-list::-webkit-scrollbar,
+.catalog-section::-webkit-scrollbar,
+.vocab-col::-webkit-scrollbar {
   display: none;
 }
 
@@ -863,8 +876,10 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   margin-bottom: clamp(10px, 1.6vh, 16px);
 }
 
@@ -1475,7 +1490,10 @@
 .catalog-section {
   min-height: 0;
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
 }
 
@@ -2041,7 +2059,10 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
 }
 

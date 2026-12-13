@@ -103,28 +103,96 @@ test("desktop suppresses viewport swipes and browser menus, not scrolling or edi
   const result = await page.evaluate(() => {
     const tab = document.querySelector(".study-tab");
     const list = document.querySelector(".now-list");
+    const textNode = [...tab.childNodes].find(n => n.nodeType === Node.TEXT_NODE) || tab.firstChild;
     const options = { bubbles: true, cancelable: true };
-    const menu = el => el.dispatchEvent(new MouseEvent("contextmenu", options));
-    const wheel = (el, deltaX, deltaY) => el.dispatchEvent(new WheelEvent("wheel", { ...options, deltaX, deltaY }));
+    const menu = target => target.dispatchEvent(new MouseEvent("contextmenu", options));
+    const wheel = (target, deltaX, deltaY) => target.dispatchEvent(new WheelEvent("wheel", { ...options, deltaX, deltaY }));
     const rootStyle = getComputedStyle(document.documentElement);
+    const listStyle = getComputedStyle(list);
     return {
       bounceX: rootStyle.overscrollBehaviorX,
       bounceY: rootStyle.overscrollBehaviorY,
+      listOverflowX: listStyle.overflowX,
+      listBounceX: listStyle.overscrollBehaviorX,
       horizontal: wheel(tab, 80, 2),
+      horizontalTextNode: wheel(textNode, 80, 2),
       verticalChrome: wheel(tab, 2, 80),
       verticalList: wheel(list, 2, 80),
       menu: menu(tab),
+      menuTextNode: menu(textNode),
       edit: menu(document.querySelector("#shelf-search")),
     };
   });
   expect(result).toEqual({
     bounceX: "none",
     bounceY: "none",
+    listOverflowX: "hidden",
+    listBounceX: "none",
     horizontal: false,
+    horizontalTextNode: false,
     verticalChrome: false,
     verticalList: true,
     menu: false,
+    menuTextNode: false,
     edit: true,
+  });
+
+  // Narrow viewport (< 960px) must still lock horizontal overflow and overscroll.
+  await page.setViewportSize({ width: 820, height: 900 });
+  const narrow = await page.evaluate(() => {
+    const tab = document.querySelector(".study-tab");
+    const bodyStyle = getComputedStyle(document.body);
+    return {
+      docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      bodyBounceX: bodyStyle.overscrollBehaviorX,
+      horizontal: tab.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 80, deltaY: 0 })),
+    };
+  });
+  expect(narrow).toEqual({ docOverflow: 0, bodyBounceX: "none", horizontal: false });
+});
+
+test("reader page-leaf locks horizontal overflow and overscroll even when hovering paragraph actions (#196)", async ({ page, request }) => {
+  await page.addInitScript(() => { window.wiseReaderDesktop = { nativeTrackpad: true }; });
+  const text = Array.from({ length: 30 }, (_, i) => `${i + 1}. ${snippet.repeat(2)}`).join("\n\n");
+  const doc = await (await request.post("/api/documents", { data: { title: book, text } })).json();
+  const block = doc.blocks[0];
+  const start = block.text.indexOf("letters");
+  await request.post("/api/notes", {
+    data: {
+      doc_id: doc.id,
+      quote: "letters",
+      body: "Horizontal overflow regression note",
+      anchor: { version: doc.version, block_id: block.id, start, end: start + 7, quote: "letters" },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/read/${doc.id}`);
+  await expect(page.locator(".reader")).toHaveAttribute("data-ready", "true");
+  await page.locator("#article [data-block]").first().hover();
+  const btnBox = await page.locator(".page-leaf .paragraph-actions button").first().boundingBox();
+  if (btnBox) {
+    await page.mouse.move(btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2);
+    await page.mouse.wheel(80, 0);
+  }
+  const leafCheck = await page.evaluate(() => {
+    const leaf = document.querySelector(".page-leaf");
+    const btn = leaf.querySelector(".paragraph-actions button");
+    const style = getComputedStyle(leaf);
+    const horizontalOnBtn = btn
+      ? btn.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 60, deltaY: 0 }))
+      : null;
+    return {
+      overflowX: style.overflowX,
+      bounceX: style.overscrollBehaviorX,
+      scrollLeft: leaf.scrollLeft,
+      horizontalOnBtn,
+    };
+  });
+  expect(leafCheck).toEqual({
+    overflowX: "hidden",
+    bounceX: "none",
+    scrollLeft: 0,
+    horizontalOnBtn: false,
   });
 });
 
