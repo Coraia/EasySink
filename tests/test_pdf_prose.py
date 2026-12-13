@@ -868,7 +868,9 @@ def test_unnumbered_caps_runin_heading_splits_and_controls_false_positives():
         assert split_unnumbered_caps_heading(non_heading) is None, non_heading
 
 
-def test_digital_adapter_splits_unnumbered_caps_runin_headings(digital_worker, tmp_path):
+def test_digital_adapter_splits_unnumbered_caps_runin_headings(tmp_path):
+    if subprocess.run([sys.executable, "-c", "import pdfplumber, pypdfium2"], capture_output=True).returncode:
+        pytest.skip("direct adapter test requires local PDF lab dependencies")
     from wise_reader.pdf_lab.adapters.digital import DigitalAdapter
 
     # End-to-end digital PDF extraction + representation check on a synthetic page.
