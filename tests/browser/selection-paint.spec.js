@@ -145,3 +145,109 @@ test('selection survives reflow but does not come back after seeking away and ba
   await expect(menu).toBeHidden();
   expect(await page.evaluate(() => getSelection().toString())).toBe('');
 });
+
+test('same-block selection change and note save trigger and clean up highlight repaint invalidation (#172)', async ({ page, request }) => {
+  await readerDefaults(page);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await enableAll(request);
+  await request.patch('/api/profile', { data: { density: 0, vocab_size: 8000 } });
+  const text = 'Believers gathered for the agapae in evening worship.';
+  const doc = await (await request.post('/api/documents', { data: { title: 'Note repaint #172', text } })).json();
+  await read(page, doc.id);
+
+  async function endpoint(word, end) {
+    return page.locator(`#article [data-word="${word}"]`).evaluate((node, end) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode(), range = document.createRange();
+      range.setStart(textNode, end ? textNode.length - 1 : 0);
+      range.setEnd(textNode, end ? textNode.length : 1);
+      const box = range.getBoundingClientRect();
+      return { x: end ? box.right - 0.5 : box.left + 0.5, y: box.top + box.height / 2 };
+    }, end);
+  }
+
+  // Record every opacity invalidation nudge on [data-block] elements.
+  await page.evaluate(() => {
+    window.__opacityNudges = [];
+    const obs = new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.target.matches?.('[data-block]') && rec.target.style.opacity === '0.999') {
+          window.__opacityNudges.push(rec.target.dataset.block);
+        }
+      }
+    });
+    obs.observe(document.querySelector('#article'), {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+  });
+
+  // Select "the agapae", wait for any initial repaint to settle, then shrink within the same block.
+  const start = await endpoint('the', false), end = await endpoint('agapae', true);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.locator('#reading-selection .selection-quote')).toHaveText('已选原文 · the agapae');
+  await expect.poll(() => page.evaluate(() =>
+    [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+  )).toBe(true);
+
+  await page.evaluate(() => { window.__opacityNudges = []; });
+  await page.locator('[data-selection-edge="end"]').press('ArrowLeft');
+  await expect(page.locator('#reading-selection .selection-quote')).toHaveText('已选原文 · the agapa');
+  await expect.poll(() => page.evaluate(() => ({
+    nudges: window.__opacityNudges.length > 0,
+    clean: [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+  }))).toEqual({ nudges: true, clean: true });
+
+  // Clear selection, re-select "agapae", write and save a note, then clear selection.
+  await page.locator('[data-selection-clear]').click();
+  await expect(page.locator('#reading-selection')).toBeHidden();
+  const aStart = await endpoint('agapae', false), aEnd = await endpoint('agapae', true);
+  await page.mouse.move(aStart.x, aStart.y);
+  await page.mouse.down();
+  await page.mouse.move(aEnd.x, aEnd.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#reading-selection .selection-quote')).toHaveText('已选原文 · agapae');
+
+  await page.locator('[data-selection-action="notes"]').click();
+  await expect.poll(() => page.evaluate(() =>
+    [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+  )).toBe(true);
+  await page.evaluate(() => { window.__opacityNudges = []; });
+  await page.locator('#note-body').fill('Love feast in early church');
+  await expect(page.locator('#note-state')).toContainText('已保存到本机');
+
+  await expect.poll(() => page.evaluate(() => ({
+    nudges: window.__opacityNudges.length > 0,
+    notes: [...(CSS.highlights.get('reader-notes') || [])].map((r) => r.toString()),
+    connected: [...(CSS.highlights.get('reader-notes') || [])].every(
+      (r) => r.startContainer.isConnected && r.endContainer.isConnected,
+    ),
+    clean: [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+  }))).toEqual({
+    nudges: true,
+    notes: ['agapae'],
+    connected: true,
+    clean: true,
+  });
+  await expect(page.locator('.note-lines .note-line')).toHaveCount(1);
+
+  await page.locator('#note-done').click();
+  await page.evaluate(() => { window.__opacityNudges = []; });
+  await page.locator('[data-selection-clear]').click();
+  await expect(page.locator('#reading-selection')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => ({
+    hasSelection: CSS.highlights.has('reader-selection'),
+    selectedUnits: document.querySelectorAll('#article .source-unit.is-selected').length,
+    nudges: window.__opacityNudges.length > 0,
+    clean: [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
+  }))).toEqual({
+    hasSelection: false,
+    selectedUnits: 0,
+    nudges: true,
+    clean: true,
+  });
+});

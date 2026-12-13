@@ -1,4 +1,8 @@
 import { $, api, local, Scope } from "../core.js";
+import {
+  flushHighlightRepaint,
+  invalidateHighlightBlocks,
+} from "../highlight-repaint.js";
 import { actionIcon } from "../reading-action-icons.js";
 import { sourceRuns } from "../selection-range.js";
 import { sameSelection } from "../source-selection.js";
@@ -146,36 +150,8 @@ function mountReader(r) {
   let hovered;
   document.body.append(layer);
   let frame;
-  let repaintFrame = 0;
-  let repaintBlocks = [];
   let visible = new Set();
-  // WKWebView can skip painting ::highlight(bible-reference) until a hover
-  // triggers repaint (#175). Nudge opacity on affected [data-block] elements
-  // for one frame (attributes are not observed by the MutationObserver).
-  const finishRepaint = () => {
-    if (repaintFrame) {
-      cancelAnimationFrame(repaintFrame);
-      repaintFrame = 0;
-    }
-    for (const block of repaintBlocks) {
-      if (block.isConnected) block.style.opacity = "";
-    }
-    repaintBlocks = [];
-  };
-  const invalidateRepaint = (blocks) => {
-    const targets = [...blocks].filter((el) => el?.isConnected);
-    if (!targets.length) return;
-    finishRepaint();
-    repaintBlocks = targets;
-    for (const block of targets) block.style.opacity = "0.999";
-    repaintFrame = requestAnimationFrame(() => {
-      repaintFrame = 0;
-      for (const block of repaintBlocks) {
-        if (block.isConnected) block.style.opacity = "";
-      }
-      repaintBlocks = [];
-    });
-  };
+  let previousPaintedBlocks = new Set();
   function open(trigger, citation) {
     const rect = rects(citation)[0];
     if (!rect) return;
@@ -274,7 +250,9 @@ function mountReader(r) {
         highlightName,
         new Highlight(...[...visible].flatMap((c) => c.ranges)),
       );
-      if (paintedBlocks.size) invalidateRepaint(paintedBlocks);
+      const affected = new Set([...previousPaintedBlocks, ...paintedBlocks]);
+      if (affected.size) invalidateHighlightBlocks(affected);
+      previousPaintedBlocks = paintedBlocks;
     }
     for (const [citation, mark] of marks) {
       if (!visible.has(citation)) {
@@ -351,7 +329,8 @@ function mountReader(r) {
     delete r.handleOutsidePopClick;
     observer.disconnect();
     cancelAnimationFrame(frame);
-    finishRepaint();
+    previousPaintedBlocks.clear();
+    flushHighlightRepaint();
     layer.remove();
     globalThis.CSS?.highlights?.delete(highlightName);
     if (hoverHighlight) {

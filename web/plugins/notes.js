@@ -1,6 +1,10 @@
 import { anchorSegments, combineSelection, sourceExcerpt, sameSelection } from "../source-selection.js";
 import { isNonBodyBlock } from "../selection-range.js";
 import { $, $$, e, api, local, date, toast, Scope, sourceTextNodes } from "../core.js";
+import {
+  flushHighlightRepaint,
+  invalidateHighlightBlocks,
+} from "../highlight-repaint.js";
 import { noteStore, imageReference } from "./notes-store.js";
 const pencil =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5"/></svg>';
@@ -144,6 +148,7 @@ export class ReaderNotes {
     this.blocks = new Map(reader.doc.blocks.map((b) => [b.id, b]));
     this.noteIndex = null;
     this.deleting = new Set();
+    this.paintedBlocks = new Set();
   }
   async mount() {
     const r = this.r;
@@ -174,6 +179,8 @@ export class ReaderNotes {
     });
     r.scope.cleanup(() => {
       CSS.highlights?.delete("reader-notes");
+      this.paintedBlocks.clear();
+      flushHighlightRepaint();
       this.lineLayer?.remove();
       this.lineLayer = null;
       if (r.notesController === this) delete r.notesController;
@@ -475,7 +482,8 @@ export class ReaderNotes {
       }
     }
     const byBlock = this.noteIndex,
-      ranges = [];
+      ranges = [],
+      nextBlocks = new Set();
     $$("#article [data-block]").forEach((el) => {
       const anchors = (byBlock.get(el.dataset.block) || []).filter(
         (a) => a.start < +el.dataset.end && a.end > +el.dataset.start,
@@ -503,14 +511,19 @@ export class ReaderNotes {
               Math.min(node.textContent.length, a.end - offset),
             );
             ranges.push(range);
+            nextBlocks.add(el);
             node.parentElement
               .closest(".source-unit")
               ?.classList.add("has-note");
           }
       }
     });
-    if (CSS.highlights && globalThis.Highlight)
+    if (CSS.highlights && globalThis.Highlight) {
       CSS.highlights.set("reader-notes", new Highlight(...ranges));
+      const affected = new Set([...this.paintedBlocks, ...nextBlocks]);
+      if (affected.size) invalidateHighlightBlocks(affected);
+      this.paintedBlocks = nextBlocks;
+    }
     this.paintLines(ranges);
   }
 

@@ -14,6 +14,11 @@ import {
 } from "./selection-range.js";
 import { anchorSegments, linkedRanges } from "./source-selection.js";
 import { $, $$, e, api, toast, sourceTextNodes } from "./core.js";
+import {
+  blocksFromRanges,
+  flushHighlightRepaint,
+  invalidateHighlightBlocks,
+} from "./highlight-repaint.js";
 import { offerAISetup } from "./ai-setup-guard.js";
 import { installContextPopup } from "./assist-popup.js";
 
@@ -60,37 +65,15 @@ export function setupReadingInteractions(r) {
     r.renderSelection();
   };
   r.paragraphAnchor = (id) => paragraphAnchor(r, id);
-  // WKWebView can leave stale raster tiles after CSS.highlights.delete("reader-selection")
-  // (#172). Flipping opacity on the previously highlighted [data-block] for one
-  // frame forces a paint-only tile invalidation without triggering layout reflow.
   let selectionHighlightBlocks = new Set();
-  let selectionRepaintFrame = 0;
-  let selectionRepaintBlocks = [];
-  const finishSelectionRepaint = () => {
-    if (selectionRepaintFrame) {
-      cancelAnimationFrame(selectionRepaintFrame);
-      selectionRepaintFrame = 0;
-    }
-    for (const block of selectionRepaintBlocks) {
-      if (block.isConnected) block.style.opacity = "";
-    }
-    selectionRepaintBlocks = [];
-  };
-  const invalidateSelectionRepaint = (blocks) => {
-    const targets = [...blocks].filter((el) => el?.isConnected);
-    if (!targets.length) return;
-    finishSelectionRepaint();
-    selectionRepaintBlocks = targets;
-    for (const block of targets) block.style.opacity = "0.999";
-    selectionRepaintFrame = requestAnimationFrame(() => {
-      selectionRepaintFrame = 0;
-      for (const block of selectionRepaintBlocks) {
-        if (block.isConnected) block.style.opacity = "";
-      }
-      selectionRepaintBlocks = [];
-    });
-  };
-  r.scope.cleanup(finishSelectionRepaint);
+  let selectionHighlightKey = "";
+  let translationHighlightBlocks = new Set();
+  r.scope.cleanup(() => {
+    selectionHighlightBlocks = new Set();
+    selectionHighlightKey = "";
+    translationHighlightBlocks = new Set();
+    flushHighlightRepaint();
+  });
   r.paintSelection = () => {
     const anchor = r.selection;
     const precise = Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
@@ -100,6 +83,7 @@ export function setupReadingInteractions(r) {
     $("#article").classList.toggle("has-reader-selection", Boolean(anchor && anchor.kind !== "image"));
     globalThis.CSS?.highlights?.delete("reader-selection");
     if (r.selecting && precise && !r.wordGesture?.crossSpread) {
+      let nextKey = "";
       const selection = getSelection();
       if (selection.rangeCount && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
@@ -107,18 +91,19 @@ export function setupReadingInteractions(r) {
           const live = liveSelectionRanges(r, range);
           if (live.length) {
             CSS.highlights.set("reader-selection", new Highlight(...live));
-            for (const item of live) {
-              const el = item.startContainer.nodeType === 1
-                ? item.startContainer
-                : item.startContainer.parentElement;
-              const block = el?.closest("[data-block]");
-              if (block) nextBlocks.add(block);
-            }
+            for (const block of blocksFromRanges(live)) nextBlocks.add(block);
+            nextKey =
+              live.map((item) => `${item.startOffset}:${item.endOffset}`).join("|") +
+              `@${nextBlocks.size}`;
           }
         }
       }
+      const changed = nextKey !== selectionHighlightKey;
       selectionHighlightBlocks = nextBlocks;
-      if (!nextBlocks.size && previousBlocks.size) invalidateSelectionRepaint(previousBlocks);
+      selectionHighlightKey = nextKey;
+      if (changed && previousBlocks.size) {
+        invalidateHighlightBlocks(new Set([...previousBlocks, ...nextBlocks]));
+      }
       return;
     }
     const parts = anchorSegments(anchor);
@@ -137,7 +122,8 @@ export function setupReadingInteractions(r) {
     );
     if (!anchor || anchor.kind === "image") {
       selectionHighlightBlocks = nextBlocks;
-      if (precise && previousBlocks.size) invalidateSelectionRepaint(previousBlocks);
+      selectionHighlightKey = "";
+      if (precise && previousBlocks.size) invalidateHighlightBlocks(previousBlocks);
       return;
     }
     const ranges = [];
@@ -158,11 +144,15 @@ export function setupReadingInteractions(r) {
         }
       }
     });
+    const nextKey = parts.map((p) => `${p.block_id}:${p.start}:${p.end}`).join("|");
+    const changed = nextKey !== selectionHighlightKey;
     selectionHighlightBlocks = nextBlocks;
+    selectionHighlightKey = nextKey;
     if (precise) {
       CSS.highlights.set("reader-selection", new Highlight(...ranges));
-      const cleared = [...previousBlocks].filter((block) => !nextBlocks.has(block));
-      if (cleared.length) invalidateSelectionRepaint(cleared);
+      if (changed && previousBlocks.size) {
+        invalidateHighlightBlocks(new Set([...previousBlocks, ...nextBlocks]));
+      }
     }
   };
   r.positionSelection = () => {
@@ -454,16 +444,28 @@ export function setupReadingInteractions(r) {
           }
         }
       });
+      const previousTranslationBlocks = translationHighlightBlocks;
+      const nextTranslationBlocks = blocksFromRanges(linked);
+      translationHighlightBlocks = nextTranslationBlocks;
       CSS.highlights.delete("reader-translation");
       if (linked.length) {
         const highlight = new Highlight(...linked);
         highlight.priority = 2;
         CSS.highlights.set("reader-translation", highlight);
       }
+      if (previousTranslationBlocks.size || nextTranslationBlocks.size) {
+        invalidateHighlightBlocks(
+          new Set([...previousTranslationBlocks, ...nextTranslationBlocks]),
+        );
+      }
     }
   };
   r.cancelHighlight = () => {
     globalThis.CSS?.highlights?.delete("reader-translation");
+    if (translationHighlightBlocks.size) {
+      invalidateHighlightBlocks(translationHighlightBlocks);
+      translationHighlightBlocks = new Set();
+    }
     $$("#article .source-unit").forEach((el) =>
       el.classList.remove(
         "linked-translation",
