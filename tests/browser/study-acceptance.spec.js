@@ -890,3 +890,365 @@ test("A1 covers stay bounded, preview switching avoids flicker, resurface snooze
   await expect(page.locator(".notes-entry")).toHaveCount(0);
   await expect(page.locator(".notes-summary")).toHaveCount(1);
 });
+
+for (const viewport of [
+  { name: "standard-1440x900", width: 1440, height: 900 },
+  { name: "narrow-960x720", width: 960, height: 720 },
+]) {
+  test(`study A1–A5 structural invariants hold at ${viewport.name} (#214)`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const excerpt =
+      "Gentle lantern light drifted across the stone courtyard while quiet voices discussed astronomy and maritime navigation.";
+    const readingItems = [
+      {
+        item_type: "book",
+        book_id: 1,
+        doc_id: 101,
+        title: "The Principles of Maritime Cartography and Celestial Navigation",
+        author: "A. H. Sterling",
+        chapter_count: 14,
+        chapter_index: 3,
+        snippet: excerpt,
+      },
+      {
+        item_type: "book",
+        book_id: 2,
+        doc_id: 102,
+        title: "古代地中海航海术与古典哲学注疏全集（修订珍藏本）",
+        author: "林致远",
+        chapter_count: 10,
+        chapter_index: 2,
+        snippet: "Quiet clarity emerged from long contemplation.",
+      },
+      {
+        item_type: "article",
+        book_id: null,
+        doc_id: 103,
+        title: "arxiv-2409.01234_deep_scholastic_commentary_final.pdf",
+        author: "",
+        snippet: "Reason illuminates the harbor.",
+      },
+    ];
+    const catalogBooks = [
+      ...readingItems.slice(0, 2).map((item, idx) => ({
+        id: item.book_id,
+        title: item.title,
+        author: item.author,
+        reading_state: "reading",
+        progress_percent: 30 + idx * 15,
+        chapters: [{ doc_id: item.doc_id }],
+      })),
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        id: 20 + idx,
+        title: `${idx % 2 === 0 ? "The " : ""}Chronicle of Study Volume ${idx + 1}`,
+        author: `Author ${idx + 1}`,
+        reading_state: "reading",
+        progress_percent: 12 + idx * 5,
+        chapters: [{ doc_id: 200 + idx }],
+      })),
+      {
+        id: 40,
+        title: "A Quiet Harbor",
+        author: "M. Vale",
+        reading_state: "unread",
+        chapters: [{ doc_id: 240 }],
+      },
+      {
+        id: 41,
+        title: "1984",
+        author: "George Orwell",
+        reading_state: "finished",
+        chapters: [{ doc_id: 241 }],
+      },
+    ];
+
+    await page.route("**/api/progress/reading-now*", (route) =>
+      route.fulfill({ json: { items: readingItems } }),
+    );
+    await page.route("**/api/documents/*/progress/excerpt", (route) =>
+      route.fulfill({ json: { blocks: [{ id: "p1", text: excerpt }] } }),
+    );
+    let resurfaceStep = 0;
+    await page.route("**/api/collections/resurface", (route) => {
+      const req = route.request();
+      if (req.method() === "POST") {
+        const payload = req.postDataJSON?.() || {};
+        if (payload.action === "snooze") {
+          return route.fulfill({
+            json: {
+              enabled: true,
+              interval_days: 3,
+              item: null,
+              reason: "30 天内暂不重温此条收藏。",
+            },
+          });
+        }
+        resurfaceStep += 1;
+      }
+      const quote =
+        resurfaceStep === 0
+          ? "Quiet clarity."
+          : "It is only with the heart that one can see rightly; what is essential is invisible to the eye and remains forever true across the quiet desert sands.";
+      return route.fulfill({
+        json: {
+          enabled: true,
+          interval_days: 3,
+          item: {
+            id: 77 + resurfaceStep,
+            doc_id: 101,
+            book_title: "The Principles of Maritime Cartography",
+            title: "Ch 3",
+            quote,
+          },
+        },
+      });
+    });
+    await page.route("**/api/library/books", (route) => route.fulfill({ json: catalogBooks }));
+    await page.route("**/api/documents", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 103,
+            title: "arxiv-2409.01234_deep_scholastic_commentary_final.pdf",
+            author: "",
+            reading_state: "reading",
+          },
+        ],
+      }),
+    );
+    await page.route("**/api/bookmarks", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/notes", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 601,
+            doc_id: 101,
+            book_id: 1,
+            book_title: readingItems[0].title,
+            title: "Chapter 3",
+            quote: "Gentle lantern light drifted across the stone courtyard.",
+            body: "安静的航海隐喻",
+            created_at: "2026-06-02T00:00:00Z",
+          },
+        ],
+      }),
+    );
+    await page.route("**/api/collections?*", (route) => {
+      const url = new URL(route.request().url());
+      const kind = url.searchParams.get("kind");
+      if (kind === "word") {
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                id: 801,
+                doc_id: 101,
+                book_id: 1,
+                book_title: "Maritime Cartography",
+                title: "Ch 3",
+                quote: "astrolabe",
+                my_meaning: "星盘，古代航海测星仪",
+                understood: true,
+                created_at: "2026-06-02T00:00:00Z",
+              },
+              {
+                id: 802,
+                doc_id: 101,
+                book_id: 1,
+                book_title: "Maritime Cartography",
+                title: "Ch 3",
+                quote: "zenith",
+                my_meaning: "天顶",
+                understood: false,
+                created_at: "2026-06-02T00:00:00Z",
+              },
+            ],
+            total: 2,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: 501,
+              doc_id: 101,
+              book_id: 1,
+              book_title: readingItems[0].title,
+              title: "Chapter 3",
+              quote: "Quiet voices discussed astronomy and maritime navigation.",
+              my_meaning: "",
+              created_at: "2026-06-01T00:00:00Z",
+            },
+          ],
+          total: 1,
+        },
+      });
+    });
+    await page.route("**/api/stats/summary*", (route) =>
+      route.fulfill({
+        json: {
+          days: 7,
+          space: "standard",
+          today_seconds: 1800,
+          period_seconds: 5400,
+          daily: [
+            { date: "2026-12-07", seconds: 600 },
+            { date: "2026-12-08", seconds: 900 },
+            { date: "2026-12-09", seconds: 0 },
+            { date: "2026-12-10", seconds: 1200 },
+            { date: "2026-12-11", seconds: 300 },
+            { date: "2026-12-12", seconds: 600 },
+            { date: "2026-12-13", seconds: 1800 },
+          ],
+          top_books: [
+            {
+              item_type: "book",
+              book_id: 1,
+              doc_id: 101,
+              title: readingItems[0].title,
+              seconds: 3600,
+              quote: "Gentle lantern light drifted across the stone courtyard.",
+            },
+          ],
+        },
+      }),
+    );
+
+    const assertPageInvariants = async () => {
+      await expect
+        .poll(async () =>
+          page.evaluate(
+            () =>
+              document
+                .getAnimations()
+                .filter((anim) => anim.playState === "running").length,
+          ),
+        )
+        .toBe(0);
+      const metrics = await page.evaluate(() => {
+        const html = document.documentElement;
+        const body = document.body;
+        const htmlStyle = getComputedStyle(html);
+        return {
+          htmlOverflowX: html.scrollWidth - html.clientWidth,
+          bodyOverflowX: body.scrollWidth - body.clientWidth,
+          htmlOverflowY: html.scrollHeight - html.clientHeight,
+          cssOverflowX: htmlStyle.overflowX,
+          cssOverflowY: htmlStyle.overflowY,
+          runningAnimations: document
+            .getAnimations()
+            .filter((anim) => anim.playState === "running").length,
+        };
+      });
+      expect(metrics.htmlOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.bodyOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.htmlOverflowY).toBeLessThanOrEqual(0);
+      expect(["clip", "hidden"]).toContain(metrics.cssOverflowX);
+      expect(["clip", "hidden"]).toContain(metrics.cssOverflowY);
+      expect(metrics.runningAnimations).toBe(0);
+    };
+
+    // A1: Now
+    await page.goto("/#/");
+    await expect(page.locator(".now-list")).toBeVisible();
+    await assertPageInvariants();
+
+    const coverBounds = await page.evaluate(() =>
+      [...document.querySelectorAll(".mini-cover")].map((cover) => {
+        const box = cover.getBoundingClientRect();
+        const title = cover.querySelector(".mini-cover-title")?.getBoundingClientRect();
+        const author = cover.querySelector(".mini-cover-author")?.getBoundingClientRect();
+        return {
+          titleInside:
+            !title ||
+            (title.left >= box.left - 0.5 &&
+              title.right <= box.right + 0.5 &&
+              title.top >= box.top - 0.5 &&
+              title.bottom <= box.bottom + 0.5),
+          authorInside:
+            !author ||
+            (author.left >= box.left - 0.5 &&
+              author.right <= box.right + 0.5 &&
+              author.top >= box.top - 0.5 &&
+              author.bottom <= box.bottom + 0.5),
+        };
+      }),
+    );
+    expect(coverBounds.length).toBeGreaterThanOrEqual(3);
+    for (const item of coverBounds) {
+      expect(item.titleInside).toBe(true);
+      expect(item.authorInside).toBe(true);
+    }
+
+    const resurface = page.locator(".now-resurface");
+    await expect(resurface).toBeVisible();
+    const h0 = await resurface.evaluate((el) => el.getBoundingClientRect().height);
+    await page.getByText("换一条").click();
+    await expect(resurface.locator("blockquote")).toContainText("…");
+    const h1 = await resurface.evaluate((el) => el.getBoundingClientRect().height);
+    expect(Math.abs(h1 - h0)).toBeLessThanOrEqual(1);
+    await page.locator("[data-resurface-snooze]").click();
+    await expect(resurface).toContainText("30 天内暂不重温");
+    const h2 = await resurface.evaluate((el) => el.getBoundingClientRect().height);
+    expect(Math.abs(h2 - h0)).toBeLessThanOrEqual(1);
+
+    // A2: Catalog
+    await page.goto("/#/library");
+    await expect(page.locator(".catalog-az button")).toHaveCount(27);
+    await assertPageInvariants();
+    const a2Index = await page.evaluate(() => {
+      const pageBox = document.querySelector(".study-page-left").getBoundingClientRect();
+      const buttons = [...document.querySelectorAll(".catalog-az button")];
+      return {
+        count: buttons.length,
+        clipped: buttons.filter((b) => {
+          const r = b.getBoundingClientRect();
+          return (
+            r.width <= 0 ||
+            r.height <= 0 ||
+            r.top < pageBox.top - 1 ||
+            r.bottom > pageBox.bottom + 1 ||
+            r.left < pageBox.left - 1 ||
+            r.right > pageBox.right + 1
+          );
+        }).length,
+      };
+    });
+    expect(a2Index).toEqual({ count: 27, clipped: 0 });
+
+    // A3: Notes
+    await page.goto("/#/notes");
+    await expect(page.locator("#notes-search")).toBeVisible();
+    await assertPageInvariants();
+
+    // A4: Vocabulary
+    await page.goto("/#/vocabulary");
+    await expect(page.locator(".vocab-az button")).toHaveCount(26);
+    await assertPageInvariants();
+    const a4Index = await page.evaluate(() => {
+      const pageBox = document.querySelector(".study-page-right").getBoundingClientRect();
+      const buttons = [...document.querySelectorAll(".vocab-az button")];
+      return {
+        count: buttons.length,
+        clipped: buttons.filter((b) => {
+          const r = b.getBoundingClientRect();
+          return (
+            r.width <= 0 ||
+            r.height <= 0 ||
+            r.top < pageBox.top - 1 ||
+            r.bottom > pageBox.bottom + 1 ||
+            r.left < pageBox.left - 1 ||
+            r.right > pageBox.right + 1
+          );
+        }).length,
+      };
+    });
+    expect(a4Index).toEqual({ count: 26, clipped: 0 });
+
+    // A5: Records
+    await page.goto("/#/records");
+    await expect(page.locator(".records-bar-col")).toHaveCount(7);
+    await assertPageInvariants();
+  });
+}

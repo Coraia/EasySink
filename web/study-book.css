@@ -316,10 +316,16 @@
 
 .study-stage {
   --study-tab-protrude: 42px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
   --fs-kicker: clamp(24px, min(2.35vw, 3.8vh), 34px);
   --fs-body: clamp(16px, min(1.42vw, 2.3vh), 21px);
   --fs-title: clamp(17px, min(1.6vw, 2.6vh), 23px);
   --fs-ui: clamp(13px, min(1.1vw, 1.8vh), 16px);
+  --fs-control: clamp(13px, 1.05vw, 15px);
   --fs-small: clamp(11.5px, min(0.92vw, 1.5vh), 14px);
   --page-pad-y: clamp(22px, 4.4vh, 44px);
   --page-pad-x: clamp(24px, 3.3vw, 52px);
@@ -1376,9 +1382,9 @@ body:has(.study-stage) {
 .catalog-filters {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   font-family: var(--study-serif);
-  font-size: clamp(13px, 1.05vw, 15px);
+  font-size: var(--fs-control);
   color: var(--book-muted);
 }
 
@@ -1389,7 +1395,7 @@ body:has(.study-stage) {
   border-radius: 5px;
   color: var(--book-muted);
   font-family: var(--study-serif);
-  font-size: clamp(13px, 1.05vw, 15px);
+  font-size: var(--fs-control);
   font-weight: 400;
 }
 
@@ -1420,7 +1426,7 @@ body:has(.study-stage) {
   align-items: center;
   gap: 5px;
   font-family: var(--study-serif);
-  font-size: clamp(13px, 1.05vw, 15px);
+  font-size: var(--fs-control);
   color: var(--book-muted);
 }
 
@@ -1431,7 +1437,7 @@ body:has(.study-stage) {
   border-radius: 6px;
   color: var(--book-muted);
   font-family: var(--study-serif);
-  font-size: clamp(13px, 1.05vw, 15px);
+  font-size: var(--fs-control);
   font-weight: 400;
 }
 
