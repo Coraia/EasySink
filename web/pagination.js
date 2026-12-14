@@ -705,9 +705,15 @@ export class ReadingPages {
     const result = await this.refreshBookNeighbors(direction);
     if (this.r.scope.signal.aborted || this.preview || this.animating) return;
     if (!result?.next) {
-      this.r.status(result?.converting
-        ? "后续原页正在准备，稍候翻页即可继续。"
-        : "相邻原页范围尚未准备，可从目录选择已准备内容或核对原版。", { notice: true });
+      // No neighbor chapter even after the refresh means the physical book
+      // edge; only a real preparation gap inside the book earns the catalog hint.
+      this.r.status(
+        !this.neighbor(direction)
+          ? direction > 0 ? "已到全书末尾" : "已到全书开头"
+          : result?.converting
+            ? "后续原页正在准备，稍候翻页即可继续。"
+            : "相邻原页范围尚未准备，可从目录选择已准备内容或核对原版。",
+        { notice: true });
       return;
     }
     this.rangeRetrying = true;
