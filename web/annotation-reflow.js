@@ -722,9 +722,17 @@ export class AnnotationReflow {
   }
   activatePrefix(state) {
     const plan=this.prefixState;if(plan.activated)return;plan.activated=true;
+    const reused=new Set(state.suffixPieces.filter(piece=>piece.word).map(piece=>this.units.get(piece.key)?.node).filter(Boolean));
+    const frozenBoxes=[];
+    for(const node of plan.annotations) {
+      if(reused.has(node) || !node.hasAttribute('data-kind'))continue;
+      const css=getComputedStyle(node);
+      if(css.display!=='inline')
+        frozenBoxes.push([node,{display:css.display,maxWidth:css.maxWidth,whiteSpace:css.whiteSpace,overflowWrap:css.overflowWrap}]);
+    }
     for(const furn of plan.hiddenFurniture || []) {furn.style.visibility='hidden';furn.setAttribute('aria-hidden','true');furn.inert=true;}
     for(const spacer of plan.spacers) {spacer.classList.add('annotation-gloss-space','reflow-prefix-space');spacer.setAttribute('aria-hidden','true');}
-    const reused=new Set(state.suffixPieces.filter(piece=>piece.word).map(piece=>this.units.get(piece.key)?.node).filter(Boolean));
+    for(const [node,style] of frozenBoxes) Object.assign(node.style,style);
     for(const node of plan.annotations) {
       if(reused.has(node))continue;
       const glosses=node.matches('.gloss')?[node]:[...node.querySelectorAll('.gloss')];

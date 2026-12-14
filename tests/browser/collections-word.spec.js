@@ -241,7 +241,8 @@ test("a dense PDF with page furniture shows a saved gloss on the open spread", a
   }, source);
   expect(Math.abs(afterDismiss.x - beforeDismiss.x)).toBeLessThanOrEqual(2);
   expect(Math.abs(afterDismiss.y - beforeDismiss.y)).toBeLessThanOrEqual(2);
-  if (afterDismiss.gap !== null) expect(afterDismiss.gap).toBeLessThan(14);
+  expect(afterDismiss.gap).not.toBeNull();
+  expect(afterDismiss.gap).toBeLessThan(14);
 });
 
 test("an EPUB blockquote immediately shows a saved gloss without closing the card", async ({ page, request }) => {

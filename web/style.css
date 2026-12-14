@@ -2776,11 +2776,6 @@ body.paged-reading #app {
   border: 1px solid var(--border);
   border-radius: 3px;
 }
-.page-leaf > .leaf-heading,
-.page-leaf > .reading-prose {
-  position: relative;
-  z-index: 1;
-}
 .selection-rects {
   position: absolute;
   top: 0;
@@ -2789,7 +2784,7 @@ body.paged-reading #app {
   height: 0;
   overflow: visible;
   pointer-events: none;
-  z-index: 0;
+  z-index: -1;
 }
 .selection-rect {
   position: absolute;
