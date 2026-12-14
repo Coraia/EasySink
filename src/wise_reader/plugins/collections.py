@@ -13,6 +13,7 @@ from wise_reader.collections import migrate as migrate  # runtime migration hook
 from wise_reader.collections_transfer import MAX_REQUEST_BYTES, cleanup, export_data, import_data, markdown
 from wise_reader.collections_source import packed
 from wise_reader.content import Anchor
+from wise_reader import external_import
 
 PLUGIN_ID = "collections"
 
@@ -164,7 +165,9 @@ def register(app: FastAPI, ctx) -> None:
     def list_records(doc_id: int | None = Query(None, ge=1), book_id: int | None = Query(None, ge=1),
                      kind: Literal["word", "excerpt"] | None = None,
                      q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=1000000)):
-        return service.list(doc_id, book_id, kind, q, limit, offset)
+        result = service.list(doc_id, book_id, kind, q, limit, offset)
+        external_import.remap_book_refs(ctx.store, result["items"])
+        return result
 
     @router.post("")
     def add_record(body: SaveIn, request: Request):

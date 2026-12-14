@@ -16,6 +16,7 @@ function titleIndexBucket(title) {
 
 function itemHref(ctx, item) {
   if (item.item_type === "book") {
+    if (item.source === "external") return `#/book/${item.book_id}`;
     const remembered = ctx.enabled("progress") && local.get(`book-chapter:${item.book_id}`);
     if (item.is_pdf) {
       const { docId } = pdfReadingDocument(item, remembered);
@@ -34,11 +35,20 @@ function metadata(item) {
   const details = item.details
     ? `<a href="${e(item.details)}" class="catalog-details${item.attention ? " needs-attention" : ""}" aria-label="${e(item.title)} 处理详情">${item.attention ? "处理异常 · 详情" : "详情"}</a>`
     : "";
-  if (!author && !(pages > 0) && !details) {
+  if (item.source === "external") {
+    const total = item.external?.counts?.total || 0;
+    const tag = total > 0 ? `外部书单 · ${total} 条摘录` : "外部书单";
+    return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}<span class="catalog-entry-kind">${tag}</span>`;
+  }
+  const externalLink =
+    item.external && item.book_id != null
+      ? `<a href="#/book/${e(item.book_id)}" class="catalog-details" aria-label="${e(item.title)} 外部摘录">摘录 ${item.external.counts?.matched || 0}/${item.external.counts?.total || 0}</a>`
+      : "";
+  if (!author && !(pages > 0) && !details && !externalLink) {
     const kind = item.is_pdf ? "PDF" : item.item_type === "book" ? "EPUB" : "文章";
     return `<span class="catalog-entry-kind">${kind}</span>`;
   }
-  return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}${pages > 0 ? `<span>${pages} 页</span>` : ""}${details}`;
+  return `${author ? `<span title="${e(author)}">${e(author)}</span>` : ""}${pages > 0 ? `<span>${pages} 页</span>` : ""}${details}${externalLink}`;
 }
 
 function sortItems(list, sortMode) {
@@ -168,8 +178,9 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       </div>`;
     const sub = `<div class="catalog-entry-sub" data-card-subtitle>${metadata(item)}</div>`;
     const attrs = `class="catalog-entry" data-catalog-state="${e(item.reading_state)}"`;
-    if (item.cardKey) {
-      return `<article ${attrs} data-card-key="${e(item.cardKey)}">
+    if (item.cardKey || (item.external && item.source !== "external")) {
+      const keyAttr = item.cardKey ? ` data-card-key="${e(item.cardKey)}"` : "";
+      return `<article ${attrs}${keyAttr}>
         <a data-card-open href="${e(item.href)}">${title}</a>${sub}</article>`;
     }
     return `<a ${attrs} href="${e(item.href)}">${title}${sub}</a>`;

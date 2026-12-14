@@ -138,6 +138,9 @@ export async function fetchReadingNow(ctx, { limit = 5, signal } = {}) {
     for (const ch of b.chapters || []) {
       chapterToBook.set(ch.doc_id, b);
     }
+    for (const ch of b.external?.digest_chapters || []) {
+      chapterToBook.set(ch.doc_id, b);
+    }
   }
 
   const items = [];
@@ -320,6 +323,10 @@ export async function fetchCatalog(ctx, { signal } = {}) {
   const chapterDocIds = new Set();
   for (const b of books) {
     for (const ch of b.chapters || []) {
+      const id = readingDocumentId(ch.doc_id);
+      if (id !== null) chapterDocIds.add(id);
+    }
+    for (const ch of b.external?.digest_chapters || []) {
       const id = readingDocumentId(ch.doc_id);
       if (id !== null) chapterDocIds.add(id);
     }

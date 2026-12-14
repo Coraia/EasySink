@@ -388,8 +388,8 @@ export function install(ctx) {
     const scope = (dialogScope = new Scope());
     let closeURL = () => {};
     scope.on(dialog, "close", () => { closeURL(); scope.dispose(); });
-    $("#import-supported", dialog).textContent = "支持 PDF、EPUB、TXT、Markdown";
-    $("#import-file-slot", dialog).innerHTML = '<label class="import-file-button">选择文件<input id="upload-file" type="file" accept=".pdf,application/pdf,.epub,.zip,.txt,.md,.markdown" aria-label="选择阅读文件"></label>';
+    $("#import-supported", dialog).textContent = "支持 PDF、EPUB、TXT、Markdown，或通用书单 JSON / CSV";
+    $("#import-file-slot", dialog).innerHTML = '<label class="import-file-button">选择文件<input id="upload-file" type="file" accept=".pdf,application/pdf,.epub,.zip,.txt,.md,.markdown,.json,application/json,.csv,text/csv" aria-label="选择阅读文件"></label>';
     $("#import-extension", dialog).innerHTML =
       '<section id="url-import-panel" class="import-context-panel" aria-label="网页导入" hidden><div id="url-import-consent" class="notice" hidden><strong>此网站尚未加入允许列表：<span id="url-import-consent-host"></span></strong><p class="dialog-hint">只会尝试提取公开正文和必要图片。跨网站重定向会停止，请粘贴最终地址重新确认。</p><div class="row wrap"><button type="button" id="url-import-allow-once">仅导入这一次</button><button type="button" id="url-import-allow-always">始终允许这个网站</button><button type="button" id="url-import-decline">取消</button></div></div><button type="button" id="url-import-submit" hidden>导入 URL</button><p id="url-import-state" hidden role="status" aria-live="polite"></p><details id="url-import-request-tools" class="import-secondary-tools" hidden><summary>请求详情</summary><div class="row wrap"><button type="button" id="url-import-check">核对状态</button><button type="button" id="url-import-cancel">请求取消</button><button type="button" id="url-import-new">新请求</button><button type="button" id="url-import-open">打开文章 →</button></div></details></section>' +
       '<details id="url-import-tools" class="import-secondary-tools" hidden><summary>历史与网站权限</summary><label>本资料库的已保存请求<select id="url-import-history"></select></label><details><summary>我允许的网站</summary><div class="row wrap"><select id="url-import-allowed-hosts" aria-label="个人允许的网站"></select><button type="button" id="url-import-remove-host">移除</button></div></details><p class="dialog-hint">EasySink 不判断网站或内容是否安全，不携带登录信息，也不执行页面脚本。</p></details>' +
@@ -549,19 +549,33 @@ export function install(ctx) {
       if (!file) return;
       const isPDF =
         /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+      const isBooklist =
+        /\.(json|csv)$/i.test(file.name) ||
+        ["application/json", "text/json", "text/csv", "application/csv"].includes(
+          (file.type || "").toLowerCase(),
+        );
       const el = uploadState;
-      form.dataset.importKind = isPDF ? "pdf" : "file";
+      form.dataset.importKind = isPDF ? "pdf" : isBooklist ? "booklist" : "file";
       textInput.value = "";
       textInput.disabled = true;
       textOptions.hidden = true;
       urlPanel.hidden = true;
       pdfPanel.hidden = !isPDF;
-      detectedTitle.textContent = isPDF ? "已识别为 PDF" : "已识别为阅读文件";
-      detectedCopy.textContent = `${file.name} · ${(file.size / (1024 * 1024)).toFixed(file.size >= 1024 * 1024 ? 1 : 2)} MB`;
+      detectedTitle.textContent = isPDF
+        ? "已识别为 PDF"
+        : isBooklist
+          ? "已识别为外部书单"
+          : "已识别为阅读文件";
+      const sizeText = file.size >= 1024 * 1024
+        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+        : file.size >= 1024
+          ? `${(file.size / 1024).toFixed(1)} KB`
+          : `${file.size} B`;
+      detectedCopy.textContent = `${file.name} · ${sizeText}`;
       stopProgress();
-      const limit = (isPDF ? 256 : 20) * 1024 * 1024;
+      const limit = (isPDF ? 256 : isBooklist ? 5 : 20) * 1024 * 1024;
       if (file.size > limit) {
-        el.innerHTML = `<div class="notice error">${isPDF ? "PDF 超过 256 MiB，请选择较小的文件。" : "文件超过 20 MB，请拆分后导入。"}</div>`;
+        el.innerHTML = `<div class="notice error">${isPDF ? "PDF 超过 256 MiB，请选择较小的文件。" : isBooklist ? "外部书单超过 5 MB，请拆分后导入。" : "文件超过 20 MB，请拆分后导入。"}</div>`;
         input.value = "";
         delete input.dataset.confirmed;
         textInput.disabled = false;
@@ -607,19 +621,27 @@ export function install(ctx) {
           return;
         }
       }
-      el.innerHTML = `<div class="notice">${isPDF ? `正在接收 PDF 原件并登记书籍。${selectedEngine === "omarchy" ? "已选择在你的 Omarchy 上识别，无付费 API。" : "已选择在当前电脑处理。"}阅读版状态单独提供，可以关闭这里。` : "正在检查文件并整理章节，请稍候…"}</div>`;
+      el.innerHTML = `<div class="notice">${isPDF ? `正在接收 PDF 原件并登记书籍。${selectedEngine === "omarchy" ? "已选择在你的 Omarchy 上识别，无付费 API。" : "已选择在当前电脑处理。"}阅读版状态单独提供，可以关闭这里。` : isBooklist ? "正在校验并导入外部书单与划线…" : "正在检查文件并整理章节，请稍候…"}</div>`;
       const body = new FormData();
       body.append("file", file);
       if (isPDF) body.append("engine", selectedEngine);
       try {
         // A dialog's lifetime controls its UI, not the persistent import.
-        const result = await api(isPDF ? "/pdf/imports" : "/import", {
+        const endpoint = isPDF
+          ? "/pdf/imports"
+          : isBooklist
+            ? "/external/import"
+            : "/import";
+        const result = await api(endpoint, {
           method: "POST",
           body,
         });
         // Import already persisted the book. Refresh independently of closing
         // the dialog or choosing Start Reading, without interrupting a reader.
-        if (active && (!location.hash || /^#\/?$/.test(location.hash)))
+        if (
+          active &&
+          (!location.hash || /^#\/?(library|notes)?$/.test(location.hash))
+        )
           ctx.refresh();
         // The shared dialog may have been repurposed while the upload ran.
         if (!current()) return;
@@ -693,6 +715,22 @@ export function install(ctx) {
             if (progress.innerHTML !== html) progress.innerHTML = html;
             $("#open-import", el).textContent = docId ? "打开阅读版 →" : "查看准备状态 →";
           });
+        } else if (isBooklist) {
+          const singleBook = result.books?.length === 1 ? result.books[0] : null;
+          href = singleBook ? `#/book/${singleBook.book_id}` : "#/library";
+          const parts = [
+            result.books_created ? `新增 ${result.books_created} 本书` : "",
+            result.books_updated ? `合并 ${result.books_updated} 本已有书` : "",
+            `新增 ${result.highlights_added || 0} 条划线`,
+            result.highlights_skipped ? `跳过 ${result.highlights_skipped} 条重复` : "",
+            result.highlights_matched ? `已回挂原文 ${result.highlights_matched} 条` : "",
+          ].filter(Boolean);
+          el.innerHTML = `<div class="notice">外部书单已导入：${e(parts.join("，"))}。<p style="margin:12px 0 0"><button type="button" id="open-import" class="primary">${singleBook ? "查看书目与关联原件 →" : "前往书架 →"}</button> <button type="button" id="open-import-notes">查看批注</button> <button type="button" id="close-import">关闭</button></p></div>`;
+          scope.on($("#open-import-notes", el), "click", () => {
+            dialog.close();
+            ctx.navigate("#/notes");
+          });
+          scope.on($("#close-import", el), "click", () => dialog.close());
         } else {
           href = "#/read/" + (readingDocument(result.reading_doc_id) || result.chapters[0].doc_id);
           el.innerHTML = `<div class="notice">${result.reused ? "这本 EPUB 已在书架，已复用已有书籍。" : `已完整导入 ${result.chapters.length} 章。`}${e(result.notice || "")}<p style="margin:12px 0 0"><button type="button" id="open-import" class="primary">${result.reused ? "继续阅读" : "开始阅读"} →</button> <button type="button" id="close-import">关闭，留在书架</button></p></div>`;

@@ -187,11 +187,15 @@ export function install(ctx) {
     });
     view.chapterIds = new Set(
       books.flatMap((b) => {
-        if (!isPDF(b)) return b.chapters.map((ch) => ch.doc_id);
+        const digestIds = (b.external?.digest_chapters || [])
+          .map((ch) => readingDocument(ch.doc_id))
+          .filter((id) => id !== null);
+        if (!isPDF(b)) return [...b.chapters.map((ch) => ch.doc_id), ...digestIds];
         // Even an unavailable PDF range belongs to this book, not a second card.
         const ids = (Array.isArray(b.chapters) ? b.chapters : [])
           .map((ch) => readingDocument(ch.doc_id))
           .filter((id) => id !== null);
+        ids.push(...digestIds);
         const readingId = pdfReadingDocument(b).docId;
         if (readingId !== null) ids.push(readingId);
         return ids;
@@ -204,6 +208,192 @@ export function install(ctx) {
     if (scope.signal.aborted) return;
     if (b.source.startsWith("picturebook:")) {
       ctx.navigate("#/children");
+      return;
+    }
+    const statusLabel = (status) =>
+      status === "matched"
+        ? "已回挂原文"
+        : status === "ambiguous"
+          ? "多处匹配（未猜测）"
+          : status === "too_short"
+            ? "引文过短（未定位）"
+            : "未定位原文";
+    const externalHighlightsHtml = (ext) => {
+      const highlights = ext?.highlights || [];
+      if (!highlights.length) return "";
+      return `<details class="external-highlights-details"><summary>查看全部 ${highlights.length} 条外部划线明细</summary><div class="external-highlights-list">${highlights
+        .map(
+          (hl) => `<div class="external-highlight-row">
+            <div class="row between wrap"><span class="meta">${e(hl.chapter_title || "外部摘读")}</span><span class="external-status-badge is-${e(hl.match_status)}">${statusLabel(hl.match_status)}</span></div>
+            <blockquote class="external-highlight-quote">${e(hl.quote)}</blockquote>
+            ${hl.note ? `<p class="external-highlight-note">${e(hl.note)}</p>` : ""}
+          </div>`,
+        )
+        .join("")}</div></details>`;
+    };
+    const renderBoundExternalSection = (ext) => {
+      if (!ext) return "";
+      const counts = ext.counts || { total: 0, matched: 0, unmatched: 0, ambiguous: 0, too_short: 0 };
+      const pendingCount = (counts.unmatched || 0) + (counts.ambiguous || 0) + (counts.too_short || 0);
+      const breakdown = [
+        counts.unmatched ? `未找到 ${counts.unmatched}` : "",
+        counts.ambiguous ? `多处匹配 ${counts.ambiguous}` : "",
+        counts.too_short ? `引文过短 ${counts.too_short}` : "",
+      ].filter(Boolean).join(" · ");
+      const unmatchedChapters = (ext.digest_chapters || []).filter((ch) => ch.unmatched_count > 0);
+      return `<section class="card external-panel" id="external-bound-panel">
+        <div class="row between wrap">
+          <div>
+            <div class="eyebrow">外部划线回挂</div>
+            <p class="meta">共 ${counts.total} 条 · 已回挂原文 ${counts.matched} 条 · 未定位 ${pendingCount} 条${breakdown ? `（${e(breakdown)}）` : ""}</p>
+          </div>
+          <button type="button" id="external-rematch">重新匹配原文锚点</button>
+        </div>
+        <p id="external-bind-status" class="meta" role="status" aria-live="polite"></p>
+        ${
+          unmatchedChapters.length
+            ? `<div class="external-digest-links"><p class="meta">未定位划线保留在不可变摘读篇章中，可继续阅读和查词：</p>${unmatchedChapters
+                .map(
+                  (ch) =>
+                    `<a class="list-item row between" href="#/read/${ch.doc_id}"><div>${e(ch.title)}</div><span class="meta">未定位 ${ch.unmatched_count} 条 →</span></a>`,
+                )
+                .join("")}</div>`
+            : ""
+        }
+        ${externalHighlightsHtml(ext)}
+      </section>`;
+    };
+    const wireRematch = (bookId) => {
+      const button = ctx.root.querySelector("#external-rematch");
+      if (!button) return;
+      scope.on(button, "click", async () => {
+        const statusEl = ctx.root.querySelector("#external-bind-status");
+        button.disabled = true;
+        button.textContent = "匹配中…";
+        try {
+          const res = await api(`/external/books/${bookId}/rematch`, { method: "POST" });
+          if (scope.signal.aborted) return;
+          if (statusEl) {
+            statusEl.textContent = `匹配完成：已回挂 ${res.counts.matched} / ${res.counts.total} 条（本次新增 ${res.newly_matched} 条）。`;
+          }
+          ctx.refresh();
+        } catch (err) {
+          if (!scope.signal.aborted && statusEl) statusEl.textContent = err.message;
+          button.disabled = false;
+          button.textContent = "重新匹配原文锚点";
+        }
+      });
+    };
+    if (b.source === "external") {
+      const allBooks = await api("/library/books", { signal: scope.signal });
+      if (scope.signal.aborted) return;
+      const candidates = (allBooks || []).filter(
+        (item) =>
+          item.id !== b.id &&
+          item.source !== "external" &&
+          !String(item.source || "").startsWith("picturebook:") &&
+          !item.external &&
+          item.pdf?.lifecycle !== "recycled",
+      );
+      const ext = b.external || { counts: { total: 0, matched: 0 }, digest_chapters: [] };
+      const metaBits = [
+        b.author,
+        ext.isbn ? `ISBN ${ext.isbn}` : "",
+        ext.language ? ext.language.toUpperCase() : "",
+        ext.progress != null ? `外部进度 ${Math.round(ext.progress * 100)}%` : "",
+      ].filter(Boolean);
+      const digestHtml = b.chapters
+        .map(
+          (ch) =>
+            `<a class="list-item row between" href="#/read/${ch.doc_id}"><div><span class="meta">${String(ch.idx + 1).padStart(2, "0")}</span>　${e(ch.title)}</div><span class="meta">${ch.word_count.toLocaleString()} 词 →</span></a>`,
+        )
+        .join("");
+      ctx.root.innerHTML = `<div class="page">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">外部书单 · ${ext.counts?.total || 0} 条摘录</div>
+            <h1>${e(b.title)}</h1>
+            <p>${e(metaBits.join(" · ") || "尚未关联本地原件")}</p>
+          </div>
+          <a class="button" href="#/library">← 书架</a>
+        </div>
+        <section class="card external-panel" id="external-bind-panel">
+          <div class="eyebrow">关联本地原件（EPUB / PDF）</div>
+          <p class="meta">关联后将按整书唯一匹配把划线回挂到原文锚点；0 处或多处匹配会保留为摘读篇章，不猜测。</p>
+          <div class="row wrap external-bind-controls">
+            <label class="button primary">导入并关联 EPUB / PDF<input id="external-bind-file" type="file" accept=".epub,.zip,.pdf,application/pdf" hidden></label>
+            ${
+              candidates.length
+                ? `<select id="external-bind-select" aria-label="选择已有本地书籍"><option value="">或选择书架中已有书籍…</option>${candidates
+                    .map(
+                      (item) =>
+                        `<option value="${item.id}">${e(item.title)}${item.author ? ` · ${e(item.author)}` : ""} (${e(item.source.toUpperCase())})</option>`,
+                    )
+                    .join("")}</select><button type="button" id="external-bind-submit" disabled>关联并匹配</button>`
+                : ""
+            }
+          </div>
+          <p id="external-bind-status" class="meta" role="status" aria-live="polite"></p>
+        </section>
+        <section class="card">
+          <div class="eyebrow">不可变摘读篇章</div>
+          ${digestHtml || '<p class="muted">这条外部书目暂未附带划线，可直接关联本地 EPUB / PDF 开始阅读。</p>'}
+          ${externalHighlightsHtml(ext)}
+        </section>
+      </div>`;
+      const statusEl = ctx.root.querySelector("#external-bind-status");
+      const fileInput = ctx.root.querySelector("#external-bind-file");
+      const selectEl = ctx.root.querySelector("#external-bind-select");
+      const submitBtn = ctx.root.querySelector("#external-bind-submit");
+      if (selectEl && submitBtn) {
+        scope.on(selectEl, "change", () => {
+          submitBtn.disabled = !selectEl.value;
+        });
+        scope.on(submitBtn, "click", async () => {
+          if (!selectEl.value) return;
+          submitBtn.disabled = true;
+          submitBtn.textContent = "关联并匹配中…";
+          statusEl.textContent = "正在关联书籍并扫描整书匹配原文锚点…";
+          try {
+            const res = await api(`/external/books/${b.id}/bind`, {
+              method: "POST",
+              body: { target_book_id: Number(selectEl.value) },
+            });
+            if (scope.signal.aborted) return;
+            ctx.navigate(`#/book/${res.book_id}`);
+          } catch (err) {
+            if (!scope.signal.aborted) {
+              statusEl.textContent = err.message;
+              submitBtn.disabled = false;
+              submitBtn.textContent = "关联并匹配";
+            }
+          }
+        });
+      }
+      if (fileInput) {
+        scope.on(fileInput, "change", async () => {
+          const file = fileInput.files?.[0];
+          if (!file) return;
+          fileInput.disabled = true;
+          statusEl.textContent = `正在导入 ${file.name} 并匹配原文锚点…`;
+          const formData = new FormData();
+          formData.append("file", file);
+          try {
+            const res = await api(`/external/books/${b.id}/bind-file`, {
+              method: "POST",
+              body: formData,
+            });
+            if (scope.signal.aborted) return;
+            ctx.navigate(`#/book/${res.book_id}`);
+          } catch (err) {
+            if (!scope.signal.aborted) {
+              statusEl.textContent = err.message;
+              fileInput.disabled = false;
+              fileInput.value = "";
+            }
+          }
+        });
+      }
       return;
     }
     if (isPDF(b)) {
@@ -219,10 +409,12 @@ export function install(ctx) {
             `<a class="list-item row between" href="#/read/${readingDocument(ch.doc_id)}"><div><span class="meta">范围 ${String(index + 1).padStart(2, "0")}</span>　${e(pdfChapterTitle(ch))}</div><span class="meta">${Number(ch.word_count || 0).toLocaleString()} 词 →</span></a>`,
         )
         .join("");
-      ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">PDF · 原页范围</div><h1>${e(b.title)}</h1><p>${e(pdfSubtitle(b))}</p></div><a class="button" href="#/">← 书架</a></div><section class="card">${content || (readingId ? `<a class="list-item" href="#/read/${readingId}">打开已就绪原页范围 →</a>` : '<p class="muted">原件已保存在书架，阅读版尚未就绪。</p>')}<a class="list-item" href="#/pdf/${e(encodeURIComponent(pdfBookId(b)))}">原版与转换状态 →</a></section></div>`;
+      ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">PDF · 原页范围</div><h1>${e(b.title)}</h1><p>${e(pdfSubtitle(b))}</p></div><a class="button" href="#/library">← 书架</a></div><section class="card">${content || (readingId ? `<a class="list-item" href="#/read/${readingId}">打开已就绪原页范围 →</a>` : '<p class="muted">原件已保存在书架，阅读版尚未就绪。</p>')}<a class="list-item" href="#/pdf/${e(encodeURIComponent(pdfBookId(b)))}">原版与转换状态 →</a></section>${renderBoundExternalSection(b.external)}</div>`;
+      wireRematch(b.id);
       return;
     }
-    ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">${e(b.source.toUpperCase())} · ${b.chapters.length} CHAPTERS</div><h1>${e(b.title)}</h1><p>${e(b.author || "我的书籍")}</p></div><a class="button" href="#/">← 书架</a></div><section class="card">${b.chapters.map((ch) => `<a class="list-item row between" href="#/read/${ch.doc_id}"><div><span class="meta">${String(ch.idx + 1).padStart(2, "0")}</span>　${e(ch.title)}</div><span class="meta">${ch.word_count.toLocaleString()} 词 →</span></a>`).join("") || '<p class="muted">这本书还没有章节。</p>'}</section></div>`;
+    ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">${e(b.source.toUpperCase())} · ${b.chapters.length} CHAPTERS</div><h1>${e(b.title)}</h1><p>${e(b.author || "我的书籍")}</p></div><a class="button" href="#/library">← 书架</a></div><section class="card">${b.chapters.map((ch) => `<a class="list-item row between" href="#/read/${ch.doc_id}"><div><span class="meta">${String(ch.idx + 1).padStart(2, "0")}</span>　${e(ch.title)}</div><span class="meta">${ch.word_count.toLocaleString()} 词 →</span></a>`).join("") || '<p class="muted">这本书还没有章节。</p>'}</section>${renderBoundExternalSection(b.external)}</div>`;
+    wireRematch(b.id);
   });
   return () => {
     read();

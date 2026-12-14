@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from markdown_it import MarkdownIt
 
 from wise_reader import content
+from wise_reader import external_import
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 
 PLUGIN_ID = "importer"
@@ -49,6 +50,7 @@ def migrate(store):
     CREATE TABLE IF NOT EXISTS wr_import_source(
       fingerprint TEXT PRIMARY KEY, book_id INTEGER NOT NULL, chapter_count INTEGER NOT NULL);
     """)
+    external_import.migrate(store)
 
 
 def epub_fingerprint(data):
@@ -500,6 +502,60 @@ def _register_url_routes(app: FastAPI, ctx: PluginContext):
         return await run_in_threadpool(invoke, _url_request_id(request_id), 'cancel', _url_expected_library(request))
 
 
+def _persist_epub_book(
+    store, engine, title: str, author: str, chapters: list, fingerprint: str
+) -> dict:
+    prepared = [
+        engine.prepare_import(heading, text, blocks)
+        for heading, text, blocks in chapters
+    ]
+    saved = []
+    with store.transaction():
+        existing = existing_import(store, fingerprint)
+        if existing:
+            return existing
+        store.execute("DELETE FROM wr_import_source WHERE fingerprint=?", (fingerprint,))
+        book_id = content.add_book(store, title, author, "epub")
+        for idx, entry in enumerate(prepared):
+            doc = engine.persist_import(entry)
+            heading = doc["title"]
+            content.add_chapter(store, book_id, idx, heading, doc["id"])
+            saved.append(
+                {
+                    "title": heading,
+                    "doc_id": doc["id"],
+                    "word_count": doc["word_count"],
+                }
+            )
+        store.execute(
+            "INSERT INTO wr_import_source VALUES(?,?,?)",
+            (fingerprint, book_id, len(saved)),
+        )
+    return {
+        "book_id": book_id,
+        "title": title,
+        "author": author,
+        "source": "epub",
+        "reused": False,
+        "chapters": saved,
+        "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字；本原型不保留原书版式与脚注链接。",
+    }
+
+
+def import_epub_bytes(store, engine, data: bytes) -> dict:
+    try:
+        title, author, chapters = parse_epub_structured(data)
+        fingerprint = epub_fingerprint(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+        raise HTTPException(400, "EPUB 资源损坏或无法读取，尚未导入") from exc
+    existing = existing_import(store, fingerprint)
+    if existing:
+        return existing
+    return _persist_epub_book(store, engine, title, author, chapters, fingerprint)
+
+
 def register(app: FastAPI, ctx: PluginContext):
     _register_url_routes(app, ctx)
     router = APIRouter(dependencies=[Depends(require_plugin(PLUGIN_ID))])
@@ -510,16 +566,10 @@ def register(app: FastAPI, ctx: PluginContext):
         if len(data) > MAX_BYTES:
             raise HTTPException(413, "文件超过 20 MB")
         name = (file.filename or "upload.txt").strip()
-        fingerprint = None
+        if is_epub_upload(data, name, file.content_type):
+            return import_epub_bytes(ctx.store, ctx.engine, data)
         try:
-            if is_epub_upload(data, name, file.content_type):
-                title, author, chapters = parse_epub_structured(data)
-                source = "epub"
-                fingerprint = epub_fingerprint(data)
-                existing = existing_import(ctx.store, fingerprint)
-                if existing:
-                    return existing
-            elif name.lower().endswith((".md", ".markdown")):
+            if name.lower().endswith((".md", ".markdown")):
                 title, author, plain = parse_plain(data, name)
                 # CommonMark + tables; raw HTML is text, never active markup.
                 parser = MarkdownIt("commonmark", {"html": False}).enable("table")
@@ -551,13 +601,6 @@ def register(app: FastAPI, ctx: PluginContext):
         saved = []
         # Only writes enter the book-wide atomic transaction.
         with ctx.store.transaction():
-            if fingerprint:
-                # Two uploads may parse concurrently; serialize identity and all
-                # chapter writes together so only one complete book is created.
-                existing = existing_import(ctx.store, fingerprint)
-                if existing:
-                    return existing
-                ctx.store.execute("DELETE FROM wr_import_source WHERE fingerprint=?", (fingerprint,))
             book_id = content.add_book(ctx.store, title, author, source)
             for idx, entry in enumerate(prepared):
                 doc = ctx.engine.persist_import(entry)
@@ -570,9 +613,6 @@ def register(app: FastAPI, ctx: PluginContext):
                         "word_count": doc["word_count"],
                     }
                 )
-            if fingerprint:
-                ctx.store.execute("INSERT INTO wr_import_source VALUES(?,?,?)",
-                                  (fingerprint, book_id, len(saved)))
 
         return {
             "book_id": book_id,
@@ -583,5 +623,75 @@ def register(app: FastAPI, ctx: PluginContext):
             "chapters": saved,
             "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字；本原型不保留原书版式与脚注链接。",
         }
+
+    @router.post("/api/external/import")
+    async def import_external(request: Request):
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(400, "请选择要导入的 JSON 或 CSV 外部书单文件")
+            data = await upload.read(external_import.MAX_BOOKLIST_BYTES + 1)
+            if len(data) > external_import.MAX_BOOKLIST_BYTES:
+                raise HTTPException(413, "外部书单文件超过 5 MB")
+            booklist = external_import.parse_booklist_upload(
+                data, getattr(upload, "filename", "") or "", getattr(upload, "content_type", None)
+            )
+        else:
+            chunks = bytearray()
+            async for chunk in request.stream():
+                chunks.extend(chunk)
+                if len(chunks) > external_import.MAX_BOOKLIST_BYTES:
+                    raise HTTPException(413, "外部书单内容超过 5 MB")
+            booklist = external_import.parse_booklist_json(bytes(chunks))
+        return await run_in_threadpool(
+            external_import.import_external_booklist, ctx.store, ctx.engine, booklist
+        )
+
+    @router.post("/api/external/books/{book_id}/bind")
+    def bind_external(book_id: int, body: external_import.BindBookIn):
+        return external_import.bind_external_book(ctx.store, book_id, body.target_book_id)
+
+    @router.post("/api/external/books/{book_id}/bind-file")
+    async def bind_external_file(book_id: int, file: UploadFile = File(...)):
+        ext = ctx.store.query_one(
+            "SELECT id FROM wr_external_book WHERE book_id = ? OR bound_book_id = ?",
+            (book_id, book_id),
+        )
+        if not ext:
+            raise HTTPException(404, "外部书单条目不存在")
+        name = (file.filename or "").strip()
+        is_pdf = name.lower().endswith(".pdf") or (file.content_type or "").lower() == "application/pdf"
+        if is_pdf:
+            pdf = getattr(app.state, "pdf", None)
+            if pdf is None:
+                raise HTTPException(503, "PDF 模块当前不可用")
+            imported, _ = await pdf.import_file(file, engine="auto")
+            target_book_id = int(imported["book_id"])
+        else:
+            data = await file.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise HTTPException(413, "文件超过 20 MB")
+            if not is_epub_upload(data, name, file.content_type):
+                raise HTTPException(400, "关联本地原件仅支持 EPUB 或 PDF 文件")
+            imported = await run_in_threadpool(
+                import_epub_bytes, ctx.store, ctx.engine, data
+            )
+            target_book_id = int(imported["book_id"])
+        matched = await run_in_threadpool(
+            external_import.bind_external_book, ctx.store, book_id, target_book_id
+        )
+        return {**matched, "import_result": imported}
+
+    @router.post("/api/external/books/{book_id}/rematch")
+    def rematch_external(book_id: int):
+        ext = ctx.store.query_one(
+            "SELECT id FROM wr_external_book WHERE book_id = ? OR bound_book_id = ?",
+            (book_id, book_id),
+        )
+        if not ext:
+            raise HTTPException(404, "外部书单条目不存在")
+        return external_import.match_external_book(ctx.store, int(ext["id"]))
 
     app.include_router(router)
