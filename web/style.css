@@ -2340,6 +2340,8 @@ dialog::backdrop {
   background: var(--accent-soft);
 }
 .reader[data-adjusting-selection="true"] .source-unit:hover,
+.reader[data-adjusting-selection="true"] .annotation:hover,
+#article.has-reader-selection .annotation:has(.source-unit.is-selected):hover,
 #article.has-reader-selection .source-unit.is-selected:hover {
   background: transparent;
 }
@@ -2759,6 +2761,8 @@ body.paged-reading #app {
   padding-inline: 24px;
 }
 .page-leaf {
+  position: relative;
+  isolation: isolate;
   height: 100%;
   min-width: 0;
   overflow-x: hidden;
@@ -2771,6 +2775,31 @@ body.paged-reading #app {
   box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 3px;
+}
+.page-leaf > .leaf-heading,
+.page-leaf > .reading-prose {
+  position: relative;
+  z-index: 1;
+}
+.selection-rects {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+.selection-rect {
+  position: absolute;
+  display: block;
+  background-color: var(--accent-soft);
+  color: var(--ink);
+  border-radius: 2px;
+}
+#page-curl-layer .selection-rects {
+  display: none;
 }
 .page-leaf .leaf-heading {
   font:
@@ -2822,10 +2851,6 @@ body.paged-reading #app {
   background: var(--linked-bg);
   color: var(--linked-ink);
   box-shadow: inset 0 -3px var(--linked-edge);
-}
-::highlight(reader-selection) {
-  background-color: var(--accent-soft);
-  color: var(--ink);
 }
 ::highlight(reader-translation) {
   background-color: var(--linked-bg);

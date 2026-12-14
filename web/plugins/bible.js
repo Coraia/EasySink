@@ -275,7 +275,16 @@ function mountReader(r) {
   const schedule = () => {
     frame ??= requestAnimationFrame(draw);
   };
-  const observer = new MutationObserver(schedule);
+  const isOverlayMutation = (record) =>
+    Boolean(record.target.closest?.(".selection-rects")) ||
+    (record.type === "childList" &&
+      [...record.addedNodes, ...record.removedNodes].every((node) =>
+        node.classList?.contains("selection-rects"),
+      ));
+  const observer = new MutationObserver((records) => {
+    if (records.every(isOverlayMutation)) return;
+    schedule();
+  });
   observer.observe(article, {
     childList: true,
     subtree: true,

@@ -19,6 +19,10 @@ import {
   flushHighlightRepaint,
   invalidateHighlightBlocks,
 } from "./highlight-repaint.js";
+import {
+  clearSelectionOverlay,
+  paintSelectionOverlay,
+} from "./selection-overlay.js";
 import { offerAISetup } from "./ai-setup-guard.js";
 import { installContextPopup } from "./assist-popup.js";
 
@@ -65,45 +69,26 @@ export function setupReadingInteractions(r) {
     r.renderSelection();
   };
   r.paragraphAnchor = (id) => paragraphAnchor(r, id);
-  let selectionHighlightBlocks = new Set();
-  let selectionHighlightKey = "";
   let translationHighlightBlocks = new Set();
   r.scope.cleanup(() => {
-    selectionHighlightBlocks = new Set();
-    selectionHighlightKey = "";
     translationHighlightBlocks = new Set();
     flushHighlightRepaint();
   });
   r.paintSelection = () => {
     const anchor = r.selection;
-    const precise = Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
-    const previousBlocks = selectionHighlightBlocks;
-    const nextBlocks = new Set();
-    $(".reader").classList.toggle("precise-selection", precise);
-    $("#article").classList.toggle("has-reader-selection", Boolean(anchor && anchor.kind !== "image"));
-    globalThis.CSS?.highlights?.delete("reader-selection");
-    if (r.selecting && precise && !r.wordGesture?.crossSpread) {
-      let nextKey = "";
+    const article = $("#article");
+    $(".reader").classList.add("precise-selection");
+    article.classList.toggle("has-reader-selection", Boolean(anchor && anchor.kind !== "image"));
+    if (r.selecting && !r.wordGesture?.crossSpread) {
+      let live = [];
       const selection = getSelection();
       if (selection.rangeCount && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
-        if (range.intersectsNode($("#article"))) {
-          const live = liveSelectionRanges(r, range);
-          if (live.length) {
-            CSS.highlights.set("reader-selection", new Highlight(...live));
-            for (const block of blocksFromRanges(live)) nextBlocks.add(block);
-            nextKey =
-              live.map((item) => `${item.startOffset}:${item.endOffset}`).join("|") +
-              `@${nextBlocks.size}`;
-          }
+        if (range.intersectsNode(article)) {
+          live = liveSelectionRanges(r, range);
         }
       }
-      const changed = nextKey !== selectionHighlightKey;
-      selectionHighlightBlocks = nextBlocks;
-      selectionHighlightKey = nextKey;
-      if (changed && previousBlocks.size) {
-        invalidateHighlightBlocks(new Set([...previousBlocks, ...nextBlocks]));
-      }
+      paintSelectionOverlay(article, live);
       return;
     }
     const parts = anchorSegments(anchor);
@@ -121,9 +106,7 @@ export function setupReadingInteractions(r) {
       el.classList.toggle("is-selected", Boolean(anchor?.kind === "image" && el.dataset.pdfObject === anchor.block_id)),
     );
     if (!anchor || anchor.kind === "image") {
-      selectionHighlightBlocks = nextBlocks;
-      selectionHighlightKey = "";
-      if (precise && previousBlocks.size) invalidateHighlightBlocks(previousBlocks);
+      clearSelectionOverlay(article);
       return;
     }
     const ranges = [];
@@ -140,23 +123,23 @@ export function setupReadingInteractions(r) {
           );
           ranges.push(range);
           r.selectedTextRanges.push({ range, start: offset, end, block });
-          nextBlocks.add(block);
         }
       }
     });
-    const nextKey = parts.map((p) => `${p.block_id}:${p.start}:${p.end}`).join("|");
-    const changed = nextKey !== selectionHighlightKey;
-    selectionHighlightBlocks = nextBlocks;
-    selectionHighlightKey = nextKey;
-    if (precise) {
-      CSS.highlights.set("reader-selection", new Highlight(...ranges));
-      if (changed && previousBlocks.size) {
-        invalidateHighlightBlocks(new Set([...previousBlocks, ...nextBlocks]));
-      }
-    }
+    paintSelectionOverlay(article, ranges);
   };
   r.positionSelection = () => {
     const menu = $("#reading-selection");
+    if (!r.selecting) {
+      if (r.selection && r.selection.kind !== "image" && r.selectedTextRanges?.length) {
+        paintSelectionOverlay(
+          $("#article"),
+          r.selectedTextRanges.map((entry) => entry.range),
+        );
+      } else {
+        clearSelectionOverlay($("#article"));
+      }
+    }
     r.positionSelectionHandles?.();
     if (!menu) return;
     if (!r.selection || r.popElement || r.selecting || r.adjustingSelection || r.aiSetupOpen || r.grammarInspecting || r.focus.isOpen() || r.panelId) {
@@ -475,7 +458,7 @@ export function setupReadingInteractions(r) {
     );
   };
   r.scope.cleanup(() => {
-    globalThis.CSS?.highlights?.delete("reader-selection");
+    clearSelectionOverlay($("#article"));
     globalThis.CSS?.highlights?.delete("reader-translation");
   });
   r.on("before-navigation", () => {
@@ -706,7 +689,7 @@ export function setupReadingInteractions(r) {
     if (ev.key === "Escape") r.cancelHighlight();
   });
   r.scope.cleanup(() => {
-    globalThis.CSS?.highlights?.delete("reader-selection");
+    clearSelectionOverlay($("#article"));
     for (const controller of r.pending.values()) controller.cancel();
     r.pending.clear();
   });
