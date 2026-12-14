@@ -140,6 +140,264 @@ test("saving a note with trailing space paints markers, highlights, and has-note
   expect(reloaded.ranges).toBeGreaterThan(0);
 });
 
+test("inline note badges, word-card preview, excerpt exclusion, chapter pinning, and prev/next navigation (#183)", async ({
+  page,
+  request,
+}) => {
+  const filler = Array(28)
+    .fill(
+      "Gentle lantern light drifted across the stone courtyard while quiet voices discussed astronomy and maritime history.",
+    )
+    .join(" ");
+  const text = [
+    "First noted phrase about quiet courage in the opening chapter.",
+    filler,
+    "Second excerpt only phrase without any written note attached.",
+    filler,
+    "Third noted phrase near the end of the long reading passage.",
+  ].join("\n\n");
+  const created = await (
+    await request.post("/api/documents", {
+      data: { title: "Long Notes Passage", text },
+    })
+  ).json();
+  const blocks = created.blocks;
+  const firstBlock = blocks[0];
+  const excerptBlock = blocks[2];
+  const lastBlock = blocks[4];
+
+  const makeAnchor = (block, quote) => {
+    const start = block.text.indexOf(quote);
+    return {
+      version: created.version,
+      block_id: block.id,
+      start,
+      end: start + quote.length,
+      quote,
+    };
+  };
+
+  const firstNote = await (
+    await request.post("/api/notes", {
+      data: {
+        doc_id: created.id,
+        quote: "quiet courage",
+        anchor: makeAnchor(firstBlock, "quiet courage"),
+        body: "开篇关于勇气的批注摘要",
+      },
+    })
+  ).json();
+  const lastNote = await (
+    await request.post("/api/notes", {
+      data: {
+        doc_id: created.id,
+        quote: "long reading passage",
+        anchor: makeAnchor(lastBlock, "long reading passage"),
+        body: "篇末关于阅读的批注",
+      },
+    })
+  ).json();
+  await request.post("/api/collections", {
+    data: {
+      doc_id: created.id,
+      kind: "excerpt",
+      anchor: makeAnchor(excerptBlock, "excerpt only phrase"),
+    },
+  });
+
+  await read(page, created.id);
+
+  const badge = page.locator(`.note-inline-badge[data-note-badge-ids="${firstNote.id}"]`);
+  await expect(badge).toBeVisible();
+  await badge.click();
+  await expect(page.locator("#tool-panel.note-floating")).toContainText("开篇关于勇气的批注摘要");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tool-panel")).toBeHidden();
+
+  const notedWord = page.locator(`#article [data-block="${firstBlock.id}"] [data-word]`, {
+    hasText: /^courage$/i,
+  });
+  await notedWord.hover();
+  const hoverPill = page.locator(".note-hover-pill");
+  await expect(hoverPill).toBeVisible();
+  await hoverPill.click();
+  await expect(page.locator("#tool-panel.note-floating")).toContainText("开篇关于勇气的批注摘要");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tool-panel")).toBeHidden();
+
+  const wordCard = page.getByRole("dialog", { name: "注释详情" });
+  await notedWord.click();
+  await expect(wordCard).toBeVisible();
+  await expect(wordCard.locator(".word-notes-preview")).toContainText("开篇关于勇气的批注摘要");
+  await wordCard.locator(".word-notes-entry button").click();
+  await expect(wordCard).toHaveCount(0);
+  await expect(page.locator("#tool-panel.note-floating")).toContainText("开篇关于勇气的批注摘要");
+  await page.locator(`#tool-panel [data-note-edit="${firstNote.id}"]`).click();
+  await expect(page.locator("#note-body")).toHaveValue("开篇关于勇气的批注摘要");
+  await page.locator("#note-done").click();
+
+  const totalPages = await pageCount(page);
+  let foundExcerpt = false;
+  for (let i = 0; i < totalPages; i++) {
+    await goPage(page, i);
+    if ((await page.locator(`#article [data-block="${excerptBlock.id}"]`).count()) > 0) {
+      foundExcerpt = true;
+      await expect(page.locator(`.note-inline-badge[data-note-badge-block="${excerptBlock.id}"]`)).toHaveCount(0);
+      break;
+    }
+  }
+  expect(foundExcerpt).toBe(true);
+
+  await goPage(page, 0);
+  await page.locator("#show-tools").click();
+  await page.locator("#tool-notes").click();
+  await expect(page.locator('[data-notes-group="current"]')).toBeVisible();
+  await expect(page.locator('[data-notes-group="current"] .reader-note-item')).toHaveCount(2);
+  const startPage = await page.locator(".reader").getAttribute("data-page-index");
+  await page.locator('[data-note-nav="next"]').click();
+  await expect
+    .poll(async () => page.locator(".reader").getAttribute("data-page-index"))
+    .not.toBe(startPage);
+  await expect(page.locator(`.note-inline-badge[data-note-badge-ids="${lastNote.id}"]`)).toBeVisible();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect
+    .poll(async () => page.locator(".reader").getAttribute("data-page-index"))
+    .toBe("0");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect
+    .poll(async () => page.locator(".reader").getAttribute("data-page-index"))
+    .not.toBe("0");
+  await page.locator("#show-tools").click();
+  await page.locator("#tool-notes").click();
+  await page.locator('[data-note-nav="prev"]').click();
+  await expect
+    .poll(async () => page.locator(".reader").getAttribute("data-page-index"))
+    .toBe("0");
+});
+
+test("PDF notes across adjacent ranges stay in 当前章 and cross-page notes show inline badges on each visible page (#183)", async ({
+  page,
+  request,
+}) => {
+  const longPara = Array(35)
+    .fill("Scholastic contemplation illuminates every subtle boundary between text and margin.")
+    .join(" ");
+  const docA = await (
+    await request.post("/api/documents", {
+      data: { title: "Book · Pages 1–8", text: longPara },
+    })
+  ).json();
+  const docB = await (
+    await request.post("/api/documents", {
+      data: { title: "Book · Pages 9–16", text: "Chapter continues seamlessly into page nine." },
+    })
+  ).json();
+  const blockA = docA.blocks[0];
+  const crossQuote = blockA.text.slice(0, 1200);
+  await request.post("/api/notes", {
+    data: {
+      doc_id: docA.id,
+      quote: crossQuote,
+      anchor: {
+        version: docA.version,
+        block_id: blockA.id,
+        start: 0,
+        end: crossQuote.length,
+        quote: crossQuote,
+      },
+      body: "跨页长段笔记",
+    },
+  });
+
+  await page.route(`**/api/documents/${docA.id}?compact=true*`, async (route) => {
+    const res = await route.fetch();
+    const doc = await res.json();
+    await route.fulfill({
+      res,
+      json: {
+        ...doc,
+        chapter: { doc_id: docA.id, book_id: 99, idx: 0, title: "Book · Pages 1–8" },
+        chapters: [
+          { doc_id: docA.id, idx: 0, title: "Book · Pages 1–8" },
+          { doc_id: docB.id, idx: 1, title: "Book · Pages 9–16" },
+        ],
+        pdf: {
+          book_id: 99,
+          start_page: 1,
+          end_page: 8,
+          page_count: 32,
+          source_sha256: "pdf183",
+          ranges: [
+            { doc_id: docA.id, start_page: 1, end_page: 8 },
+            { doc_id: docB.id, start_page: 9, end_page: 16 },
+          ],
+          outline: [
+            { title: "Chapter I", page_number: 1 },
+            { title: "Chapter II", page_number: 20 },
+          ],
+        },
+      },
+    });
+  });
+  await page.route("**/api/notes?book_id=99", async (route) => {
+    const real = await (await request.get(`/api/notes?doc_id=${docA.id}`)).json();
+    await route.fulfill({
+      json: [
+        ...real,
+        {
+          id: 9901,
+          doc_id: docB.id,
+          book_id: 99,
+          chapter_idx: 1,
+          chapter_title: "Book · Pages 9–16",
+          quote: "page nine",
+          body: "同一章跨 range 笔记",
+          anchor: {
+            version: docB.version,
+            block_id: docB.blocks[0].id,
+            start: 32,
+            end: 41,
+            quote: "page nine",
+            pdf_source: { page_number: 10, bbox: [0, 0, 100, 20] },
+          },
+          created_at: "2026-06-01T00:00:00Z",
+        },
+        {
+          id: 9902,
+          doc_id: 7777,
+          book_id: 99,
+          chapter_idx: 3,
+          chapter_title: "Book · Pages 25–32",
+          quote: "later chapter",
+          body: "后章笔记",
+          anchor: {
+            version: "v1",
+            block_id: "p1",
+            start: 0,
+            end: 13,
+            quote: "later chapter",
+            pdf_source: { page_number: 26, bbox: [0, 0, 100, 20] },
+          },
+          created_at: "2026-06-01T00:00:00Z",
+        },
+      ],
+    });
+  });
+
+  await page.setViewportSize({ width: 900, height: 640 });
+  await read(page, docA.id);
+  await expect(page.locator(".note-inline-badge")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".note-inline-badge")).toHaveCount(1);
+
+  await page.locator("#show-tools").click();
+  await page.locator("#tool-notes").click();
+  await expect(page.locator('[data-notes-group="current"]')).toContainText("Chapter I");
+  await expect(page.locator('[data-notes-group="current"]')).toContainText("同一章跨 range 笔记");
+  await expect(page.locator('[data-notes-group="current"]')).not.toContainText("后章笔记");
+  await expect(page.locator('[data-notes-group="other"]')).toContainText("后章笔记");
+});
+
 test("PDF notes paint markers immediately across long-paragraph slices and recover legacy stripped quotes", async ({
   page,
   request,

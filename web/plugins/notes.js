@@ -8,6 +8,9 @@ import {
 import { noteStore, imageReference } from "./notes-store.js";
 const pencil =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 8h8M8 12h8M8 16h5"/></svg>';
+const inlineBadgeGlyph =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h6.5l2.5 2.5v8.5h-9zM5.5 6.5h5M5.5 9.2h5M5.5 11.8h3.2"/></svg>';
+const NOTE_HOVER_LEAVE_MS = 140;
 function imageExcerpt(note, attrs = "") {
   const image = imageReference(note);
   if (!image) return "";
@@ -46,10 +49,13 @@ export function install(ctx) {
     if (!notes || !notes.validOccurrenceAnchor(anchor) || scope.signal.aborted) return;
     const entryScope = new Scope(), section = document.createElement("section");
     section.className = "word-notes-entry";
+    const preview = document.createElement("span");
+    preview.className = "word-notes-preview";
+    preview.hidden = true;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "text-button";
-    section.append(button);
+    section.append(preview, button);
     (pop.querySelector(":scope > header") || pop.firstElementChild)?.after(section);
     const dispose = () => entryScope.dispose();
     entries.add(dispose);
@@ -58,16 +64,28 @@ export function install(ctx) {
     const render = () => {
       const action = notes.getOccurrenceNoteAction(anchor);
       if (!action) return dispose();
+      if (action.preview) {
+        preview.hidden = false;
+        preview.textContent = action.preview;
+        preview.title = action.preview;
+        section.classList.add("has-preview");
+      } else {
+        preview.hidden = true;
+        preview.textContent = "";
+        section.classList.remove("has-preview");
+      }
       button.textContent = action.label;
       button.disabled = action.disabled;
       button.setAttribute("aria-label", action.label);
     };
     entryScope.on(reader.events, "notes-change", render);
     entryScope.on(reader.events, "draw", render);
-    entryScope.on(button, "click", () => {
+    const openFromCard = () => {
       if (!scope.signal.aborted && !reader.scope.signal.aborted && reader.popElement === pop)
-        notes.openOccurrenceNotes(anchor);
-    });
+        notes.openOccurrenceNotes(anchor, pop.getBoundingClientRect());
+    };
+    entryScope.on(button, "click", openFromCard);
+    entryScope.on(preview, "click", openFromCard);
     render();
   });
   const read = ctx.hook("read", async (reader) => {
@@ -149,6 +167,9 @@ export class ReaderNotes {
     this.noteIndex = null;
     this.deleting = new Set();
     this.paintedBlocks = new Set();
+    this.visibleNoteRects = [];
+    this.activeNavNoteId = null;
+    this.hoverHideTimer = 0;
   }
   async mount() {
     const r = this.r;
@@ -177,12 +198,37 @@ export class ReaderNotes {
         );
       }
     });
+    r.scope.on(document, "keydown", (ev) => {
+      if (
+        !ev.altKey ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.shiftKey ||
+        (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")
+      )
+        return;
+      const target = ev.target;
+      if (
+        target?.closest?.("input, textarea, select, [contenteditable='true']") ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (!this.notes.length) return;
+      ev.preventDefault();
+      void this.stepNote(ev.key === "ArrowDown" ? 1 : -1);
+    });
+    this.setupHoverAction();
     r.scope.cleanup(() => {
       CSS.highlights?.delete("reader-notes");
       this.paintedBlocks.clear();
       flushHighlightRepaint();
       this.lineLayer?.remove();
       this.lineLayer = null;
+      this.badgeLayer?.remove();
+      this.badgeLayer = null;
+      this.hoverPill?.remove();
+      this.hoverPill = null;
+      clearTimeout(this.hoverHideTimer);
       if (r.notesController === this) delete r.notesController;
     });
     await this.reload();
@@ -269,16 +315,30 @@ export class ReaderNotes {
   getOccurrenceNoteAction(anchor) {
     if (!this.validOccurrenceAnchor(anchor) || this.r.scope.signal.aborted) return null;
     const { notes, drafts } = this.occurrenceNotes(anchor);
-    return { count: notes.length, draftCount: drafts.length, disabled: !this.loaded,
-      label: !this.loaded ? "笔记载入中…" : notes.length ? `本处笔记 ${notes.length}` : drafts.length ? "继续笔记" : "记一笔" };
+    const firstBody = notes[0]?.body?.replace(/\s+/g, " ").trim() || "";
+    return {
+      count: notes.length,
+      draftCount: drafts.length,
+      disabled: !this.loaded,
+      preview: firstBody,
+      label: !this.loaded
+        ? "笔记载入中…"
+        : notes.length
+          ? notes.length > 1
+            ? `查看/编辑 (${notes.length})`
+            : "查看/编辑"
+          : drafts.length
+            ? "继续笔记"
+            : "记一笔",
+    };
   }
-  openOccurrenceNotes(value) {
+  openOccurrenceNotes(value, originRect = null) {
     if (this.r.scope.signal.aborted || !this.loaded || !this.validOccurrenceAnchor(value)) return;
     // The notes action owns this copy before closePop disposes the word scope.
     const anchor = structuredClone(value), found = this.occurrenceNotes(anchor);
     this.r.closePop();
     if (!found.notes.length && found.drafts.length === 1) {
-      this.edit(found.drafts[0], "occurrence");
+      this.edit(found.drafts[0], originRect ? "source" : "occurrence");
       return;
     }
     if (!found.notes.length && !found.drafts.length) {
@@ -286,27 +346,29 @@ export class ReaderNotes {
         doc_id: this.r.doc.id, book_id: this.book, anchor, quote: anchor.quote,
         client_id: crypto.randomUUID(), body: "",
       };
-      this.edit(this.occurrenceFresh, "occurrence");
+      this.edit(this.occurrenceFresh, originRect ? "source" : "occurrence");
       return;
     }
     this.r.panel("note-occurrence", "本处笔记", '<div data-occurrence-notes></div>', (el, scope) => {
+      const place = originRect ? this.floating(scope, originRect) : () => {};
       const draw = () => {
         const { notes, drafts } = this.occurrenceNotes(anchor);
         $("[data-occurrence-notes]", el).innerHTML = notes.map(note => this.card(note)).join("") +
           drafts.map(draft => `<div class="note-draft-row"><span class="meta">未保存草稿</span><button class="text-button" data-note-resume="${e(draft.client_id)}">继续笔记</button></div>`).join("") +
           '<button class="text-button" data-note-add>＋ 再记一笔</button>';
+        place();
       };
       draw();
       scope.on(this.r.events, "notes-change", draw);
       scope.on(el, "click", event => {
-        this.cardAction(event, "occurrence");
+        this.cardAction(event, originRect ? "source" : "occurrence");
         const resume = event.target.closest("[data-note-resume]");
         if (resume) {
           const draft = this.occurrenceNotes(anchor).drafts.find(d => d.client_id === resume.dataset.noteResume);
-          if (draft) this.edit(draft, "occurrence");
+          if (draft) this.edit(draft, originRect ? "source" : "occurrence");
         }
         if (event.target.closest("[data-note-add]") && this.validOccurrenceAnchor(anchor))
-          this.fresh(anchor, "occurrence");
+          this.fresh(anchor, originRect ? "source" : "occurrence");
       });
     });
   }
@@ -477,18 +539,20 @@ export class ReaderNotes {
         if (!anchor) continue;
         for (const part of anchorSegments(anchor)) {
           if (!this.noteIndex.has(part.block_id)) this.noteIndex.set(part.block_id, []);
-          this.noteIndex.get(part.block_id).push(part);
+          this.noteIndex.get(part.block_id).push({ ...part, noteId: note.id });
         }
       }
     }
     const byBlock = this.noteIndex,
       ranges = [],
       nextBlocks = new Set();
+    const leafNoteRanges = new Map();
     $$("#article [data-block]").forEach((el) => {
       const anchors = (byBlock.get(el.dataset.block) || []).filter(
         (a) => a.start < +el.dataset.end && a.end > +el.dataset.start,
       );
       if (!anchors.length) return;
+      const leaf = el.closest(".page-leaf") || el;
       const marker = document.createElement("button"),
         count = byBlock.get(el.dataset.block).length;
       marker.className = "note-marker";
@@ -512,6 +576,15 @@ export class ReaderNotes {
             );
             ranges.push(range);
             nextBlocks.add(el);
+            if (a.noteId != null) {
+              if (!leafNoteRanges.has(leaf)) leafNoteRanges.set(leaf, new Map());
+              const perLeaf = leafNoteRanges.get(leaf);
+              if (!perLeaf.has(a.noteId))
+                perLeaf.set(a.noteId, { noteId: a.noteId, blockId: el.dataset.block, ranges: [] });
+              const entry = perLeaf.get(a.noteId);
+              entry.blockId = el.dataset.block;
+              entry.ranges.push(range);
+            }
             node.parentElement
               .closest(".source-unit")
               ?.classList.add("has-note");
@@ -525,6 +598,194 @@ export class ReaderNotes {
       this.paintedBlocks = nextBlocks;
     }
     this.paintLines(ranges);
+    this.paintInlineBadges(leafNoteRanges);
+  }
+
+  paintInlineBadges(leafNoteRanges) {
+    if (!this.badgeLayer) {
+      this.badgeLayer = document.createElement("div");
+      this.badgeLayer.className = "note-badge-layer";
+      document.body.append(this.badgeLayer);
+      this.r.scope.on(this.badgeLayer, "click", (ev) => {
+        const badge = ev.target.closest("[data-note-badge-ids]");
+        if (!badge) return;
+        ev.stopPropagation();
+        const ids = badge.dataset.noteBadgeIds
+          .split(",")
+          .map(Number)
+          .filter(Boolean);
+        this.hideHoverPill();
+        this.previewNotes(ids, badge.dataset.noteBadgeBlock, badge.getBoundingClientRect());
+      });
+    }
+    this.badgeLayer.replaceChildren();
+    this.visibleNoteRects = [];
+    this.hideHoverPill();
+    const scrollX = window.scrollX,
+      scrollY = window.scrollY;
+    const clusters = [];
+    for (const [leaf, perLeaf] of leafNoteRanges.entries()) {
+      const leafRect = leaf.getBoundingClientRect();
+      for (const { noteId, blockId, ranges } of perLeaf.values()) {
+        const rects = [];
+        for (const range of ranges) {
+          for (const rect of range.getClientRects()) {
+            if (rect.width > 0.5 && rect.height > 0.5) rects.push(rect);
+          }
+        }
+        if (!rects.length) continue;
+        this.visibleNoteRects.push({ noteId, blockId, rects });
+        let last = rects[0];
+        for (const rect of rects) {
+          if (rect.bottom > last.bottom + 2 || (Math.abs(rect.bottom - last.bottom) <= 2 && rect.right > last.right)) {
+            last = rect;
+          }
+        }
+        const x = Math.min(leafRect.right - 6, last.right + 2);
+        const y = last.top - 1;
+        const existing = clusters.find(
+          (c) => c.leaf === leaf && Math.abs(c.x - x) < 16 && Math.abs(c.y - y) < 12,
+        );
+        if (existing) {
+          if (!existing.noteIds.includes(noteId)) existing.noteIds.push(noteId);
+          existing.x = Math.max(existing.x, x);
+        } else {
+          clusters.push({ leaf, x, y, blockId, noteIds: [noteId] });
+        }
+      }
+    }
+    for (const cluster of clusters) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "note-inline-badge";
+      button.dataset.noteBadgeIds = cluster.noteIds.join(",");
+      button.dataset.noteBadgeBlock = cluster.blockId;
+      const count = cluster.noteIds.length;
+      const firstNote = this.notes.find((n) => n.id === cluster.noteIds[0]);
+      const snippet = firstNote?.body?.replace(/\s+/g, " ").trim().slice(0, 28) || "";
+      button.setAttribute(
+        "aria-label",
+        count > 1 ? `查看此处 ${count} 条笔记` : `查看笔记：${snippet || "原句笔记"}`,
+      );
+      button.title = snippet ? `${snippet}${count > 1 ? ` 等 ${count} 条` : ""}` : "查看笔记";
+      button.innerHTML =
+        inlineBadgeGlyph +
+        (count > 1 ? `<span class="note-inline-badge-count">${count}</span>` : "");
+      button.style.left = `${cluster.x + scrollX}px`;
+      button.style.top = `${cluster.y + scrollY}px`;
+      this.badgeLayer.append(button);
+    }
+  }
+
+  canHoverNote() {
+    return (
+      !this.r.scope.signal.aborted &&
+      !this.r.popElement &&
+      !this.r.panelId &&
+      !this.r.focus?.isOpen() &&
+      !this.r.pages?.animating &&
+      !this.r.selecting &&
+      !document.querySelector("dialog[open]") &&
+      !window.getSelection()?.toString()
+    );
+  }
+
+  hideHoverPill() {
+    clearTimeout(this.hoverHideTimer);
+    this.hoverHideTimer = 0;
+    if (this.hoverPill) {
+      this.hoverPill.hidden = true;
+      delete this.hoverPill.dataset.noteIds;
+      delete this.hoverPill.dataset.blockId;
+    }
+  }
+
+  scheduleHideHoverPill() {
+    if (!this.hoverPill || this.hoverPill.hidden || this.hoverHideTimer) return;
+    this.hoverHideTimer = setTimeout(() => this.hideHoverPill(), NOTE_HOVER_LEAVE_MS);
+  }
+
+  setupHoverAction() {
+    const article = $("#article");
+    if (!article) return;
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "note-hover-pill";
+    pill.dataset.noteHoverOpen = "";
+    pill.hidden = true;
+    document.body.append(pill);
+    this.hoverPill = pill;
+
+    this.r.scope.on(pill, "pointerenter", () => {
+      clearTimeout(this.hoverHideTimer);
+      this.hoverHideTimer = 0;
+    });
+    this.r.scope.on(pill, "pointerleave", () => this.scheduleHideHoverPill());
+    this.r.scope.on(pill, "click", (ev) => {
+      ev.stopPropagation();
+      const ids = (pill.dataset.noteIds || "")
+        .split(",")
+        .map(Number)
+        .filter(Boolean);
+      const blockId = pill.dataset.blockId || "";
+      const rect = pill.getBoundingClientRect();
+      this.hideHoverPill();
+      if (ids.length) this.previewNotes(ids, blockId, rect);
+    });
+
+    this.r.scope.on(article, "pointermove", (ev) => {
+      if (ev.pointerType && ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+      if (!this.canHoverNote() || !this.visibleNoteRects.length) {
+        this.hideHoverPill();
+        return;
+      }
+      const x = ev.clientX,
+        y = ev.clientY;
+      const hits = [];
+      let anchorRect = null;
+      let blockId = "";
+      for (const entry of this.visibleNoteRects) {
+        const matched = entry.rects.find(
+          (r) => x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 4,
+        );
+        if (matched) {
+          if (!hits.includes(entry.noteId)) hits.push(entry.noteId);
+          if (!anchorRect) {
+            anchorRect = matched;
+            blockId = entry.blockId;
+          }
+        }
+      }
+      if (!hits.length) {
+        this.scheduleHideHoverPill();
+        return;
+      }
+      clearTimeout(this.hoverHideTimer);
+      this.hoverHideTimer = 0;
+      const key = hits.join(",");
+      if (!pill.hidden && pill.dataset.noteIds === key) return;
+      const first = this.notes.find((n) => n.id === hits[0]);
+      const snippet = first?.body?.replace(/\s+/g, " ").trim().slice(0, 14) || "查看笔记";
+      pill.dataset.noteIds = key;
+      pill.dataset.blockId = blockId;
+      pill.textContent = hits.length > 1 ? `笔记 (${hits.length}) · ${snippet}` : `笔记 · ${snippet}`;
+      pill.setAttribute("aria-label", `打开笔记：${snippet}`);
+      pill.hidden = false;
+      const pillW = pill.offsetWidth || 120;
+      const left = Math.max(
+        8,
+        Math.min(window.innerWidth - pillW - 8, anchorRect.left + window.scrollX),
+      );
+      const aboveTop = anchorRect.top - 30;
+      const top =
+        aboveTop >= 68
+          ? aboveTop + window.scrollY
+          : Math.min(window.innerHeight - 32, anchorRect.bottom + 4) + window.scrollY;
+      pill.style.left = `${left}px`;
+      pill.style.top = `${top}px`;
+    });
+    this.r.scope.on(article, "pointerleave", () => this.scheduleHideHoverPill());
+    this.r.scope.on(article, "pointerdown", () => this.hideHoverPill());
   }
 
   // Note underlines are drawn as absolutely positioned line fragments computed
@@ -592,10 +853,58 @@ export class ReaderNotes {
   card(n) {
     return `<article class="reader-note-item" data-note-id="${n.id}">${imageReference(n) ? imageExcerpt(n, `data-note-jump="${n.id}" title="回到原图"`) : n.quote ? `<button class="note-excerpt" data-note-jump="${n.id}" title="回到这段原文">${e(sourceExcerpt(n.quote))}</button>` : ""}<p class="note-thought">${e(n.body)}</p><div class="note-item-actions"><span class="meta">${e(this.location(n))}${this.r.doc.pdf && n.doc_id === this.r.doc.id && n.anchor && !this.resolved(n) ? " · 旧引用保留" : ""}</span><button class="text-button" data-note-edit="${n.id}">编辑</button><button class="icon-button" data-note-more="${n.id}" aria-label="笔记更多操作" aria-expanded="false">⋯</button></div><div data-note-delete-zone="${n.id}" hidden><button class="text-button note-danger" data-note-delete="${n.id}">删除笔记</button></div></article>`;
   }
+  notePdfPage(note) {
+    const fromAnchor = note.anchor?.pdf_source?.page_number;
+    if (Number.isInteger(fromAnchor) && fromAnchor > 0) return fromAnchor;
+    const range = this.r.doc.pdf?.ranges?.find((entry) => String(entry.doc_id) === String(note.doc_id));
+    return range?.start_page ?? null;
+  }
+  currentPdfWindow() {
+    const pdf = this.r.doc.pdf;
+    if (!pdf) return null;
+    const currentBlock = this.r.doc.blocks.find((b) => b.id === this.r.position()?.block_id);
+    const curPage =
+      currentBlock?.source?.page_number ?? currentBlock?.source_page ?? pdf.start_page ?? 1;
+    const outline = Array.isArray(pdf.outline)
+      ? pdf.outline
+          .map((item) => ({
+            title: item.title || "",
+            start: Number(item.page_number ?? item.start_page ?? 0),
+            end: Number(item.end_page ?? 0),
+          }))
+          .filter((item) => item.start > 0)
+          .sort((a, b) => a.start - b.start)
+      : [];
+    if (outline.length) {
+      let matchedIdx = -1;
+      for (let i = 0; i < outline.length; i++) {
+        if (outline[i].start <= curPage) matchedIdx = i;
+      }
+      if (matchedIdx >= 0) {
+        const current = outline[matchedIdx];
+        const nextStart = outline[matchedIdx + 1]?.start;
+        const end = current.end > 0 ? current.end : nextStart ? nextStart - 1 : pdf.page_count || Infinity;
+        return { start: current.start, end: Math.max(current.start, end), title: current.title };
+      }
+    }
+    return {
+      start: Math.max(1, (pdf.start_page || curPage) - 8),
+      end: Math.min(pdf.page_count || Infinity, (pdf.end_page || curPage) + 8),
+      title: "",
+    };
+  }
   currentChapter(n) {
-    if ((!n.quote && !imageReference(n)) || n.doc_id !== this.r.doc.id)
-      return false;
+    if (!n.quote && !imageReference(n)) return false;
+    if (this.r.doc.pdf) {
+      if (n.doc_id === this.r.doc.id) return true;
+      const page = this.notePdfPage(n);
+      const win = this.currentPdfWindow();
+      return Boolean(win && page != null && page >= win.start && page <= win.end);
+    }
+    if (n.doc_id !== this.r.doc.id) return false;
     if (this.book) return true;
+    const hasHeadings = this.r.doc.blocks.some((b) => b.type === "heading");
+    if (!hasHeadings) return true;
     const chapterAt = (anchor) => {
       const i = this.r.doc.blocks.findIndex((b) => b.id === anchor?.block_id);
       return this.r.doc.blocks
@@ -604,6 +913,77 @@ export class ReaderNotes {
         .at(-1)?.id;
     };
     return chapterAt(this.resolved(n)) === chapterAt(this.r.position());
+  }
+  orderedNotes(list = this.notes) {
+    const blockIndex = (n) => {
+      if (n.doc_id !== this.r.doc.id) return 0;
+      const idx = this.r.doc.blocks.findIndex((b) => b.id === n.anchor?.block_id);
+      return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
+    };
+    return [...list].sort(
+      (a, b) =>
+        (this.notePdfPage(a) ?? a.chapter_idx ?? 0) -
+          (this.notePdfPage(b) ?? b.chapter_idx ?? 0) ||
+        (a.chapter_idx || 0) - (b.chapter_idx || 0) ||
+        blockIndex(a) - blockIndex(b) ||
+        (a.anchor?.start || 0) - (b.anchor?.start || 0) ||
+        a.id - b.id,
+    );
+  }
+  async stepNote(direction) {
+    const ordered = this.orderedNotes(
+      this.filter === "chapter" ? this.notes.filter((n) => this.currentChapter(n)) : this.notes,
+    );
+    if (!ordered.length) return;
+    const visibleIds = new Set(this.visibleNoteRects.map((entry) => entry.noteId));
+    let nextIndex = -1;
+    const currentIdx =
+      this.activeNavNoteId != null && visibleIds.has(this.activeNavNoteId)
+        ? ordered.findIndex((n) => n.id === this.activeNavNoteId)
+        : -1;
+    if (currentIdx >= 0) {
+      nextIndex = (currentIdx + direction + ordered.length) % ordered.length;
+    } else {
+      const visibleIndices = [];
+      for (let i = 0; i < ordered.length; i++) {
+        if (visibleIds.has(ordered[i].id)) visibleIndices.push(i);
+      }
+      if (visibleIndices.length) {
+        nextIndex =
+          direction > 0
+            ? (visibleIndices[visibleIndices.length - 1] + 1) % ordered.length
+            : (visibleIndices[0] - 1 + ordered.length) % ordered.length;
+      } else {
+        const pos = this.r.position();
+        const curBlockIdx = this.r.doc.blocks.findIndex((b) => b.id === pos?.block_id);
+        const curStart = pos?.start || 0;
+        const curChapterIdx = this.r.doc.chapter?.idx || 0;
+        const compareToCur = (n) => {
+          const cDiff = (n.chapter_idx ?? curChapterIdx) - curChapterIdx;
+          if (cDiff !== 0) return cDiff;
+          if (n.doc_id !== this.r.doc.id) return n.doc_id - this.r.doc.id;
+          const bIdx = this.r.doc.blocks.findIndex((b) => b.id === n.anchor?.block_id);
+          if (bIdx !== curBlockIdx) return bIdx - curBlockIdx;
+          return (n.anchor?.start || 0) - curStart;
+        };
+        if (direction > 0) {
+          nextIndex = ordered.findIndex((n) => compareToCur(n) > 0);
+          if (nextIndex < 0) nextIndex = 0;
+        } else {
+          for (let i = ordered.length - 1; i >= 0; i--) {
+            if (compareToCur(ordered[i]) < 0) {
+              nextIndex = i;
+              break;
+            }
+          }
+          if (nextIndex < 0) nextIndex = ordered.length - 1;
+        }
+      }
+    }
+    const target = ordered[nextIndex];
+    this.activeNavNoteId = target.id;
+    await this.jump(target);
+    if (this.r.panelId === "notes") this.drawList();
   }
   drawList(force = false) {
     if (this.r.scope.signal.aborted) return;
@@ -614,25 +994,58 @@ export class ReaderNotes {
       .map((v) => v.dataset.noteDeleteZone);
     // Don't move a user's open delete target when a background draft completes.
     if (expanded.length && !force) return;
-    const blockIndex = (n) =>
-      this.r.doc.blocks.findIndex((b) => b.id === n.anchor?.block_id);
-    const notes = this.notes
-      .filter((n) => this.filter === "book" || this.currentChapter(n))
-      .sort(
-        (a, b) =>
-          (a.chapter_idx || 0) - (b.chapter_idx || 0) ||
-          blockIndex(a) - blockIndex(b) ||
-          (a.anchor?.start || 0) - (b.anchor?.start || 0) ||
-          a.id - b.id,
+    const ordered = this.orderedNotes(this.notes);
+    const currentNotes = ordered.filter((n) => this.currentChapter(n));
+    const otherNotes = ordered.filter((n) => !this.currentChapter(n));
+    const pdfWin = this.r.doc.pdf ? this.currentPdfWindow() : null;
+    const currentLabel = pdfWin?.title ? `当前章 · ${pdfWin.title}` : "当前章";
+    const renderListBody = () => {
+      if (this.filter === "chapter") {
+        return (
+          currentNotes.map((n) => this.card(n)).join("") ||
+          '<div class="empty">当前章还没有笔记。<br>选中原文，记下你的想法。</div>'
+        );
+      }
+      if (!ordered.length) {
+        return '<div class="empty">还没有笔记。<br>选中原文，记下你的想法。</div>';
+      }
+      const sections = [];
+      sections.push(
+        `<section class="notes-group notes-group-current" data-notes-group="current"><div class="notes-group-head"><span>${e(currentLabel)}</span><span>${currentNotes.length}</span></div>${
+          currentNotes.length
+            ? currentNotes.map((n) => this.card(n)).join("")
+            : '<p class="muted notes-group-empty">当前章暂无笔记</p>'
+        }</section>`,
       );
-    el.innerHTML = `<div class="notes-list-controls"><button class="text-button" data-note-filter="book" aria-pressed="${this.filter === "book"}">${this.book || this.r.doc.blocks.some((b) => b.type === "heading") ? "这本书" : "本篇"}</button><button class="text-button" data-note-filter="chapter" aria-pressed="${this.filter === "chapter"}">当前章</button><button class="text-button" data-note-journal>＋ 写随记</button></div>${this.drafts()
+      if (otherNotes.length) {
+        const bySection = new Map();
+        for (const note of otherNotes) {
+          const label = this.location(note);
+          if (!bySection.has(label)) bySection.set(label, []);
+          bySection.get(label).push(note);
+        }
+        const openAttr = currentNotes.length === 0 ? " open" : "";
+        const otherHtml = [...bySection.entries()]
+          .map(
+            ([label, list]) =>
+              `<div class="notes-other-subhead">${e(label)} · ${list.length}</div>${list.map((n) => this.card(n)).join("")}`,
+          )
+          .join("");
+        sections.push(
+          `<details class="notes-group notes-group-other" data-notes-group="other"${openAttr}><summary class="notes-group-head"><span>其余章节</span><span>${otherNotes.length}</span></summary>${otherHtml}</details>`,
+        );
+      }
+      return sections.join("");
+    };
+    const navDisabled = ordered.length ? "" : " disabled";
+    el.innerHTML = `<div class="notes-list-controls"><button class="text-button" data-note-filter="book" aria-pressed="${this.filter === "book"}">${this.book || this.r.doc.blocks.some((b) => b.type === "heading") ? "这本书" : "本篇"}</button><button class="text-button" data-note-filter="chapter" aria-pressed="${this.filter === "chapter"}">当前章</button><span class="notes-nav-group"><button type="button" class="text-button" data-note-nav="prev" title="上一条笔记 (Alt+↑)" aria-label="上一条笔记"${navDisabled}>↑ 上一条</button><button type="button" class="text-button" data-note-nav="next" title="下一条笔记 (Alt+↓)" aria-label="下一条笔记"${navDisabled}>↓ 下一条</button></span><button class="text-button" data-note-journal>＋ 写随记</button></div>${this.drafts()
       .map(
         (d) =>
           `<div class="note-draft-row"><span class="meta">未保存草稿 · ${e(this.location(d))}</span><button class="text-button" data-note-resume="${e(d.client_id)}">继续</button><button class="text-button" data-note-discard="${e(d.client_id)}">丢弃</button></div>`,
       )
       .join(
         "",
-      )}${notes.map((n) => this.card(n)).join("") || '<div class="empty">还没有笔记。<br>选中原文，记下你的想法。</div>'}<p class="muted note-list-help">点原句回到原文，点“编辑”修改想法。</p>`;
+      )}${renderListBody()}<p class="muted note-list-help">点原句回到原文，Alt+↑/↓ 切换上/下一条笔记。</p>`;
     $("#tool-panel .panel-header h2").textContent =
       `阅读笔记 · ${this.notes.length}`;
     for (const id of expanded) {
@@ -661,6 +1074,9 @@ export class ReaderNotes {
           if (b.dataset.noteFilter) {
             this.filter = b.dataset.noteFilter;
             this.drawList();
+          }
+          if (b.dataset.noteNav) {
+            void this.stepNote(b.dataset.noteNav === "next" ? 1 : -1);
           }
           if (b.hasAttribute("data-note-journal")) this.fresh(null, "list");
           if (b.dataset.noteResume) {
@@ -732,9 +1148,16 @@ export class ReaderNotes {
     const notes = this.notes.filter(
       (n) => anchorSegments(this.resolved(n)).some(part => part.block_id === block_id),
     );
+    this.previewNotes(notes.map((n) => n.id), block_id, rect);
+  }
+  previewNotes(noteIds, block_id, rect) {
+    const idSet = new Set(noteIds);
+    const notes = this.notes.filter((n) => idSet.has(n.id));
+    if (!notes.length) return;
+    this.activeNavNoteId = notes[0].id;
     this.r.panel(
       "note-preview",
-      `这段的笔记 · ${notes.length}`,
+      notes.length > 1 ? `此处笔记 · ${notes.length}` : "此处笔记",
       notes.map((n) => this.card(n)).join("") +
         '<button class="text-button" data-note-add>＋ 再记一笔</button>',
       (el, scope) => {
@@ -791,6 +1214,7 @@ export class ReaderNotes {
     this.fresh(anchor);
   }
   edit(note, origin) {
+    if (note.id != null) this.activeNavNoteId = note.id;
     if (origin === "source" && note.anchor && note.anchor.kind !== "image")
       this.r.choose(this.resolved(note) || note.anchor);
     const rect = origin === "source" ? this.sourceRect(note.anchor) : null,
@@ -931,6 +1355,7 @@ export class ReaderNotes {
   }
   async jump(note) {
     if (!this.ids.some(id => String(id) === String(note.doc_id))) return;
+    this.activeNavNoteId = note.id;
     if (
       note.doc_id === this.r.doc.id &&
       this.r.doc.pdf &&
