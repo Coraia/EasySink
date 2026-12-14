@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EasySink 评审原型示意</title>
+<style>
+  :root{
+    --paper:#f6f0e4; --paper2:#efe7d6; --ink:#2f2a22; --muted:#746b5c;
+    --line:#d7c9ae; --accent:#8a5b2f; --green:#486d4b; --red:#9a4c3f;
+    --blue:#405e78; --shadow:0 18px 45px rgba(52,42,28,.18);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#ddd6c8;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;padding:28px;}
+  .board{width:1120px;margin:0 auto 42px;background:#fbf8f1;border:1px solid #cbbda4;border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+  .board-head{padding:22px 28px;border-bottom:1px solid var(--line);background:#f4eddf}
+  .board-head h1{margin:0;font-size:24px;line-height:1.2;letter-spacing:.02em}
+  .board-head p{margin:8px 0 0;color:var(--muted);font-size:14px}
+  .canvas{padding:28px;position:relative}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .label{display:inline-block;padding:4px 9px;border-radius:999px;background:#e6dcc8;color:#6b5238;font-size:12px;font-weight:700;letter-spacing:.06em;margin-bottom:10px}
+  .note{font-size:13px;color:var(--muted);line-height:1.55}
+  .page{background:var(--paper);border:1px solid #d8cbb5;box-shadow:0 8px 22px rgba(52,42,28,.1);padding:26px 30px;border-radius:4px;position:relative}
+  .book-spread{display:grid;grid-template-columns:1fr 1fr;gap:0;background:#d8cbb5;border:1px solid #cbbda4;box-shadow:0 8px 25px rgba(52,42,28,.13)}
+  .book-spread .page{border:0;border-radius:0;min-height:430px}
+  .book-spread .page:first-child{border-right:1px solid #c3b495;background:linear-gradient(90deg,#f5efe3,#fbf6ea)}
+  .book-spread .page:last-child{background:linear-gradient(270deg,#f5efe3,#fbf6ea)}
+  h2{font-size:18px;margin:0 0 16px;font-weight:700}
+  h3{font-size:15px;margin:0 0 10px}
+  .prose{font-family:Georgia,"Times New Roman",serif;font-size:18px;line-height:1.9;color:#29241e}
+  .highlight{background:linear-gradient(transparent 62%,rgba(231,196,101,.55) 62%);padding:1px 0;border-bottom:1px solid rgba(139,101,39,.55)}
+  .note-card{position:absolute;width:330px;background:#fffaf0;border:1px solid #cdbd9f;border-radius:12px;box-shadow:0 16px 35px rgba(52,42,28,.2);padding:15px 16px;z-index:3}
+  .note-card .quote{border-left:3px solid #cfa84e;padding-left:10px;font-family:Georgia,serif;font-style:italic;font-size:14px;line-height:1.55;color:#514739}
+  .note-card textarea{width:100%;height:58px;margin-top:10px;border:1px solid #ddd1b8;border-radius:8px;background:#fffdf8;padding:8px;font-size:13px;color:#4b4235;resize:none}
+  .actions{display:flex;gap:8px;margin-top:10px;align-items:center}
+  .btn{border:1px solid #b8a98e;border-radius:999px;background:#f4ead7;color:#60482d;padding:6px 10px;font-size:12px;font-weight:700}
+  .btn.primary{background:#6f5132;color:#fff8ec;border-color:#6f5132}
+  .mini-pop{position:absolute;width:230px;background:#fffdf8;border:1px solid #cec1a6;border-radius:10px;box-shadow:0 12px 26px rgba(52,42,28,.16);padding:12px;z-index:2}
+  .mini-pop .word{font-family:Georgia,serif;font-size:18px;font-weight:700}
+  .mini-pop .gloss{font-size:13px;color:var(--muted);margin-top:3px}
+  .arrow{position:absolute;color:#8a5b2f;font-size:26px;font-weight:bold}
+  .callout{position:absolute;background:#fff6df;border:1px solid #d7b867;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.45;color:#614f35;box-shadow:0 8px 20px rgba(52,42,28,.12);max-width:230px}
+  .entry{display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:10px;padding:12px 0;border-bottom:1px solid #ddd2bc;font-size:14px}
+  .entry .title{font-weight:700}
+  .entry .author{font-variant:small-caps;color:#796f5e;font-size:12px;margin-left:7px}
+  .dots{border-bottom:1px dotted #a99b82;transform:translateY(-4px)}
+  .entry .pct{font-family:Georgia,serif;color:#6a573e}
+  .pipeline{background:#eee6d5;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:11px;color:#75684f;line-height:1.55}
+  .az{columns:3;font-size:12px;color:#7c6e55;line-height:1.8;margin-top:8px}
+  .tabrow{display:flex;gap:4px;margin-bottom:12px}
+  .tab{padding:5px 12px;background:#e9dfcc;border-radius:5px 5px 0 0;font-size:12px;color:#6e604d}
+  .tab.active{background:#fffaf0;color:#3c3328;font-weight:700}
+  .cover-wrap{height:310px;display:flex;align-items:end;justify-content:center;padding:20px;background:linear-gradient(#f5edde,#e7dcc5);border-radius:12px;border:1px solid #d5c7ab;position:relative}
+  .cover{width:142px;height:205px;border-radius:4px 8px 8px 4px;box-shadow:0 13px 24px rgba(37,29,18,.25);position:relative;padding:22px 14px;text-align:center;color:#f8f0dd;transition:.2s}
+  .cover:before{content:"";position:absolute;left:0;top:0;bottom:0;width:11px;background:rgba(0,0,0,.18);border-radius:4px 0 0 4px}
+  .cover.a{background:#384a3a}.cover.a:after{content:"";position:absolute;inset:12px;border:1px solid rgba(245,231,197,.65);pointer-events:none}
+  .cover.b{background:#673f34}.cover.c{background:#263f56;color:#e9eef2}
+  .cover .kicker{font-size:9px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:20px;opacity:.8}
+  .cover .ct{font-family:Georgia,serif;font-size:19px;line-height:1.18;font-weight:700}
+  .cover .ca{position:absolute;left:12px;right:12px;bottom:18px;font-size:10px;letter-spacing:.08em}
+  .selected{transform:translateY(-9px) rotate(-1deg);box-shadow:0 24px 40px rgba(37,29,18,.34)}
+  .select-ring{position:absolute;bottom:14px;left:20px;right:20px;text-align:center;background:#fff7e8;border:1px solid #c9b489;border-radius:999px;padding:6px;font-size:12px;color:#6b4f2f;font-weight:700}
+  .choice{margin-top:12px;text-align:center;font-size:13px;color:var(--muted)}
+  .level-list{display:flex;flex-direction:column;border:1px solid #d7c9ae;border-radius:12px;overflow:hidden;background:#fffaf0}
+  .level-row{display:grid;grid-template-columns:1.2fr .5fr .8fr auto;gap:14px;padding:14px 16px;border-bottom:1px solid #e0d6c1;align-items:center;font-size:14px}
+  .level-row:last-child{border-bottom:0}
+  .count{font-family:Georgia,serif;font-size:20px;color:#78552d}
+  .pill{border:1px solid #cab998;border-radius:999px;padding:4px 8px;font-size:11px;color:#6e604d;background:#f2ead9}
+  .note-stream{padding:15px;border:1px solid #d7c9ae;border-radius:12px;background:#fffaf0}
+  .note-item{padding:12px 0;border-bottom:1px solid #e2d8c3;font-size:13px;line-height:1.55}
+  .note-item:last-child{border-bottom:0}
+  .quote{border-left:3px solid #cfa84e;padding-left:9px;font-family:Georgia,serif;font-style:italic;color:#584d3d}
+  .metric-row{display:flex;gap:10px;margin:12px 0}
+  .metric{flex:1;background:#fffaf0;border:1px solid #d7c9ae;border-radius:12px;padding:13px;text-align:center}
+  .metric strong{display:block;font-family:Georgia,serif;font-size:24px;color:#715128}
+  .flow{display:grid;grid-template-columns:1fr 34px 1fr 34px 1fr;align-items:center;gap:8px;margin-top:16px}
+  .flow .node{background:#fffaf0;border:1px solid #d0c0a1;border-radius:12px;padding:15px;text-align:center;min-height:88px;display:flex;flex-direction:column;justify-content:center}
+  .flow .arr{text-align:center;color:#8a5b2f;font-size:24px;font-weight:700}
+  .mini-page{height:150px;padding:15px;background:#f8f1e3;border:1px solid #d3c4a7;box-shadow:0 6px 14px rgba(52,42,28,.12)}
+  .lines div{height:6px;background:#cbbda4;border-radius:4px;margin:9px 0}
+  .range-badge{display:inline-block;background:#e8dcc4;border-radius:999px;padding:3px 8px;font-size:10px;color:#756448;margin-top:6px}
+  .fade{position:relative;overflow:hidden}.fade:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,250,240,.92));animation:none}
+  .footer-note{padding:0 28px 24px;color:#796b55;font-size:12px;line-height:1.55}
+  .small-caps{font-variant:small-caps;letter-spacing:.04em}
+</style>
+</head>
+<body>
+
+<section class="board" id="notes-click">
+  <div class="board-head"><h1>1. 划线点击：笔记优先的交互示意</h1><p>用户初版倾向：命中划线时先响应“我的标记”；评审重点是查词需求如何不丢失。</p></div>
+  <div class="canvas" style="height:610px">
+    <div class="page" style="height:520px;padding:42px 54px">
+      <div class="prose">
+        The congregation did not merely inherit a doctrine; it learned to inhabit a discipline.
+        <span class="highlight">What begins as correction becomes, in time, a form of memory</span>,
+        and the patient repetition of the act reshapes the reader as much as the text.
+      </div>
+      <div class="note-card" style="left:360px;top:205px">
+        <div class="label">笔记浮层 · 首先出现</div>
+        <div class="quote">“What begins as correction becomes, in time, a form of memory”</div>
+        <textarea>这里的 correction 不是惩罚，而是训练/塑形。</textarea>
+        <div class="actions"><span class="btn primary">保存</span><span class="btn">定位原文</span><span class="btn">查其中单词</span></div>
+      </div>
+      <div class="mini-pop" style="left:720px;top:120px">
+        <div class="label">查词后备入口</div>
+        <div class="word">inhabit</div>
+        <div class="gloss">v. 居于；栖居于；存在于</div>
+        <div class="note" style="margin-top:8px">入口可以放在笔记浮层内；也可长按/双击单词直接查词。</div>
+      </div>
+      <div class="arrow" style="left:660px;top:145px;transform:rotate(-18deg)">↖</div>
+      <div class="callout" style="right:34px;bottom:30px">评审问题：如果两者只能选一个，初版立场是“划线优先”；是否接受“笔记浮层内查词 / 长按或双击查词”作为足够好的补救？</div>
+    </div>
+  </div>
+</section>
+
+<section class="board" id="catalog-structure">
+  <div class="board-head"><h1>4. 藏书页：为什么会提出重构</h1><p>当前问题不是“要不要美化”，而是页面身份混杂：它既像书架，又像文件处理后台。</p></div>
+  <div class="canvas">
+    <div class="grid2">
+      <div>
+        <span class="label">当前实现的问题</span>
+        <div class="page" style="height:455px;padding:22px">
+          <div class="tabrow"><span class="tab active">目录</span><span class="tab">笔记</span><span class="tab">词汇</span></div>
+          <h3>第一部 · 在读</h3>
+          <div class="entry"><span class="title">Systematic Theology<span class="author">Berkhof</span></span><span class="dots"></span><span class="pct">68%</span></div>
+          <div class="pipeline">整理完成 · 833/833<br>处理位置：当前电脑<br>5 页整页原图 · 260 页局部原图 · 105 个可读范…</div>
+          <div class="entry"><span class="title">The Iliad<span class="author">Homer</span></span><span class="dots"></span><span class="pct">12%</span></div>
+          <h3 style="margin-top:22px">第二部 · 未读</h3>
+          <div class="entry"><span class="title">The Republic<span class="author">Plato</span></span><span class="dots"></span><span class="pct">0%</span></div>
+          <div class="az">A B C D E F G H I J K L M N O P Q R S T U V W X Y Z<br><span style="color:#9b4b3f">索引高度超出书页，S–Z 需要滚动才能看见</span></div>
+        </div>
+        <p class="note">书架回答的是“什么书、读到哪里、如何继续”；管线诊断更像详情或异常状态。</p>
+      </div>
+      <div>
+        <span class="label">提议方向 · 跨页即分组</span>
+        <div class="book-spread" style="height:455px">
+          <div class="page" style="padding:24px">
+            <div class="tabrow"><span class="tab active">藏书</span><span class="tab">笔记</span><span class="tab">词汇</span></div>
+            <h3>第一部 · 在读</h3>
+            <div class="entry"><span class="title">Systematic Theology<span class="author">Berkhof</span></span><span class="dots"></span><span class="pct">68%</span></div>
+            <div class="entry"><span class="title">The Iliad<span class="author">Homer</span></span><span class="dots"></span><span class="pct">12%</span></div>
+            <div class="entry"><span class="title">The Aeneid<span class="author">Virgil</span></span><span class="dots"></span><span class="pct">4%</span></div>
+          </div>
+          <div class="page" style="padding:24px">
+            <h3 style="margin-top:40px">第二部 · 未读</h3>
+            <div class="entry"><span class="title">The Republic<span class="author">Plato</span></span><span class="dots"></span><span class="pct">—</span></div>
+            <div class="entry"><span class="title">Confessions<span class="author">Augustine</span></span><span class="dots"></span><span class="pct">—</span></div>
+            <div class="az" style="margin-top:28px">A&nbsp;&nbsp;B&nbsp;&nbsp;C&nbsp;&nbsp;D&nbsp;&nbsp;E&nbsp;&nbsp;F&nbsp;&nbsp;G&nbsp;&nbsp;H&nbsp;&nbsp;I<br>J&nbsp;&nbsp;K&nbsp;&nbsp;L&nbsp;&nbsp;M&nbsp;&nbsp;N&nbsp;&nbsp;O&nbsp;&nbsp;P&nbsp;&nbsp;Q&nbsp;&nbsp;R<br>S&nbsp;&nbsp;T&nbsp;&nbsp;U&nbsp;&nbsp;V&nbsp;&nbsp;W&nbsp;&nbsp;X&nbsp;&nbsp;Y&nbsp;&nbsp;Z</div>
+          </div>
+        </div>
+        <p class="note">评审点：是否确认“跨页左右分组 + 信息节食 + 目录改名藏书”。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="board" id="covers">
+  <div class="board-head"><h1>5. 封面、选中态与进入场景</h1><p>封面不是单纯插图，而是“印刷物件”的感觉来源；这里给三个方向供评审，而不是直接定稿。</p></div>
+  <div class="canvas">
+    <div class="grid3">
+      <div><div class="cover-wrap"><div class="cover a"><div class="kicker">Berkhof</div><div class="ct">Systematic<br>Theology</div><div class="ca">A STUDY EDITION</div></div></div><div class="choice"><b>A. 古典框线</b><br><span class="note">内框、细装饰线、多层级字体；最接近神学/经典气质。</span></div></div>
+      <div><div class="cover-wrap"><div class="cover b"><div class="kicker">Louis Berkhof</div><div class="ct" style="font-size:23px">Systematic<br>Theology</div><div class="ca">REVISED EDITION</div></div></div><div class="choice"><b>B. 布面极简</b><br><span class="note">少装饰、强书脊和材质；最克制，但近看可能单薄。</span></div></div>
+      <div><div class="cover-wrap"><div class="cover c"><div class="kicker">LOUIS BERKHOF</div><div class="ct" style="font-family:-apple-system,'PingFang SC';font-size:21px">SYSTEMATIC<br>THEOLOGY</div><div class="ca">EASYSINK EDITION</div></div></div><div class="choice"><b>C. 现代排版</b><br><span class="note">清晰、生成成本低；风险是太像普通网页封面。</span></div></div>
+    </div>
+    <div style="height:1px;background:var(--line);margin:28px 0"></div>
+    <div class="grid2">
+      <div>
+        <span class="label">选中态建议</span>
+        <div class="cover-wrap" style="height:260px"><div class="cover a selected"><div class="kicker">Berkhof</div><div class="ct">Systematic<br>Theology</div><div class="ca">A STUDY EDITION</div></div><div class="select-ring">已选中 · 单次轻抬起，不循环呼吸</div></div>
+      </div>
+      <div>
+        <span class="label">打开书的场景方向</span>
+        <div class="page" style="height:260px;padding:22px">
+          <div style="display:grid;grid-template-columns:1fr 28px 1fr 28px 1fr;align-items:center;gap:8px;margin-top:15px">
+            <div class="mini-page"><div class="cover a" style="width:72px;height:104px;margin:auto;padding-top:20px"><div class="ct" style="font-size:10px">Systematic<br>Theology</div></div><div class="range-badge">封面</div></div>
+            <div style="text-align:center;color:#8a5b2f;font-size:24px">→</div>
+            <div class="mini-page" style="transform:perspective(300px) rotateY(12deg)"><div class="lines"><div></div><div></div><div></div><div></div></div><div class="range-badge">轻开 15–25°</div></div>
+            <div style="text-align:center;color:#8a5b2f;font-size:24px">→</div>
+            <div class="mini-page fade"><div class="lines"><div></div><div></div><div></div><div></div></div><div class="range-badge">淡入左页</div></div>
+          </div>
+          <p class="note" style="margin-top:22px">只做 ≤500ms、可中断的进入场景；完整“飞页”成本高且空间隐喻不稳定，建议评审时否决或降级。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="board" id="notes-arch">
+  <div class="board-head"><h1>7. 笔记页两级架构：问题背景与建议</h1><p>提出的原因是规模：几百到几千条笔记时，平铺分页会失去导航意义。</p></div>
+  <div class="canvas">
+    <div class="grid2">
+      <div>
+        <span class="label">一级 · 按书聚合</span>
+        <div class="level-list">
+          <div class="level-row"><b>Systematic Theology</b><span class="count">128</span><span class="note">最近：今天 · “correction…”</span><span class="pill">进入</span></div>
+          <div class="level-row"><b>The Iliad</b><span class="count">94</span><span class="note">最近：昨天 · “rage…”</span><span class="pill">进入</span></div>
+          <div class="level-row"><b>Confessions</b><span class="count">71</span><span class="note">最近：3 天前 · “memory…”</span><span class="pill">进入</span></div>
+          <div class="level-row"><b>The Republic</b><span class="count">36</span><span class="note">最近：上周 · “justice…”</span><span class="pill">进入</span></div>
+          <div class="level-row"><b>外部汇集</b><span class="count">18</span><span class="note">未关联书籍的摘读</span><span class="pill">进入</span></div>
+        </div>
+        <p class="note">一级回答：“我在哪里积累了什么？”建议字段：书名、笔记数、最近时间/摘录。</p>
+      </div>
+      <div>
+        <span class="label">二级 · 单书笔记流</span>
+        <div class="note-stream">
+          <div class="tabrow"><span class="tab active">全部 128</span><span class="tab">划线</span><span class="tab">笔记</span><span class="tab">书签</span></div>
+          <div class="note-item"><div class="quote">“What begins as correction becomes, in time, a form of memory”</div>这里的 correction 不是惩罚，而是训练/塑形。<span class="pill" style="margin-left:8px">回到原文</span></div>
+          <div class="note-item"><div class="quote">“The heart of theology is not speculation but worship”</div>和今天的划线问题相关。<span class="pill" style="margin-left:8px">回到原文</span></div>
+          <div class="note-item"><div class="quote">“Faith seeks understanding”</div><span class="pill" style="margin-left:8px">回到原文</span></div>
+        </div>
+        <p class="note">二级保留印刷质量的笔记流；一级不替代阅读书架，只承担“积累导航”。</p>
+      </div>
+    </div>
+    <div class="callout" style="position:static;margin-top:22px;max-width:none">评审点：一级计数是否随类型过滤变化？默认按书名还是最近笔记排序？如何避免和“藏书”变成两个相似入口？</div>
+  </div>
+</section>
+
+<section class="board" id="vocab-role">
+  <div class="board-head"><h1>8. 词汇页定位：记录与评估，而不是背单词练习本</h1><p>用户初版方向：产品内承载生词记录与阅读水平评估；真想背单词则导出到闪卡。</p></div>
+  <div class="canvas">
+    <div class="metric-row">
+      <div class="metric"><strong>1,284</strong>全部生词</div><div class="metric"><strong>36</strong>本周新增</div><div class="metric"><strong>B2+</strong>阅读水平估计</div><div class="metric"><strong>导出</strong>Anki / 闪卡</div>
+    </div>
+    <div class="flow">
+      <div class="node"><b>记录</b><span class="note">查过、标记过、收藏过的词</span></div><div class="arr">→</div>
+      <div class="node"><b>评估</b><span class="note">估计词汇量、词族覆盖、领域差异</span></div><div class="arr">→</div>
+      <div class="node"><b>反哺阅读</b><span class="note">决定注释密度、候选词、辅助强度</span></div>
+    </div>
+    <div style="height:1px;background:var(--line);margin:24px 0"></div>
+    <div class="grid3">
+      <div class="page" style="min-height:170px;padding:18px"><h3>不做</h3><p class="note">不把词汇页做成背词练习本，不让“待复习”主导阅读产品心智。</p></div>
+      <div class="page" style="min-height:170px;padding:18px"><h3>要做</h3><p class="note">保留生词档案、认识/不认识证据、语境来源，作为动态阅读辅助依据。</p></div>
+      <div class="page" style="min-height:170px;padding:18px"><h3>导出</h3><p class="note">用户主动选择时导出到闪卡/外部工具；EasySink 不试图替代专业 SRS。</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="board" id="resurface">
+  <div class="board-head"><h1>6. “再次遇见”的长期方向</h1><p>初版方向：像推荐系统一样兼顾新鲜度、长尾召回和用户当下状态。</p></div>
+  <div class="canvas">
+    <div class="flow" style="grid-template-columns:1fr 34px 1fr 34px 1fr 34px 1fr">
+      <div class="node"><b>最近状态</b><span class="note">今天在读、在查、在问什么</span></div><div class="arr">+</div>
+      <div class="node"><b>新鲜度</b><span class="note">最近收藏、近期笔记</span></div><div class="arr">+</div>
+      <div class="node"><b>长尾记忆</b><span class="note">久远但可能相关的收藏</span></div><div class="arr">→</div>
+      <div class="node"><b>适时浮现</b><span class="note">在书房或即将读到时出现</span></div>
+    </div>
+    <div class="grid2" style="margin-top:24px">
+      <div class="page" style="padding:18px"><h3>当前已落地的基础</h3><p class="note">每天/每 3 天/每 7 天按收藏数量自适应轮换；文案可如实说明规则。</p></div>
+      <div class="page" style="padding:18px"><h3>评审问题</h3><p class="note">是否把 preview encounter 作为长期方向：当某条收藏与即将阅读内容相关时提前浮现，而不是只按时间轮换。</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="board" id="range-flow">
+  <div class="board-head"><h1>2. PDF range：无缝继续的阅读流</h1><p>初版倾向：分段是实现细节，不应该成为用户需要理解的概念。</p></div>
+  <div class="canvas">
+    <div style="display:grid;grid-template-columns:1fr 40px 1fr;align-items:center;gap:12px">
+      <div class="mini-page"><div class="lines"><div></div><div></div><div></div><div style="width:70%"></div></div><div class="range-badge">range 1 最后一页</div></div>
+      <div style="text-align:center;color:#8a5b2f;font-size:28px;font-weight:700">翻页 →</div>
+      <div class="mini-page"><div class="lines"><div style="width:55%"></div><div></div><div></div><div></div></div><div class="range-badge">range 2 第一页 · 无提示</div></div>
+    </div>
+    <div class="callout" style="position:static;margin-top:24px;max-width:none">评审不是“要不要这个按钮”的表层问题，而是：进度、笔记锚定、辅助缓存跨 doc 时，能否保证用户感到它就是同一本书的下一页。</div>
+  </div>
+</section>
+
+</body>
+</html>
