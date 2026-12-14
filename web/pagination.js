@@ -632,11 +632,13 @@ export class ReadingPages {
       : this.index + direction * this.count;
     if (presentationOutside===true || (presentationOutside===null && (target < 0 || (this.complete && target >= this.pages.length)))) {
       const next = this.neighbor(direction);
-      if (next) {
+      if (next || (this.r.doc.pdf && this.complete)) {
         const rect = $("#article").getBoundingClientRect();
         const session = this.beginTurn(direction, rect.top + rect.height * 0.68, true, { allowOpenCard });
         if (reason.startsWith("keyboard-")) session?.prefetchNext();
-        session?.release(true, reason);
+        if (session) session.release(true, reason);
+        else if (!next && !this.rangeRefresh)
+          this.r.status(direction > 0 ? "已到全书末尾" : "已到全书开头", {notice: true});
       } else this.r.status(this.r.doc.chapter
         ? direction > 0 ? "已到全书末尾" : "已到全书开头"
         : direction > 0 ? "已到本篇末尾" : "已到本篇开头", {notice: true});
@@ -673,6 +675,48 @@ export class ReadingPages {
       return null;
     }
     return next;
+  }
+  async refreshBookNeighbors(direction) {
+    // The document payload freezes chapters/ranges at load time. A book whose
+    // conversion is still publishing ranges must refresh that metadata when
+    // the reader reaches a prepared range's edge, otherwise the continuous
+    // reading path dead-ends at every later boundary (#197 acceptance).
+    const doc = this.r.doc;
+    if (!doc.pdf?.book_id || this.rangeRefresh) return null;
+    const bookId = doc.pdf.book_id, generation = this.generation;
+    const refresh = (this.rangeRefresh = (async () => {
+      try {
+        const book = await api(`/pdf/books/${bookId}`, { signal: this.r.scope.signal });
+        if (this.r.scope.signal.aborted || generation !== this.generation) return null;
+        if (!book?.pdf || book.pdf.source_sha256 !== doc.pdf.source_sha256) return null;
+        doc.chapters = (book.chapters || []).map(ch => ({ doc_id: ch.doc_id, title: ch.title, idx: ch.idx }));
+        doc.pdf.ranges = book.pdf.ranges;
+        doc.pdf.ready_pages = book.pdf.ready_pages;
+        return { next: this.rangeNeighbor(direction), converting: ["queued", "preparing", "running"].includes(book.task?.state) };
+      } catch {
+        return null;
+      } finally {
+        if (this.rangeRefresh === refresh) this.rangeRefresh = null;
+      }
+    })());
+    return refresh;
+  }
+  async retryBoundaryTurn(direction, clientY, force, allowOpenCard) {
+    const result = await this.refreshBookNeighbors(direction);
+    if (this.r.scope.signal.aborted || this.preview || this.animating) return;
+    if (!result?.next) {
+      this.r.status(result?.converting
+        ? "后续原页正在准备，稍候翻页即可继续。"
+        : "相邻原页范围尚未准备，可从目录选择已准备内容或核对原版。", { notice: true });
+      return;
+    }
+    this.rangeRetrying = true;
+    try {
+      const session = this.beginTurn(direction, clientY, true, { allowOpenCard });
+      session?.release(true, "range-retry");
+    } finally {
+      this.rangeRetrying = false;
+    }
   }
   clearRanges() {
     clearTimeout(this.rangeWarmTimer);
@@ -1595,8 +1639,12 @@ export class ReadingPages {
     if (presented===null && !this.complete && target + this.count > this.pages.length) return null;
     const outside=presented===null
       ? target < 0 || target >= this.pages.length : presented;
-    const boundary = outside && this.complete ? this.rangeNeighbor(direction, true) : null;
-    if (outside && !boundary) return null;
+    const boundary = outside && this.complete ? this.rangeNeighbor(direction) : null;
+    if (outside && !boundary) {
+      if (this.r.doc.pdf && this.complete && !this.rangeRetrying)
+        void this.retryBoundaryTurn(direction, clientY, force, allowOpenCard);
+      return null;
+    }
     document
       .querySelectorAll("#article .actions-visible")
       .forEach((el) => el.classList.remove("actions-visible"));
