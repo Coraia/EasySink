@@ -726,7 +726,15 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(page.locator(".vocab-word")).toHaveText(["bank", "bank", "book"]);
     await expect(page.locator(".vocab-phonetic").first()).toHaveText(/^\/.+\/$/);
     await expect(page.locator(".vocab-meaning").first()).toContainText("本地词典");
-    await expect(page.locator("[data-pending]")).toHaveText("待复习 3");
+    await expect(page.locator("[data-pending]")).toHaveText("待重温 3");
+    await expect(page.locator("[data-vocab-export=tsv]")).toHaveAttribute(
+      "href",
+      "/api/export/glossary.tsv",
+    );
+    await expect(page.locator("[data-vocab-export=csv]")).toHaveAttribute(
+      "href",
+      "/api/export/glossary.csv",
+    );
     await page.locator("[data-pending]").click();
     await page.locator("[data-review-start]").click();
     await expect(page.locator(".vocab-context")).toContainText("lends money");
@@ -735,13 +743,25 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await page.locator("[data-feedback=false]").click();
     await expect(page.locator(".vocab-word")).toHaveText("book");
     await page.locator("[data-skip]").click();
-    await expect(page.locator(".vocab-review")).toContainText("本轮复习结束");
+    await expect(page.locator(".vocab-review")).toContainText("本轮重温结束");
     await page.locator("[data-review-end]").click();
     await expect(page.locator(".vocab-word")).toHaveText(["bank", "book"]);
     await page.reload();
-    await expect(page.locator("[data-pending]")).toHaveText("待复习 2");
+    await expect(page.locator("[data-pending]")).toHaveText("待重温 2");
     await expect(page.locator("[data-toggle-word]")).toHaveText([/已掌握/, /待巩固/, /未反馈/]);
     expect(writes.map(w => w.understood)).toEqual([true, false]);
+    const exportResp = await request.get("/api/export/glossary.tsv");
+    expect(exportResp.ok()).toBeTruthy();
+    const exportText = await exportResp.text();
+    expect(exportText).toContain("word\tphonetic\tmeaning\tcontext_sentence\tsource\tstatus");
+    expect(exportText).toContain("bank\t");
+    await request.patch("/api/plugins/export", { data: { enabled: false } });
+    try {
+      await page.reload();
+      await expect(page.locator("[data-vocab-export=tsv]")).toHaveCount(0);
+    } finally {
+      await request.patch("/api/plugins/export", { data: { enabled: true } });
+    }
     await page.locator(".vocab-source-btn").first().click();
     await expect(page.locator(".reader")).toHaveAttribute("data-document-id", String(writes[0].doc_id));
   });

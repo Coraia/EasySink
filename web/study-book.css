@@ -2026,7 +2026,6 @@ body:has(.study-stage) {
 }
 
 .vocab-review-btn {
-  margin-left: auto;
   padding: 6px 18px;
   border: 1px solid var(--book-rule);
   border-radius: 8px;
@@ -2040,6 +2039,51 @@ body:has(.study-stage) {
 .vocab-review-btn:hover:not(:disabled) {
   background: var(--book-paper-alt);
   border-color: var(--book-muted);
+}
+
+.vocab-head-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vocab-export-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.vocab-export-btn,
+.vocab-export-alt {
+  color: var(--book-muted);
+  text-decoration: none;
+  font-family: var(--study-serif);
+  font-size: clamp(12.5px, 0.96vw, 14px);
+}
+
+.vocab-export-btn {
+  padding: 5px 10px;
+  border: 1px solid var(--book-rule);
+  border-radius: 7px;
+  background: var(--book-paper);
+  color: var(--book-ink);
+  letter-spacing: 0.04em;
+}
+
+.vocab-export-btn:hover {
+  background: var(--book-paper-alt);
+  border-color: var(--book-muted);
+}
+
+.vocab-export-alt {
+  font-size: 12px;
+  letter-spacing: 0.03em;
+}
+
+.vocab-export-alt:hover {
+  color: var(--book-ink);
+  text-decoration: underline;
 }
 
 .vocab-right-grid {
