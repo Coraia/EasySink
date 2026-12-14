@@ -224,18 +224,28 @@ test("PDF range endings continue into ready pages and finish only at the end of 
     await page.locator("#finish-reading").click();
   };
   const lastPage = async () => goPage(page, (await pageCount(page)) - 1);
+  const progressPercent = async () =>
+    page.locator(".read-progress div").evaluate((el) => parseFloat(el.style.width || "0"));
   await read(page, gap.doc_id);
   await lastPage();
   await expect(footer).toBeHidden();
+  await expect(page.locator("#reading-page-total")).toContainText("原页");
+  await expect(page.locator("#reading-page-total")).toContainText("/ 8");
 
   await read(page, middle.doc_id);
   await lastPage();
+  await expect(footer).toBeHidden();
+  const middleEndLabel = await page.locator("#reading-page-total").textContent();
+  const middleEndProgress = await progressPercent();
+  expect(middleEndLabel).toMatch(/^原页 [56](?:–6)? \/ 8$/);
+  expect(middleEndProgress).toBeGreaterThan(50);
+  expect(middleEndProgress).toBeLessThanOrEqual(75);
   await finishFromToolbar();
   await expect(dialog).toHaveAccessibleName("结束这次阅读");
   await expect(kicker).toHaveText("阅读小结");
   await back.click();
-  await expect(footer).toHaveText("继续下一段 →");
-  await footer.click();
+  await expect(footer).toBeHidden();
+  await page.keyboard.press("ArrowRight");
   await expect(page.locator("#toast")).toContainText(
     "相邻页面未能加载，当前页面已保留",
   );
@@ -243,13 +253,22 @@ test("PDF range endings continue into ready pages and finish only at the end of 
   await expect(page).toHaveURL(new RegExp(`#/read/${middle.doc_id}$`));
 
   nextUnavailable = false;
-  await footer.click();
+  await page.keyboard.press("ArrowRight");
   await expect(page).toHaveURL(new RegExp(`#/read/${final.doc_id}$`));
   const reader = page.locator(".reader");
   await expect(reader).toHaveAttribute("data-ready", "true");
   await expect(reader).toHaveAttribute("data-page-index", "0");
   await expect(dialog).toBeHidden();
+  const finalStartLabel = await page.locator("#reading-page-total").textContent();
+  const finalStartProgress = await progressPercent();
+  expect(finalStartLabel).toMatch(/^原页 7(?:–[78])? \/ 8$/);
+  expect(finalStartProgress).toBeGreaterThanOrEqual(middleEndProgress);
+  expect(finalStartProgress).toBeGreaterThanOrEqual(75);
   await lastPage();
+  await expect(footer).toBeVisible();
+  await expect(footer).toHaveText("结束阅读 →");
+  await expect(page.locator("#reading-page-total")).toHaveText(/^原页 [78](?:–8)? \/ 8$/);
+  expect(await progressPercent()).toBeCloseTo(100, 1);
   await finishFromToolbar();
   await expect(dialog).toHaveAccessibleName("读到全书末尾了");
   await expect(kicker).toHaveText("正文结束");

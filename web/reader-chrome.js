@@ -591,13 +591,7 @@ export function installReaderEnding(r) {
     opener.focus({ preventScroll: true });
     dialog.showModal();
   };
-  scope.on(end, "click", (ev) => {
-    if (doc.pdf && r.pages.rangeNeighbor(1)) {
-      r.pages.adjacent(1, "tap", { allowOpenCard: true });
-      return;
-    }
-    open(ev);
-  });
+  scope.on(end, "click", open);
   scope.on($("#finish-reading"), "click", open);
   scope.on($("#reader-ending-back"), "click", () => dialog.close());
   scope.on(save, "click", async () => {

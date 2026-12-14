@@ -1441,22 +1441,63 @@ export class ReadingPages {
   atDocumentEnd() {
     return this.complete && this.pages.length > 0 && this.index + this.count >= this.pages.length;
   }
+  pdfNavigation(total, last, pos) {
+    const pdf = this.r.doc.pdf;
+    if (!pdf || !(pdf.page_count > 0) || !(pdf.start_page > 0) || !(pdf.end_page >= pdf.start_page))
+      return null;
+    let firstPage = Infinity,
+      lastPage = 0;
+    for (let pageIndex = this.index; pageIndex < last; pageIndex++) {
+      for (const fragment of this.pages[pageIndex] || []) {
+        const block = this.blocks?.get(fragment.id);
+        const sourcePage = block?.source?.page_number ?? block?.source_page;
+        if (Number.isInteger(sourcePage) && sourcePage >= pdf.start_page && sourcePage <= pdf.end_page) {
+          if (sourcePage < firstPage) firstPage = sourcePage;
+          if (sourcePage > lastPage) lastPage = sourcePage;
+        }
+      }
+    }
+    const span = pdf.end_page - pdf.start_page + 1;
+    if (!(lastPage >= firstPage)) {
+      const denom = Math.max(1, total);
+      firstPage = Math.min(pdf.end_page, pdf.start_page + Math.floor((this.index / denom) * span));
+      lastPage = Math.min(
+        pdf.end_page,
+        Math.max(firstPage, pdf.start_page + Math.ceil((last / denom) * span) - 1),
+      );
+    }
+    const inRangeRatio =
+      this.atDocumentEnd() && pdf.end_page >= pdf.page_count
+        ? 1
+        : Math.max(0, Math.min(1, pos.ratio || 0));
+    const progress = Math.max(
+      0,
+      Math.min(1, ((pdf.start_page - 1) + inRangeRatio * span) / pdf.page_count),
+    );
+    return {
+      label: `原页 ${firstPage}${lastPage > firstPage ? "–" + lastPage : ""} / ${pdf.page_count}`,
+      progress,
+    };
+  }
   navigationUI({geometry = true} = {}) {
     const total = this.pages.length,
       last = Math.min(total, this.index + this.count);
-    $("#reading-page-total").textContent =
-      `${this.r.doc.chapter && !this.r.doc.pdf ? "本章 " : ""}${this.index + 1}${last > this.index + 1 ? "–" + last : ""} / ${total}${this.complete ? "" : "+"}`;
+    const pos = this.position();
+    const pdfNav = this.pdfNavigation(total, last, pos);
+    $("#reading-page-total").textContent = pdfNav
+      ? pdfNav.label
+      : `${this.r.doc.chapter && !this.r.doc.pdf ? "本章 " : ""}${this.index + 1}${last > this.index + 1 ? "–" + last : ""} / ${total}${this.complete ? "" : "+"}`;
     const end = $("#reading-end");
     const pdf = this.r.doc.pdf;
-    const nextRange = pdf && this.rangeNeighbor(1);
-    end.hidden = !this.atDocumentEnd() || (pdf && !nextRange && pdf.end_page < pdf.page_count);
-    end.textContent = nextRange ? "继续下一段 →" : "结束阅读 →";
+    const atWholeEnd = !pdf || pdf.end_page >= pdf.page_count;
+    end.hidden = !this.atDocumentEnd() || !atWholeEnd;
+    end.textContent = "结束阅读 →";
     const root = $(".reader");
     if (geometry) this.updateEdges();
     root.dataset.pageIndex = String(this.index);
     root.dataset.pageCount = String(total);
-    root.dataset.sourcePosition = JSON.stringify(this.position());
-    $(".read-progress div").style.width = this.position().ratio * 100 + "%";
+    root.dataset.sourcePosition = JSON.stringify(pos);
+    $(".read-progress div").style.width = (pdfNav ? pdfNav.progress : pos.ratio) * 100 + "%";
   }
   render() {
     this.displayRevision=this.annotationRevision;
