@@ -717,3 +717,56 @@ test("dismissing multiple words sequentially leaves no dotted underline on eithe
     hasUnderline: true,
   });
 });
+
+test("dismissing a wrapped inline-block word annotation keeps the word pinned and refills the next word beside it", async ({
+  page,
+  request,
+}) => {
+  const paragraph =
+    "In our quiet morning study, it is, of course, a deeply fascinating and enriching thing to do. It is the common witness of scholars across centuries that patient inquiry rewards every careful reader with unexpected clarity and joy.";
+  const filler =
+    "The reader turns the page slowly and follows each sentence across the quiet spread with steady attention and clear light.";
+  const created = await request.post("/api/documents", {
+    data: {
+      title: "Wrapped inline-block gloss dismiss",
+      text: [paragraph, filler, filler].join("\n\n"),
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const doc = await created.json();
+  await resetWords(request, doc, ["enriching"]);
+  page.__resetTasks.push(() => resetWords(request, doc, ["enriching"]));
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await read(page, doc.id);
+  await expect.poll(() => visibleGlossCount(page, "enriching")).toBe(1);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const prev = document.querySelector('#article [data-word="and"]')?.getBoundingClientRect();
+      const word = document.querySelector('#article [data-word="enriching"]')?.getBoundingClientRect();
+      const next = document.querySelector('#article [data-word="thing"]')?.getBoundingClientRect();
+      return {
+        prev: prev ? { x: prev.x, y: prev.y, top: prev.top } : null,
+        word: word ? { x: word.x, y: word.y, top: word.top, right: word.right } : null,
+        next: next ? { x: next.x, y: next.y, top: next.top, left: next.left } : null,
+      };
+    });
+
+  const before = await measure();
+  expect(before.word.top - before.prev.top).toBeGreaterThan(8);
+
+  await page.locator('#article [data-target="enriching"]').first().hover();
+  const badge = page.locator("[data-gloss-dismiss]");
+  await expect(badge).toBeVisible();
+  await badge.click();
+  await expect.poll(() => visibleGlossCount(page, "enriching")).toBe(0);
+  await expect(page.locator("#article")).not.toHaveAttribute("data-reflow-phase", /preparing|playing/);
+
+  const after = await measure();
+  expect(Math.abs(after.word.x - before.word.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(after.word.y - before.word.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(after.next.top - after.word.top)).toBeLessThanOrEqual(4);
+  expect(after.next.left - after.word.right).toBeGreaterThanOrEqual(0);
+  expect(after.next.left - after.word.right).toBeLessThanOrEqual(12);
+});
