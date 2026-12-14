@@ -49,17 +49,21 @@ function mergeHostRects(rects) {
   return boxes;
 }
 
-export function clearSelectionOverlay(article) {
+export function clearRangeOverlay(article, layerClass = "selection-rects") {
   if (!article) return;
-  for (const layer of article.querySelectorAll(".selection-rects")) {
+  for (const layer of article.querySelectorAll(`.${layerClass}`)) {
     layer.remove();
   }
 }
 
-export function paintSelectionOverlay(article, ranges) {
+export function paintRangeOverlay(
+  article,
+  ranges,
+  { layerClass = "selection-rects", rectClass = "selection-rect" } = {},
+) {
   if (!article) return;
   if (!ranges?.length) {
-    clearSelectionOverlay(article);
+    clearRangeOverlay(article, layerClass);
     return;
   }
   const hostRects = new Map();
@@ -87,7 +91,7 @@ export function paintSelectionOverlay(article, ranges) {
     }
   }
 
-  for (const existing of article.querySelectorAll(".selection-rects")) {
+  for (const existing of article.querySelectorAll(`.${layerClass}`)) {
     const host = existing.parentElement;
     if (!host || !hostRects.get(host)?.length) {
       existing.remove();
@@ -99,10 +103,10 @@ export function paintSelectionOverlay(article, ranges) {
     const hostBox = host.getBoundingClientRect();
     const offsetX = host.scrollLeft - hostBox.left - host.clientLeft;
     const offsetY = host.scrollTop - hostBox.top - host.clientTop;
-    let layer = host.querySelector(":scope > .selection-rects");
+    let layer = host.querySelector(`:scope > .${layerClass}`);
     if (!layer) {
       layer = document.createElement("div");
-      layer.className = "selection-rects";
+      layer.className = layerClass;
       layer.setAttribute("aria-hidden", "true");
       host.prepend(layer);
     }
@@ -112,7 +116,7 @@ export function paintSelectionOverlay(article, ranges) {
       let rectNode = layer.children[index];
       if (!rectNode) {
         rectNode = document.createElement("i");
-        rectNode.className = "selection-rect";
+        rectNode.className = rectClass;
         layer.append(rectNode);
       }
       rectNode.style.left = `${(box.left + offsetX).toFixed(2)}px`;
@@ -124,4 +128,15 @@ export function paintSelectionOverlay(article, ranges) {
       layer.lastElementChild.remove();
     }
   }
+}
+
+export function clearSelectionOverlay(article) {
+  clearRangeOverlay(article, "selection-rects");
+}
+
+export function paintSelectionOverlay(article, ranges) {
+  paintRangeOverlay(article, ranges, {
+    layerClass: "selection-rects",
+    rectClass: "selection-rect",
+  });
 }

@@ -2776,7 +2776,8 @@ body.paged-reading #app {
   border: 1px solid var(--border);
   border-radius: 3px;
 }
-.selection-rects {
+.selection-rects,
+.bible-hover-rects {
   position: absolute;
   top: 0;
   left: 0;
@@ -2793,7 +2794,8 @@ body.paged-reading #app {
   color: var(--ink);
   border-radius: 2px;
 }
-#page-curl-layer .selection-rects {
+#page-curl-layer .selection-rects,
+#page-curl-layer .bible-hover-rects {
   display: none;
 }
 .page-leaf .leaf-heading {
@@ -4379,9 +4381,12 @@ dialog.ai-reading-dialog[open] {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
-::highlight(bible-reference-hover) {
-  color: var(--scripture);
+.bible-hover-rect {
+  position: absolute;
+  display: block;
   background-color: var(--scripture-soft);
+  color: var(--scripture);
+  border-radius: 2px;
 }
 .bible-reference-button { position:fixed; z-index:2; pointer-events:none; border:0; background:none; padding:0; border-radius:0; }
 .bible-reference-button:focus-visible { outline:2px solid var(--accent); }
