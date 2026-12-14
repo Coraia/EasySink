@@ -4,6 +4,7 @@ import {
   fetchProgressExcerpt,
   fetchOpeningExcerpt,
   fetchCatalog,
+  jumpToCollection,
   pdfReadingDocument,
   apiOrNotFound,
 } from "./study-api.js";
@@ -83,7 +84,7 @@ function truncateAtWord(text, maxChars = 112) {
   return `${slice.trimEnd()}…`;
 }
 
-function renderResurfaceHtml(resurface, error = null) {
+function renderResurfaceHtml(resurface, error = null, { showEmpty = false } = {}) {
   if (error) {
     return `
     <section class="now-resurface" aria-label="再次遇见">
@@ -93,7 +94,16 @@ function renderResurfaceHtml(resurface, error = null) {
       ${errorBox(error)}
     </section>`;
   }
-  if (!resurface?.enabled || !resurface?.item) return "";
+  if (!resurface?.enabled || !resurface?.item) {
+    if (!showEmpty) return "";
+    return `
+    <section class="now-resurface is-empty" aria-label="再次遇见">
+      <div class="now-resurface-head">
+        <span>再次遇见</span>
+      </div>
+      <p class="now-resurface-empty study-muted">${e(resurface?.reason || "暂没有更多可重温的收藏。")}</p>
+    </section>`;
+  }
   const item = resurface.item;
   const source = sourceTitle(item.book_title, item.title);
   const quoteText = truncateAtWord(item.quote, 112);
@@ -102,13 +112,17 @@ function renderResurfaceHtml(resurface, error = null) {
       <div class="now-resurface-head">
         <span>再次遇见</span>
         <small>${resurface.interval_days > 1 ? `每 ${e(resurface.interval_days)} 天` : "每天"}重温一条收藏</small>
-        <button class="text-button" data-resurface-next>换一条</button>
+        <button type="button" class="text-button" data-resurface-snooze="${e(item.id)}">暂不重温</button>
+        <button type="button" class="text-button" data-resurface-next>换一条</button>
         ${item.kind === "word"
           ? '<a href="#/vocabulary" class="study-muted">查看词汇</a>'
           : '<a href="#/notes" class="study-muted">查看批注</a>'}
       </div>
-      <blockquote title="${e(item.quote)}">“${e(quoteText)}”</blockquote>
-      <div class="now-resurface-source">${source ? `— ${e(source)}` : ""}</div>
+      <blockquote class="now-resurface-quote" data-resurface-jump="${e(item.id)}" role="button" tabindex="0" title="${e(item.quote)}">“${e(quoteText)}”</blockquote>
+      <div class="now-resurface-foot">
+        <button type="button" class="text-button now-resurface-jump" data-resurface-jump="${e(item.id)}">回原文 →</button>
+        <span class="now-resurface-source">${source ? `— ${e(source)}` : ""}</span>
+      </div>
     </section>`;
 }
 
@@ -350,14 +364,29 @@ export async function renderStudyNow(ctx, scope) {
     const next = items.find((x) => String(x.doc_id) === String(docId));
     if (!next || next === selectedItem) return;
     const switching = selectedItem && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const hadContent = Boolean(shell.left.querySelector(".now-excerpt-surface"));
     selectedItem = next;
     previewController?.abort();
     previewController = new AbortController();
     const signal = previewController.signal;
-    const deadline = performance.now() + 500;
-    shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>
-      <div class="now-meta-title">${e(next.title)}</div>
-      <p class="study-muted" role="status">正在打开正文…</p>`;
+    let loadingTimer = setTimeout(() => {
+      if (signal.aborted || scope.signal.aborted) return;
+      if (hadContent) {
+        shell.left.setAttribute("aria-busy", "true");
+      } else {
+        shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>
+          <div class="now-meta-title">${e(next.title)}</div>
+          <p class="study-muted" role="status">正在打开正文…</p>`;
+      }
+    }, 250);
+    const clearLoadingTimer = () => {
+      if (loadingTimer) {
+        clearTimeout(loadingTimer);
+        loadingTimer = null;
+      }
+      shell.left.removeAttribute("aria-busy");
+    };
+    signal.addEventListener("abort", clearLoadingTimer, { once: true });
     $$("[data-preview-doc]", shell.right).forEach(el => {
       const active = el.dataset.previewDoc === String(docId);
       el.classList.toggle("is-selected", active);
@@ -367,28 +396,47 @@ export async function renderStudyNow(ctx, scope) {
           { transform: "none" },
           { transform: "perspective(320px) translateY(-3px) rotateY(-20deg)", filter: "drop-shadow(2px 4px 3px #0003)" },
           { transform: "none" },
-        ], { duration: 380, easing: "ease-in-out" });
+        ], { duration: 280, easing: "ease-in-out" });
         signal.addEventListener("abort", () => lift.cancel(), { once: true });
       }
     });
     try {
       const excerpt = await loadExcerpt(next, signal);
+      clearLoadingTimer();
       if (signal.aborted || scope.signal.aborted) return;
       shell.left.innerHTML = renderExcerptHtml(next, excerpt);
-      const remaining = deadline - performance.now();
-      if (switching && remaining > 0) {
+      if (switching) {
         const fade = $(".now-excerpt-body", shell.left).animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: Math.min(180, remaining), easing: "ease-out",
+          duration: 160, easing: "ease-out",
         });
         signal.addEventListener("abort", () => fade.cancel(), { once: true });
       }
     } catch (err) {
+      clearLoadingTimer();
       if (err?.name === "AbortError" || signal.aborted || scope.signal.aborted) return;
       shell.left.innerHTML = `<div class="study-page-kicker">此刻</div>${errorBox(err)}`;
     }
   };
 
   scope.on(shell.book, "click", (ev) => {
+    const snooze = ev.target.closest("[data-resurface-snooze]");
+    if (snooze) {
+      const recordId = Number(snooze.dataset.resurfaceSnooze);
+      void busy(snooze, async () => {
+        const value = await api("/collections/resurface", {
+          method: "POST",
+          body: { action: "snooze", id: recordId },
+          signal: scope.signal,
+        });
+        if (scope.signal.aborted) return;
+        const card = snooze.closest(".now-resurface");
+        if (card) card.outerHTML = renderResurfaceHtml(value, null, { showEmpty: true });
+        if (!value?.item && value?.reason) toast(value.reason);
+      }).catch(err => {
+        if (!scope.signal.aborted) toast(err.message, { error: true });
+      });
+      return;
+    }
     const next = ev.target.closest("[data-resurface-next]");
     if (next) {
       void busy(next, async () => {
@@ -400,6 +448,16 @@ export async function renderStudyNow(ctx, scope) {
         else toast(value.reason);
       }).catch(err => {
         if (!scope.signal.aborted) toast(err.message, { error: true });
+      });
+      return;
+    }
+    const jumpResurface = ev.target.closest("[data-resurface-jump]");
+    if (jumpResurface) {
+      const recordId = jumpResurface.dataset.resurfaceJump;
+      void jumpToCollection(ctx, recordId, scope.signal).catch(err => {
+        if (!scope.signal.aborted) {
+          toast(err?.message || "原文暂不可定位，仍保留当前收藏快照。");
+        }
       });
       return;
     }
@@ -418,6 +476,16 @@ export async function renderStudyNow(ctx, scope) {
 
   scope.on(shell.book, "keydown", (ev) => {
     if (ev.key !== "Enter" && ev.key !== " ") return;
+    const jumpResurface = ev.target.closest("[data-resurface-jump]");
+    if (jumpResurface && !ev.target.closest("button,a")) {
+      ev.preventDefault();
+      void jumpToCollection(ctx, jumpResurface.dataset.resurfaceJump, scope.signal).catch(err => {
+        if (!scope.signal.aborted) {
+          toast(err?.message || "原文暂不可定位，仍保留当前收藏快照。");
+        }
+      });
+      return;
+    }
     const openEl = ev.target.closest("[data-open-doc]");
     if (openEl && !ev.target.closest("button,a")) {
       ev.preventDefault();

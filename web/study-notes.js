@@ -1,4 +1,4 @@
-import { e, api, date, toast } from "./core.js";
+import { $, e, api, date, toast } from "./core.js";
 import { sourceExcerpt } from "./source-selection.js";
 import {
   collectionSource,
@@ -137,6 +137,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
   let filter = allowedFilters.includes(initialFilter) ? initialFilter : "all";
   let selected = null;
   let sort = "recent";
+  let query = "";
   let indexPage = 0;
   let pageIndex = 0;
   const PER_SPREAD = 8;
@@ -147,7 +148,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     ariaLabel: "批注",
   });
 
-  const renderEntryHtml = (entry, num) => {
+  const renderEntryHtml = (entry, num, { showBook = false } = {}) => {
     const sourceAttr =
       entry.type === "bookmark"
         ? `data-bm="${e(entry.id)}"`
@@ -155,13 +156,19 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     const short = entry.quote.length <= 24 && entry.body;
     const typeTag =
       entry.type === "excerpt" ? "摘录划线" : entry.type === "note" ? "笔记" : "书签";
+    const within = sourceWithinBook(entry);
+    const sourceLabel = showBook
+      ? within && within !== entry.bookTitle
+        ? `${entry.bookTitle} · ${within}`
+        : entry.bookTitle
+      : within;
     return `
       <article class="notes-entry${short ? " is-short" : ""}" data-entry-type="${e(entry.type)}" data-entry-uid="${e(entry.uid)}">
         <span class="notes-entry-num">${num}.</span>
         <div class="notes-entry-quote-col">
           <div class="notes-quote-box">${entry.quote ? e(entry.quote) : '<span class="study-muted">随记</span>'}</div>
           <div class="notes-quote-source">
-            <span>${e(sourceWithinBook(entry))}</span>
+            <span>${e(sourceLabel)}</span>
             ${entry.sourceAvailable
               ? `<button type="button" class="text-button" ${sourceAttr}>回原文 →</button>`
               : "<span>原文已移除</span>"}
@@ -177,34 +184,78 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       </article>`;
   };
 
-  const renderSummary = (group) => {
+  const renderSummary = (group, { sparse = false } = {}) => {
     const latest = group.items[0];
-    return `<button class="notes-summary" type="button" data-notes-book="${e(group.key)}">
+    const counts = [];
+    const exCount = group.items.filter((x) => x.type === "excerpt").length;
+    const noteCount = group.items.filter((x) => x.type === "note").length;
+    const bmCount = group.items.filter((x) => x.type === "bookmark").length;
+    if (exCount) counts.push(`摘录 ${exCount}`);
+    if (noteCount) counts.push(`笔记 ${noteCount}`);
+    if (bmCount) counts.push(`书签 ${bmCount}`);
+    return `<button class="notes-summary${sparse ? " is-sparse" : ""}" type="button" data-notes-book="${e(group.key)}">
       <div class="notes-summary-head">
         <strong>${e(group.bookTitle)}</strong>
         <span>共 ${group.items.length} 条</span>
       </div>
       <span class="notes-summary-excerpt">${e(latest.body || latest.quote || "随记")}</span>
-      <small class="notes-summary-date">最近批注 ${e(date(latest.createdAt))}</small>
+      <small class="notes-summary-date">${sparse && counts.length ? `${e(counts.join(" · "))} · ` : ""}最近批注 ${e(date(latest.createdAt))}</small>
     </button>`;
   };
 
   const draw = () => {
+    const q = query.trim().toLowerCase();
+    const searching = Boolean(q);
     const scopeEntries = selected ? normalized.filter(entry => groupKey(entry) === selected) : normalized;
-    const filtered = filter === "all" ? scopeEntries : scopeEntries.filter(entry => entry.type === filter);
-    const groups = selected ? [] : groupByBook(filtered);
+    const queryEntries = searching
+      ? scopeEntries.filter((entry) =>
+          `${entry.quote || ""} ${entry.body || ""} ${entry.bookTitle || ""} ${entry.chapter || ""}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : scopeEntries;
+    const filtered = filter === "all" ? queryEntries : queryEntries.filter(entry => entry.type === filter);
+    const streamMode = Boolean(selected || searching);
+    const groups = streamMode ? [] : groupByBook(filtered);
     if (sort === "title") groups.sort((a, b) => a.bookTitle.localeCompare(b.bookTitle, "zh"));
     if (sort === "count") groups.sort((a, b) => b.items.length - a.items.length);
-    const rows = selected ? filtered : groups;
+    const sparseBooks = !streamMode && groups.length >= 1 && groups.length <= 3;
+    const rows = streamMode ? filtered : groups;
     const totalPages = Math.max(1, Math.ceil(rows.length / PER_SPREAD));
     pageIndex = Math.min(pageIndex, totalPages - 1);
     const pageItems = rows.slice(pageIndex * PER_SPREAD, (pageIndex + 1) * PER_SPREAD);
     const splitAt = Math.ceil(pageItems.length / 2);
     const renderPage = (entries, left, startNum) => {
-      if (!left && !entries.length) return "";
-      if (!selected) {
-        return entries.map(renderSummary).join("") ||
+      if (!left && !entries.length) {
+        if (!streamMode && pageItems.length === 1) {
+          const only = pageItems[0];
+          const previews = only.items.slice(0, 3);
+          return `<section class="notes-sparse-preview" aria-label="近期批注摘录">
+            <div class="notes-book-head">
+              <h3>近期摘录 · ${e(only.bookTitle)}</h3>
+              <button type="button" class="text-button" data-notes-open="${e(only.key)}">查看全部 ${only.items.length} 条 →</button>
+            </div>
+            ${previews
+              .map(
+                (item) => `<div class="notes-sparse-card">
+                  ${item.quote ? `<p class="notes-sparse-quote">“${e(item.quote)}”</p>` : ""}
+                  ${item.body ? `<p class="notes-sparse-body">${e(item.body)}</p>` : ""}
+                </div>`,
+              )
+              .join("")}
+          </section>`;
+        }
+        return "";
+      }
+      if (!streamMode) {
+        return entries.map((group) => renderSummary(group, { sparse: sparseBooks })).join("") ||
           '<p class="study-muted">阅读时选中原文划线、写下笔记或添加书签，会整理在这里。</p>';
+      }
+      if (searching && !selected) {
+        return `<section class="notes-book-section">
+          ${left ? `<div class="notes-book-head"><h3>检索结果${pageIndex ? '<span class="notes-book-cont">（续）</span>' : ""}</h3><span>共 ${filtered.length} 条</span></div>` : ""}
+          ${entries.map((entry, idx) => renderEntryHtml(entry, startNum + idx, { showBook: true })).join("") || '<p class="study-muted">没有找到匹配的批注。</p>'}
+        </section>`;
       }
       return `<section class="notes-book-section">
         <div class="notes-book-head">
@@ -214,31 +265,38 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
         ${entries.map((entry, idx) => renderEntryHtml(entry, startNum + idx)).join("") || '<p class="study-muted">本书暂无此类批注。</p>'}
       </section>`;
     };
+    const searchBox = `<div class="catalog-search-wrap notes-search-wrap">
+      <input type="search" class="catalog-search notes-search" id="notes-search" placeholder="检索批注…" aria-label="检索批注" value="${e(query)}">
+      <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5" fill="none" />
+        <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </div>`;
     const toolbar = selected
-      ? '<div class="notes-toolbar"><button class="text-button" data-notes-back>← 返回全部书籍</button></div>'
+      ? `<div class="notes-toolbar"><button class="text-button" data-notes-back>← 返回全部书籍</button>${searchBox}</div>`
       : `<div class="notes-toolbar"><div class="catalog-sort" role="group" aria-label="批注排序">
           ${[["recent", "最近批注"], ["title", "书名"], ["count", "数量"]].map(([key, label]) =>
             `<button class="catalog-sort-btn${key === sort ? " is-active" : ""}" data-notes-sort="${key}">${label}</button>`).join("")}
-        </div></div>`;
+        </div>${searchBox}</div>`;
 
     const filterButtons = [
-      { id: "all", label: "全部", count: scopeEntries.length, enabled: true },
+      { id: "all", label: "全部", count: queryEntries.length, enabled: true },
       {
         id: "excerpt",
         label: "摘录划线",
-        count: scopeEntries.filter((x) => x.type === "excerpt").length,
+        count: queryEntries.filter((x) => x.type === "excerpt").length,
         enabled: hasExcerpts,
       },
       {
         id: "note",
         label: "笔记",
-        count: scopeEntries.filter((x) => x.type === "note").length,
+        count: queryEntries.filter((x) => x.type === "note").length,
         enabled: hasNotes,
       },
       {
         id: "bookmark",
         label: "书签",
-        count: scopeEntries.filter((x) => x.type === "bookmark").length,
+        count: queryEntries.filter((x) => x.type === "bookmark").length,
         enabled: hasBookmarks,
       },
     ]
@@ -253,7 +311,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
       <div class="notes-left-grid">
         <aside class="notes-rail" aria-label="批注筛选">
           <div class="study-page-kicker">批注</div>
-          <div class="notes-rail-count">${selected ? "本书" : `${groups.length} 本`} · ${filtered.length} 条</div>
+          <div class="notes-rail-count">${selected ? "本书" : searching ? "全库检索" : `${groups.length} 本`} · ${filtered.length} 条</div>
           ${filterButtons}
           <div class="notes-rail-tools">
             ${hasNotes && ctx.enabled("export") ? '<a class="button" href="/api/export/notes.md" download>导出 Markdown</a>' : ""}
@@ -272,6 +330,26 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
           ${totalPages > 1 ? `<button type="button" data-notes-page="next" ${pageIndex >= totalPages - 1 ? "disabled" : ""}>下一页</button>` : ""}
         </div>
       </div>`;
+
+    const searchInput = $("#notes-search", shell.left);
+    if (searchInput) {
+      const applySearch = (value) => {
+        if (value === query) return;
+        query = value;
+        pageIndex = 0;
+        draw();
+        const restored = $("#notes-search", shell.left);
+        restored?.focus();
+        restored?.setSelectionRange(query.length, query.length);
+      };
+      searchInput.oninput = (ev) => {
+        if (ev.isComposing) return;
+        applySearch(ev.target.value);
+      };
+      searchInput.addEventListener("compositionend", (ev) => {
+        applySearch(ev.target.value);
+      });
+    }
   };
 
   draw();
@@ -280,11 +358,11 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
   scope.cleanup(() => collectionsStore?.dispose());
 
   scope.on(shell.book, "click", async (ev) => {
-    const book = ev.target.closest("[data-notes-book]");
+    const book = ev.target.closest("[data-notes-book], [data-notes-open]");
     if (book) {
       indexPage = pageIndex;
       pageIndex = 0;
-      selected = book.dataset.notesBook;
+      selected = book.dataset.notesBook || book.dataset.notesOpen;
       shell.turn(1, draw);
       return;
     }
