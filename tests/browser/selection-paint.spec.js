@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { enableAll, focus, pageCount, pageIndex, read, readerDefaults, selectParagraph, tools } from './reader-helpers.js';
 
-for (const reflow of [false, true]) for (const precise of [true, false]) {
-  test(`drag selection has one paint in ${reflow ? 'reflow' : 'plain'} layout with ${precise ? 'custom highlights' : 'word fallback'}`, async ({ page, request }) => {
+for (const reflow of [false, true]) for (const hasHighlights of [true, false]) {
+  test(`drag selection has one overlay paint in ${reflow ? 'reflow' : 'plain'} layout ${hasHighlights ? 'with' : 'without'} CSS.highlights`, async ({ page, request }) => {
     await readerDefaults(page);
     await page.setViewportSize({ width: 1000, height: 800 });
-    if (!precise) await page.addInitScript(() => Object.defineProperty(CSS, 'highlights', { value: undefined }));
+    if (!hasHighlights) await page.addInitScript(() => Object.defineProperty(CSS, 'highlights', { value: undefined }));
     await enableAll(request);
     await request.patch('/api/profile', { data: { density: 0, vocab_size: 8000 } });
     const quote = 'second sentence carries the meaning forward for a while';
@@ -15,7 +15,7 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     // UA selection paint can be opaque even when its computed background is transparent.
     await page.addStyleTag({ content: '::selection { background-color: Highlight; color: HighlightText; }' });
     if (reflow) {
-      await page.locator(`#article [data-word="${precise ? 'prominent' : 'contribution'}"]`).click();
+      await page.locator(`#article [data-word="${hasHighlights ? 'prominent' : 'contribution'}"]`).click();
       await page.locator('.annotation-pop [data-usage-action="need"]').click();
       await expect(page.locator('.annotation-pop [data-usage-action="need"]')).toBeEnabled();
       await page.getByRole('button', { name: '关闭注释', exact: true }).click();
@@ -36,26 +36,20 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     const start = await endpoint('second', false), end = await endpoint('while', true);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    if (precise) expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
+    await expect(page.locator('#article .selection-rect')).toHaveCount(0);
     await page.mouse.move(end.x, end.y, { steps: 20 });
     const nativeColor = await page.locator('#article [data-word="second"]').evaluate(node => getComputedStyle(node, '::selection').backgroundColor);
-    if (precise) {
-      expect(nativeColor).toBe('rgba(0, 0, 0, 0)');
-      await expect.poll(() => page.evaluate(() => [...(CSS.highlights.get('reader-selection') || [])].map(range => range.toString()).join(''))).toBe(quote);
-    } else {
-      expect(nativeColor).not.toBe('rgba(0, 0, 0, 0)');
-    }
+    expect(nativeColor).toBe('rgba(0, 0, 0, 0)');
+    await expect.poll(() => page.locator('#article .selection-rect').count()).toBeGreaterThan(0);
     await expect(page.locator('#reading-selection')).toBeHidden();
     await page.mouse.up();
     await expect(page.locator('#reading-selection .selection-quote')).toHaveText(`已选原文 · ${quote}`);
     expect(await page.evaluate(() => getSelection().toString())).toBe(quote);
-    if (precise) {
-      expect(await page.evaluate(() => [...CSS.highlights.get('reader-selection')].map(range => range.toString()).join(''))).toBe(quote);
-      await expect(page.locator('.reader')).toHaveClass(/precise-selection/);
-    } else {
-      await expect(page.locator('.reader')).not.toHaveClass(/precise-selection/);
-      expect(await page.locator('#article .source-unit.is-selected:visible').allTextContents()).toEqual(quote.split(' '));
-      await expect(page.locator('#article .source-unit.is-selected:visible').first()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(page.locator('.reader')).toHaveClass(/precise-selection/);
+    expect(await page.locator('#article .selection-rect').count()).toBeGreaterThan(0);
+    await expect(page.locator('#article .source-unit.is-selected:visible').first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    if (hasHighlights) {
+      expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
     }
     await expect(page.locator('[data-selection-edge="start"]')).toBeVisible();
     await expect(page.locator('[data-selection-edge="end"]')).toBeVisible();
@@ -96,14 +90,8 @@ for (const reflow of [false, true]) for (const precise of [true, false]) {
     await expect(page.locator('#reading-selection')).toBeHidden();
     await expect(page.locator('#article .is-selected')).toHaveCount(0);
     await expect(page.locator('#article')).not.toHaveClass(/has-reader-selection/);
-    if (precise) {
-      expect(await page.evaluate(() => CSS.highlights.has('reader-selection'))).toBe(false);
-      await expect.poll(() =>
-        page.evaluate(() =>
-          [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
-        ),
-      ).toBe(true);
-    }
+    await expect(page.locator('#article .selection-rects')).toHaveCount(0);
+    await expect(page.locator('#article .selection-rect')).toHaveCount(0);
   });
 }
 
@@ -122,14 +110,14 @@ test('selection survives reflow but does not come back after seeking away and ba
   await selectParagraph(page);
 
   const painted = () => page.evaluate(() =>
-    [...(CSS.highlights.get('reader-selection') || [])].map(range => range.toString()).join(''));
+    document.querySelectorAll('#article .selection-rect').length);
   const menu = page.locator('#reading-selection');
-  await expect.poll(painted).toBe(quote);
+  await expect.poll(painted).toBeGreaterThan(0);
 
   const leaf = await page.locator('#article .page-leaf').first().elementHandle();
   await page.setViewportSize({ width: 1320, height: 900 });
   await expect.poll(() => leaf.evaluate(node => node.isConnected)).toBe(false);
-  await expect.poll(painted).toBe(quote);
+  await expect.poll(painted).toBeGreaterThan(0);
   await expect(menu).toBeVisible();
 
   const start = await pageIndex(page);
@@ -140,7 +128,8 @@ test('selection survives reflow but does not come back after seeking away and ba
   await expect.poll(() => pageIndex(page)).toBe(start);
   await focus(page);
 
-  await expect.poll(() => page.evaluate(() => CSS.highlights.get('reader-selection')?.size ?? 0)).toBe(0);
+  await expect.poll(painted).toBe(0);
+  await expect(page.locator('#article .selection-rects')).toHaveCount(0);
   await expect(page.locator('#article .source-unit.is-selected')).toHaveCount(0);
   await expect(menu).toBeHidden();
   expect(await page.evaluate(() => getSelection().toString())).toBe('');
@@ -190,17 +179,11 @@ test('same-block selection change and note save trigger and clean up highlight r
   await page.mouse.move(end.x, end.y, { steps: 12 });
   await page.mouse.up();
   await expect(page.locator('#reading-selection .selection-quote')).toHaveText('已选原文 · the agapae');
-  await expect.poll(() => page.evaluate(() =>
-    [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
-  )).toBe(true);
-
-  await page.evaluate(() => { window.__opacityNudges = []; });
+  const beforeWidth = await page.locator('#article .selection-rect').first().evaluate((el) => el.getBoundingClientRect().width);
   await page.locator('[data-selection-edge="end"]').press('ArrowLeft');
   await expect(page.locator('#reading-selection .selection-quote')).toHaveText('已选原文 · the agapa');
-  await expect.poll(() => page.evaluate(() => ({
-    nudges: window.__opacityNudges.length > 0,
-    clean: [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
-  }))).toEqual({ nudges: true, clean: true });
+  const afterWidth = await page.locator('#article .selection-rect').first().evaluate((el) => el.getBoundingClientRect().width);
+  expect(afterWidth).toBeLessThan(beforeWidth);
 
   // Clear selection, re-select "agapae", write and save a note, then clear selection.
   await page.locator('[data-selection-clear]').click();
@@ -236,18 +219,78 @@ test('same-block selection change and note save trigger and clean up highlight r
   await expect(page.locator('.note-lines .note-line')).toHaveCount(1);
 
   await page.locator('#note-done').click();
-  await page.evaluate(() => { window.__opacityNudges = []; });
   await page.locator('[data-selection-clear]').click();
   await expect(page.locator('#reading-selection')).toBeHidden();
   await expect.poll(() => page.evaluate(() => ({
     hasSelection: CSS.highlights.has('reader-selection'),
+    selectionRects: document.querySelectorAll('#article .selection-rect').length,
     selectedUnits: document.querySelectorAll('#article .source-unit.is-selected').length,
-    nudges: window.__opacityNudges.length > 0,
     clean: [...document.querySelectorAll('#article [data-block]')].every((el) => el.style.opacity === ''),
   }))).toEqual({
     hasSelection: false,
+    selectionRects: 0,
     selectedUnits: 0,
-    nudges: true,
     clean: true,
   });
+});
+
+test('multi-line selection across plain and annotated words keeps uniform rect height and skips gloss (#171)', async ({ page, request }) => {
+  await readerDefaults(page);
+  await page.setViewportSize({ width: 960, height: 800 });
+  await enableAll(request);
+  await request.patch('/api/profile', { data: { density: 10, vocab_size: 2000 } });
+  const text =
+    'Shifted several hundred meters since the previous expedition with silver ripples across the valley. The instruments were checked again at triangulation before nightfall.';
+  const doc = await (await request.post('/api/documents', { data: { title: 'Uniform height #171', text } })).json();
+  await read(page, doc.id);
+
+  const wordBox = async (word) => {
+    const loc = page.locator(`#article [data-word="${word}"]`).first();
+    await expect(loc).toBeVisible();
+    return loc.boundingBox();
+  };
+  await expect(page.locator('#article .annotation[data-kind="word"]').first()).toBeVisible();
+
+  const startBox = await wordBox('previous');
+  const endBox = await wordBox('checked');
+  await page.mouse.move(startBox.x + 2, startBox.y + startBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(endBox.x + endBox.width - 2, endBox.y + endBox.height / 2, { steps: 16 });
+  await page.mouse.up();
+  await expect(page.locator('#reading-selection')).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const rects = [...document.querySelectorAll('#article .selection-rect')].map((node) => {
+      const box = node.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height };
+    });
+    const glosses = [...document.querySelectorAll('#article .annotation[data-kind="word"] .gloss')].map((node) => {
+      const box = node.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+    });
+    const glossOverlap = glosses.some((gloss) =>
+      rects.some(
+        (rect) =>
+          Math.min(rect.right, gloss.right) - Math.max(rect.left, gloss.left) > 4 &&
+          Math.min(rect.bottom, gloss.bottom) - Math.max(rect.top, gloss.top) > 4,
+      ),
+    );
+    const heights = rects.map((rect) => rect.height);
+    const distinctLines = new Set(rects.map((rect) => Math.round(rect.top / 8))).size;
+    return {
+      count: rects.length,
+      distinctLines,
+      minHeight: Math.min(...heights),
+      maxHeight: Math.max(...heights),
+      glossOverlap,
+    };
+  });
+  expect(metrics.count).toBeGreaterThan(1);
+  expect(metrics.distinctLines).toBeGreaterThanOrEqual(2);
+  expect(metrics.maxHeight - metrics.minHeight).toBeLessThanOrEqual(1);
+  expect(metrics.glossOverlap).toBe(false);
+
+  await page.locator('[data-selection-clear]').click();
+  await expect(page.locator('#reading-selection')).toBeHidden();
+  await expect(page.locator('#article .selection-rect')).toHaveCount(0);
 });

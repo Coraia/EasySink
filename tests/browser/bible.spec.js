@@ -348,7 +348,7 @@ test("Bible citations use a thin solid underline without selection fill", async 
           thickness: citation.textDecorationThickness,
           offset: citation.textUnderlineOffset,
           fill: citation.backgroundColor,
-          selectionFill: style("::highlight(reader-selection)").backgroundColor,
+          selectionFill: style(".selection-rect").backgroundColor,
         };
       });
       expect(styles).toEqual({
@@ -420,10 +420,19 @@ test("citation hover differs from text selection in every theme and clears on le
             );
             return { color, backgroundColor };
           };
+          const probe = document.createElement("i");
+          probe.className = "selection-rect";
+          document.body.append(probe);
+          const selectionStyle = getComputedStyle(probe);
+          const selection = {
+            color: selectionStyle.color,
+            backgroundColor: selectionStyle.backgroundColor,
+          };
+          probe.remove();
           return {
             rest: paint("bible-reference"),
             hover: paint("bible-reference-hover"),
-            selection: paint("reader-selection"),
+            selection,
           };
         }, theme);
         expect(styles.rest.backgroundColor).toBe("rgba(0, 0, 0, 0)");

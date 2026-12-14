@@ -90,15 +90,21 @@ test("double-page same-spread drag skips intermediate footnote and supports stan
   await expect(menu).toBeVisible();
   const quoteText = await page.evaluate(() => {
     const readerQuote = document.querySelector("#reading-selection .selection-quote")?.textContent || "";
-    const painted = [...(CSS.highlights.get("reader-selection") || [])].map((r) => r.toString()).join("");
-    return { readerQuote, painted };
+    const rects = [...document.querySelectorAll("#article .selection-rect")].map((node) => node.getBoundingClientRect());
+    const nonBody = [...document.querySelectorAll("#article .pdf-page-furniture, #article .footnote")].map((node) => node.getBoundingClientRect());
+    const hitsNonBody = nonBody.some((other) =>
+      rects.some(
+        (rect) =>
+          Math.min(rect.right, other.right) - Math.max(rect.left, other.left) > 2 &&
+          Math.min(rect.bottom, other.bottom) - Math.max(rect.top, other.top) > 2,
+      ),
+    );
+    return { readerQuote, rectCount: rects.length, hitsNonBody };
   });
   expect(quoteText.readerQuote).toContain("continues");
   expect(quoteText.readerQuote).not.toContain("Inst. Bk. II");
-  expect(quoteText.painted).toContain("continues");
-  expect(quoteText.painted).toContain("precision");
-  expect(quoteText.painted).not.toContain("Inst. Bk. II");
-  expect(quoteText.painted).not.toContain(fn1.text);
+  expect(quoteText.rectCount).toBeGreaterThan(0);
+  expect(quoteText.hitsNonBody).toBe(false);
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.evaluate(() => navigator.clipboard.writeText(""));
