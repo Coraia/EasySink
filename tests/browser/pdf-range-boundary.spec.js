@@ -164,3 +164,65 @@ test("stale load-time neighbors refresh at the boundary and the turn continues",
     turns.some((turn) => turn.to === second.doc_id && turn.completed),
   ).toBe(true);
 });
+
+test("physical book edges report book start/end, never the preparation-gap hint", async ({
+  page,
+  request,
+}) => {
+  await readerDefaults(page);
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await request.patch("/api/profile", { data: { density: 0 } });
+  const book = await importPDF(request, "range-edge", 9);
+  const [first, second] = book.pdf.ranges;
+
+  // Forward past the final range's last page: the book edge, not a gap.
+  await read(page, second.doc_id);
+  for (let guard = 0; guard < 40; guard++) {
+    await expect(page.locator(".reader")).toHaveAttribute(
+      "data-pagination-ready",
+      "true",
+    );
+    const index = Number(
+      await page.locator(".reader").getAttribute("data-page-index"),
+    );
+    const count = Number(
+      await page.locator(".reader").getAttribute("data-page-count"),
+    );
+    if (index + 1 >= count) break;
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() =>
+        page.locator(".reader").getAttribute("data-page-index").then(Number),
+      )
+      .toBeGreaterThan(index);
+  }
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#toast")).toContainText("已到全书末尾");
+  await expect(page.locator("#toast")).not.toContainText("尚未准备");
+
+  // Backward past the first range's first page: same book-edge contract.
+  // Reopening restores the saved position, so walk back to page one first.
+  await read(page, first.doc_id);
+  for (let guard = 0; guard < 40; guard++) {
+    await expect(page.locator(".reader")).toHaveAttribute(
+      "data-pagination-ready",
+      "true",
+    );
+    const index = Number(
+      await page.locator(".reader").getAttribute("data-page-index"),
+    );
+    if (index === 0) break;
+    await page.keyboard.press("ArrowLeft");
+    await expect
+      .poll(() =>
+        page.locator(".reader").getAttribute("data-page-index").then(Number),
+      )
+      .toBeLessThan(index);
+  }
+  expect(
+    Number(await page.locator(".reader").getAttribute("data-page-index")),
+  ).toBe(0);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#toast")).toContainText("已到全书开头");
+  await expect(page.locator("#toast")).not.toContainText("尚未准备");
+});
