@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from wise_reader.content import Anchor, save_anchor, with_anchor
+from wise_reader import external_import
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 from wise_reader.store import Store
 from wise_reader.note_sources import migrate as migrate_sources
@@ -65,8 +66,10 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
         )
         params = ()
         if book_id is not None:
-            sql += " WHERE EXISTS (SELECT 1 FROM wr_chapter b WHERE b.doc_id=n.doc_id AND b.book_id=?)"
-            params = (book_id,)
+            book_ids = [book_id, *external_import.shadow_book_ids(ctx.store, book_id)]
+            placeholders = ",".join("?" for _ in book_ids)
+            sql += f" WHERE EXISTS (SELECT 1 FROM wr_chapter b WHERE b.doc_id=n.doc_id AND b.book_id IN ({placeholders}))"
+            params = tuple(book_ids)
         elif doc_id is not None:
             sql += " WHERE n.doc_id = ?"
             params = (doc_id,)
@@ -77,7 +80,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
             for note in notes:
                 if anchor := pdf.note_anchor(note["doc_id"], note["anchor"]):
                     note.update(anchor=anchor, quote=anchor["quote"])
-        return notes
+        return external_import.remap_book_refs(ctx.store, notes)
 
     @router.post("/api/notes")
     def add_note(body: NoteIn):

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from wise_reader.content import Anchor, save_anchor, with_anchor
+from wise_reader import external_import
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 from wise_reader.store import Store
 
@@ -54,7 +55,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
             + " ORDER BY b.id DESC",
             (doc_id,) if doc_id is not None else (),
         )
-        return [with_anchor(ctx.store, "bookmark", r) for r in rows]
+        return external_import.remap_book_refs(ctx.store, [with_anchor(ctx.store, "bookmark", r) for r in rows])
 
     def matching(body):
         if not body.anchor or not body.anchor.block_id:

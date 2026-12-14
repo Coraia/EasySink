@@ -4397,6 +4397,16 @@ dialog.ai-reading-dialog[open] {
   text-underline-offset: 3px;
 }
 .bible-version { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.external-panel { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.external-bind-controls { gap: 10px; align-items: center; }
+.external-digest-links { margin-top: 6px; }
+.external-highlights-details { margin-top: 8px; }
+.external-highlights-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.external-highlight-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.external-highlight-quote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--accent); font-family: var(--reading-font); }
+.external-highlight-note { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.external-status-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.external-status-badge.is-matched { color: var(--accent); border-color: var(--accent); }
 .annotation-pop[data-annotation-source="bible"] { display:flex; flex-direction:column; overflow:hidden; }
 .annotation-pop[data-annotation-source="bible"] > :not(.bible-verses) { flex:none; }
 .bible-verses { min-height:0; max-height:14rem; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin-top:8px; padding-right:8px; }

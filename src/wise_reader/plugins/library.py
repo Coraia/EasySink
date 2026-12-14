@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from wise_reader.content import add_book, add_chapter
 from wise_reader.content import migrate as migrate
+from wise_reader import external_import
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 from wise_reader.reading_state import compute_reading_states
 
@@ -52,7 +53,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
                 **states.for_book(b["id"]).as_dict(),
             }
             out.append(pdf.decorate_book(payload) if pdf is not None else payload)
-        return out
+        return external_import.decorate_books(ctx.store, out)
 
     @router.get("/api/library/books/{book_id}")
     def get_book(book_id: int):
@@ -67,7 +68,8 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
         )
         payload = {**b, "chapters": ch}
         pdf = getattr(app.state, "pdf", None)
-        return pdf.decorate_book(payload) if pdf is not None else payload
+        decorated = pdf.decorate_book(payload) if pdf is not None else payload
+        return external_import.decorate_single_book(ctx.store, decorated)
 
     @router.post("/api/library/books")
     def create_book(body: BookIn):
@@ -114,6 +116,7 @@ def register(app: FastAPI, ctx: PluginContext) -> None:
                         ctx.store.delete_document(row["doc_id"])
                 ctx.store.execute("DELETE FROM wr_chapter WHERE book_id = ?", (book_id,))
                 ctx.store.execute("DELETE FROM wr_book WHERE id = ?", (book_id,))
+                external_import.cleanup_deleted_book(ctx.store, book_id)
             return {"ok": True}
 
         return await run_in_threadpool(remove_old_book)
