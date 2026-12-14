@@ -983,19 +983,6 @@ body:has(.study-stage) {
   box-shadow: inset 0 0 0 2px transparent, inset 0 0 0 3px rgba(255, 255, 255, 0.14);
 }
 
-.mini-cover[data-cover-template="band"]::before {
-  content: "";
-  position: absolute;
-  left: 9px;
-  right: 5px;
-  top: 12%;
-  height: 44%;
-  background: rgba(255, 255, 255, 0.09);
-  border-top: 1px solid rgba(255, 255, 255, 0.22);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
-  pointer-events: none;
-}
-
 .mini-cover[data-cover-template="ruled"] .mini-cover-frame {
   border-left: 0;
   border-right: 0;
@@ -1011,14 +998,20 @@ body:has(.study-stage) {
   align-items: center;
   gap: 3px;
   width: 100%;
+  max-height: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .mini-cover-title {
   font-family: var(--study-serif);
   font-size: clamp(8.5px, 0.72vw, 11px);
   line-height: 1.15;
+  width: 100%;
+  max-width: 100%;
+  max-height: calc(1.15em * 3);
   text-wrap: balance;
+  word-break: break-word;
   overflow-wrap: anywhere;
   overflow: hidden;
   display: -webkit-box;
@@ -1036,11 +1029,13 @@ body:has(.study-stage) {
 .mini-cover[data-title-size="long"] .mini-cover-title {
   font-size: clamp(7.5px, 0.62vw, 9.5px);
   line-height: 1.1;
+  max-height: calc(1.1em * 3);
 }
 
 .mini-cover-rule {
   width: 46%;
   height: 1px;
+  flex: 0 0 auto;
   background: rgba(255, 255, 255, 0.3);
   margin-top: 1px;
 }
@@ -1049,6 +1044,7 @@ body:has(.study-stage) {
   font: small-caps 7.5px/1.1 var(--study-serif);
   color: inherit;
   opacity: 0.88;
+  flex: 0 0 auto;
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
@@ -1058,16 +1054,10 @@ body:has(.study-stage) {
 .mini-cover-ornament {
   width: 4px;
   height: 4px;
+  flex: 0 0 auto;
   border: 1px solid rgba(255, 255, 255, 0.35);
   transform: rotate(45deg);
   margin-top: 1px;
-}
-
-.mini-cover[data-cover-template="emblem"] .mini-cover-ornament {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  transform: none;
 }
 
 .now-row-info {
@@ -1193,7 +1183,36 @@ body:has(.study-stage) {
   color: var(--book-ink);
 }
 
+.now-resurface-quote {
+  cursor: pointer;
+}
+
+.now-resurface-quote:hover {
+  color: var(--book-accent);
+}
+
+.now-resurface-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 1.35em;
+}
+
+.now-resurface-jump {
+  flex: 0 0 auto;
+  font-family: var(--study-serif);
+  font-size: clamp(11.5px, 0.9vw, 13px);
+  color: var(--book-muted);
+}
+
+.now-resurface-jump:hover {
+  color: var(--book-accent);
+}
+
 .now-resurface-source {
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 1.35em;
   overflow: hidden;
   white-space: nowrap;
@@ -1203,6 +1222,12 @@ body:has(.study-stage) {
   font-style: italic;
   font-size: clamp(12px, min(0.96vw, 1.55vh), 14px);
   color: var(--book-muted);
+}
+
+.now-resurface-empty {
+  margin: auto 0;
+  font-family: var(--study-serif);
+  font-size: var(--fs-small);
 }
 
 /* Empty Study Frontispiece (0 books): plain pages, no card on the paper. */
@@ -1782,10 +1807,20 @@ body:has(.study-stage) {
 .notes-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   min-height: 36px;
   padding-bottom: 10px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--book-rule);
+}
+
+.notes-search-wrap {
+  margin-left: auto;
+}
+
+.notes-search {
+  width: clamp(120px, 12vw, 176px);
 }
 
 .notes-summary {
@@ -2589,4 +2624,51 @@ body:has(.study-stage) {
   .es-inactive-tab-group {
     transition: none;
   }
+}
+.notes-summary.is-sparse {
+  padding: 16px 14px;
+  gap: 8px;
+}
+
+.notes-summary.is-sparse .notes-summary-excerpt {
+  -webkit-line-clamp: 2;
+}
+
+.notes-sparse-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notes-sparse-card {
+  padding: 10px 12px;
+  border-left: 2px solid var(--book-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notes-sparse-quote {
+  margin: 0;
+  font-family: var(--reading-font);
+  font-style: italic;
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  color: var(--book-ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.notes-sparse-body {
+  margin: 0;
+  font-family: var(--study-serif);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  color: var(--book-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }

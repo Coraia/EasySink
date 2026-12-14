@@ -77,7 +77,7 @@ test("switching covers interrupts feedback and respects reduced motion", async (
     els[2].click();
     return [a.playState, a.effect.getTiming().duration];
   });
-  expect(duration).toEqual(["idle", 380]);
+  expect(duration).toEqual(["idle", 280]);
   await expect(page.locator(".now-excerpt-body")).toContainText("/3/progress");
   await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -548,7 +548,7 @@ test("layered thumb tabs, hardcover cover templates, and A2/A3/A4 prototype geom
   expect(shellCheck.inactiveZ).toBeLessThan(shellCheck.pageZ);
   expect(shellCheck.activeFontSize).toBeLessThanOrEqual(14);
   expect(shellCheck.tabGap).toBeGreaterThanOrEqual(10);
-  expect(["framed", "band", "ruled", "emblem"]).toContain(shellCheck.coverTemplate);
+  expect(["framed", "ruled"]).toContain(shellCheck.coverTemplate);
   expect(shellCheck.hasFrame).toBe(true);
   expect(shellCheck.hasSpine).toBe(true);
 
@@ -704,4 +704,189 @@ test("responsive SVG book shell survives animated tab turns, centers the book, t
   // Widening back above 960px restores the SVG shell via ResizeObserver.
   await page.setViewportSize({ width: 1200, height: 800 });
   await expect(page.locator('.study-shell-svg.is-active-page path[data-unified-tab="none"]')).toHaveCount(1);
+});
+test("A1 covers stay bounded, preview switching avoids flicker, resurface snoozes & jumps, and A3 searches across books (#212)", async ({
+  page,
+}) => {
+  const longTitle = "An Exhaustive Investigation Into Nineteenth-Century Maritime Cartography and Celestial Navigation";
+  const cjkTitle = "现代西方哲学史讲演录与经典文献选读";
+  const pdfTitle = "arxiv-2609.04218v2_attention_is_still_all_you_need.pdf";
+  await page.route("**/api/progress/reading-now*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { item_type: "document", doc_id: 101, title: longTitle, author: "E. Cartographer", progress_percent: 25 },
+          { item_type: "document", doc_id: 102, title: cjkTitle, author: "", progress_percent: 40 },
+          { item_type: "document", doc_id: 103, title: pdfTitle, author: "", progress_percent: 12 },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/documents/*/progress*", (route) =>
+    route.fulfill({
+      json: {
+        excerpt_blocks: [{ id: "p1", text: `Excerpt content for ${route.request().url().split("/documents/")[1].split("/")[0]}.` }],
+      },
+    }),
+  );
+  await page.route("**/api/documents/101?compact=true*", (route) =>
+    route.fulfill({ json: { id: 101, title: longTitle, blocks: [{ id: "p1", text: "Excerpt for 101." }] } }),
+  );
+  await page.route("**/api/documents/102?compact=true*", (route) =>
+    route.fulfill({ json: { id: 102, title: cjkTitle, blocks: [{ id: "p1", text: "Excerpt for 102." }] } }),
+  );
+  await page.route("**/api/documents/103?compact=true*", (route) =>
+    route.fulfill({ json: { id: 103, title: pdfTitle, blocks: [{ id: "p1", text: "Excerpt for 103." }] } }),
+  );
+  const snoozeCalls = [];
+  await page.route("**/api/collections/resurface", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      snoozeCalls.push(body);
+      return route.fulfill({
+        json: {
+          enabled: true,
+          interval_days: 3,
+          item: null,
+          reason: "30 天内暂不重温此条收藏。",
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        enabled: true,
+        interval_days: 3,
+        item: {
+          id: 77,
+          kind: "excerpt",
+          quote: "Quiet clarity comes from careful reading.",
+          book_title: "Study Essays",
+          title: "Ch 2",
+        },
+      },
+    });
+  });
+  await page.route("**/api/collections/77/source", (route) =>
+    route.fulfill({
+      json: { available: false, doc_id: null, reason: "原文已移走，仍保留此条收藏快照。" },
+    }),
+  );
+
+  await page.goto("/#/");
+  await expect(page.locator(".now-excerpt-surface")).toBeVisible();
+
+  const coverChecks = await page.evaluate(() =>
+    [...document.querySelectorAll(".mini-cover")].map((cover) => {
+      const box = cover.getBoundingClientRect();
+      const title = cover.querySelector(".mini-cover-title");
+      const author = cover.querySelector(".mini-cover-author");
+      const tBox = title?.getBoundingClientRect();
+      const aBox = author?.getBoundingClientRect();
+      return {
+        template: cover.dataset.coverTemplate,
+        text: title?.textContent || "",
+        titleInside: tBox
+          ? tBox.left >= box.left - 0.5 &&
+            tBox.right <= box.right + 0.5 &&
+            tBox.top >= box.top - 0.5 &&
+            tBox.bottom <= box.bottom + 0.5
+          : true,
+        authorInside: aBox
+          ? aBox.left >= box.left - 0.5 &&
+            aBox.right <= box.right + 0.5 &&
+            aBox.bottom <= box.bottom + 0.5
+          : true,
+      };
+    }),
+  );
+  expect(coverChecks).toHaveLength(3);
+  for (const check of coverChecks) {
+    expect(["framed", "ruled"]).toContain(check.template);
+    expect(check.titleInside).toBe(true);
+    expect(check.authorInside).toBe(true);
+  }
+  expect(coverChecks[2].text).not.toContain(".pdf");
+  expect(coverChecks[2].text).not.toContain("_");
+
+  await page.evaluate(() => {
+    window.__sawLoadingFlash = false;
+    const left = document.querySelector(".study-page-left");
+    const observer = new MutationObserver(() => {
+      if (left.textContent.includes("正在打开正文")) window.__sawLoadingFlash = true;
+    });
+    observer.observe(left, { childList: true, subtree: true, characterData: true });
+    window.__loadingObserver = observer;
+  });
+  await page.locator('[data-preview-doc="102"]').click();
+  await expect(page.locator(".now-meta-title")).toContainText(cjkTitle);
+  const sawFlash = await page.evaluate(() => {
+    window.__loadingObserver?.disconnect();
+    return window.__sawLoadingFlash;
+  });
+  expect(sawFlash).toBe(false);
+  await page.waitForTimeout(350);
+  const running = await page.evaluate(() =>
+    document.getAnimations().filter((a) => a.playState === "running").length,
+  );
+  expect(running).toBe(0);
+
+  const resurface = page.locator(".now-resurface");
+  const beforeHeight = await resurface.evaluate((el) => el.getBoundingClientRect().height);
+  await page.locator('[data-resurface-jump="77"]').first().click();
+  await expect(page.locator("#toast")).toContainText("原文已移走");
+  await expect(resurface.locator("blockquote")).toContainText("Quiet clarity");
+  await page.locator('[data-resurface-snooze="77"]').click();
+  await expect(resurface).toContainText("30 天内暂不重温");
+  expect(snoozeCalls).toEqual([{ action: "snooze", id: 77 }]);
+  const afterHeight = await resurface.evaluate((el) => el.getBoundingClientRect().height);
+  expect(Math.abs(afterHeight - beforeHeight)).toBeLessThanOrEqual(1);
+
+  await page.route("**/api/bookmarks", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/collections?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 501,
+            doc_id: 101,
+            book_id: 1,
+            book_title: "Maritime Atlas",
+            title: "Ch 1",
+            quote: "Lanterns guided the harbor boats.",
+            my_meaning: "",
+            created_at: "2026-06-01T00:00:00Z",
+          },
+        ],
+        total: 1,
+      },
+    }),
+  );
+  await page.route("**/api/notes", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 601,
+          doc_id: 102,
+          book_id: 2,
+          book_title: "Philosophy Notes",
+          title: "Lecture 3",
+          quote: "Reason illuminates the harbor.",
+          body: "关于理性的比喻",
+          created_at: "2026-06-02T00:00:00Z",
+        },
+      ],
+    }),
+  );
+  await page.goto("/#/notes");
+  await expect(page.locator(".notes-summary")).toHaveCount(2);
+  await page.locator("#notes-search").fill("harbor");
+  await expect(page.locator(".notes-entry")).toHaveCount(2);
+  await expect(page.locator(".study-book")).toContainText("Maritime Atlas");
+  await expect(page.locator(".study-book")).toContainText("Philosophy Notes");
+  await page.locator('[data-notes-filter="note"]').click();
+  await expect(page.locator(".notes-entry")).toHaveCount(1);
+  await expect(page.locator(".notes-entry")).toContainText("关于理性的比喻");
+  await page.locator("#notes-search").fill("");
+  await expect(page.locator(".notes-entry")).toHaveCount(0);
+  await expect(page.locator(".notes-summary")).toHaveCount(1);
 });

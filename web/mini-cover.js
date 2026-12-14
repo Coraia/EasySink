@@ -26,7 +26,7 @@ function hashTitle(text) {
   return h >>> 0;
 }
 
-const COVER_TEMPLATES = ["framed", "band", "ruled", "emblem"];
+const COVER_TEMPLATES = ["framed", "ruled"];
 
 export function bookStyle(item) {
   const key = item?.title || String(item?.book_id ?? item?.doc_id ?? item?.id ?? "");
@@ -37,22 +37,44 @@ export function bookStyle(item) {
   };
 }
 
+function cleanCoverTitle(rawTitle) {
+  let title = String(rawTitle || "").trim();
+  if (!title) return "";
+  title = title.replace(/\.(?:pdf|epub|txt|md)$/i, "").trim();
+  const arxivLead = title.match(/^arxiv[-_.\s]*(\d{4}\.\d+(?:v\d+)?)(?:[-_.\s]+(.*))?$/i);
+  if (arxivLead) {
+    const rest = (arxivLead[2] || "").trim();
+    title = rest ? rest : `arXiv ${arxivLead[1]}`;
+  }
+  if (title.includes("_")) {
+    title = title.replace(/_+/g, " ");
+  } else if (!/\s/.test(title) && (title.match(/-/g) || []).length >= 2) {
+    title = title.replace(/-+/g, " ");
+  }
+  return title.replace(/\s+/g, " ").trim();
+}
+
+function visualLength(text) {
+  let length = 0;
+  for (const ch of String(text || "")) {
+    length += /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.8 : 1;
+  }
+  return length;
+}
+
 function splitCoverTitle(rawTitle, explicitAuthor) {
-  const title = String(rawTitle || "").trim();
+  const title = cleanCoverTitle(rawTitle);
   const author = String(explicitAuthor || "").trim();
-  if (author || title.length <= 24) {
+  if (author || visualLength(title) <= 22) {
     return { mainTitle: title, sub: author };
   }
   const byMatch = title.match(/^(.{6,36}?)\s+by\s+(.{2,32})$/i);
   if (byMatch) {
     return { mainTitle: byMatch[1].trim(), sub: byMatch[2].trim() };
   }
-  const colonIdx = title.indexOf(":");
-  if (colonIdx > 4 && colonIdx < title.length - 4) {
-    return {
-      mainTitle: title.slice(0, colonIdx).trim(),
-      sub: title.slice(colonIdx + 1).trim(),
-    };
+  const sepMatch = title.match(/^(.{4,36}?)(?:\s*[:：]\s*|\s+[—–-]\s+)(.{2,})$/);
+  if (sepMatch) {
+    return { mainTitle: sepMatch[1].trim(), sub: sepMatch[2].trim() };
   }
   return { mainTitle: title, sub: "" };
 }
@@ -60,8 +82,8 @@ function splitCoverTitle(rawTitle, explicitAuthor) {
 export function renderMiniCover(item) {
   const style = bookStyle(item);
   const { mainTitle, sub } = splitCoverTitle(item?.title, item?.author);
-  const size =
-    mainTitle.length <= 8 ? "short" : mainTitle.length <= 24 ? "medium" : "long";
+  const vis = visualLength(mainTitle);
+  const size = vis <= 9 ? "short" : vis <= 20 ? "medium" : "long";
   return `<div class="mini-cover" data-cover-template="${style.template}" data-title-size="${size}" style="--cloth-bg:${style.bg};--cloth-ink:${style.ink}" aria-hidden="true">
     <span class="mini-cover-spine"></span>
     <span class="mini-cover-frame"></span>
