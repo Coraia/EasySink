@@ -3,7 +3,16 @@ import { fetchCatalog, pdfReadingDocument } from "./study-api.js";
 import { mountStudyBook, renderEmptyShelfSpread } from "./study-book-shell.js";
 import { watchPDFImport } from "./plugins/pdf-import-progress.js";
 
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+const ALPHABET = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "#"];
+
+function titleIndexBucket(title) {
+  const trimmed = String(title || "").trim();
+  if (!trimmed) return "#";
+  const stripped = trimmed.replace(/^(?:the|an|a)\s+/i, "").trim();
+  const effective = stripped || trimmed;
+  const first = effective.charAt(0).toUpperCase();
+  return /^[A-Z]$/.test(first) ? first : "#";
+}
 
 function itemHref(ctx, item) {
   if (item.item_type === "book") {
@@ -116,17 +125,14 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
     ariaLabel: "书架",
   });
 
-  const buildParts = () => {
+  const buildParts = ({ includeLetter = true } = {}) => {
     const q = query.trim().toLowerCase();
     const matches = (item) => {
       if (q) {
         const hay = `${item.title || ""} ${item.author || ""} ${(item.chapters || []).map((c) => c.title).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (letter) {
-        const first = String(item.title || "").trim().charAt(0).toUpperCase();
-        if (first !== letter) return false;
-      }
+      if (includeLetter && letter && titleIndexBucket(item.title) !== letter) return false;
       return true;
     };
 
@@ -179,36 +185,74 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
 
     const cols = columnsPerSpread();
     const rows = rowsPerColumn();
-    const capacity = rows * Math.max(1, cols / 2);
-    const parts = buildParts();
+    const slotBudget = rows + 1;
+    const colsPerPage = cols >= 4 ? 2 : 1;
+    const colsPerSpread = cols >= 2 ? colsPerPage * 2 : 1;
+    const baseParts = buildParts({ includeLetter: false });
+    const availableBuckets = new Set();
+    for (const part of baseParts) {
+      for (const item of part.entries) availableBuckets.add(titleIndexBucket(item.title));
+    }
+    const parts = letter ? buildParts({ includeLetter: true }) : baseParts;
     const missingAuthors = sortMode === "author" &&
       parts.some(part => part.entries.some(item => !item.author?.trim()));
-    const spreads = [];
-    const [reading, unread, finished] = parts;
-    if (filter === "all") {
-      for (let i = 0; i < Math.max(reading.entries.length, unread.entries.length); i += capacity) {
-        spreads.push([[reading, i], [unread, i]]);
+    const activeParts = (filter === "all" ? parts.slice(0, 3) : parts.filter(part => part.key === filter))
+      .filter(part => part.entries.length > 0);
+    const allColumns = [];
+    let currentCol = [];
+    let usedSlots = 0;
+    const flushColumn = () => {
+      if (currentCol.length) {
+        allColumns.push(currentCol);
+        currentCol = [];
+        usedSlots = 0;
+      }
+    };
+    for (const part of activeParts) {
+      let offset = 0;
+      while (offset < part.entries.length) {
+        if (currentCol.length && slotBudget - usedSlots < 2) flushColumn();
+        const remaining = slotBudget - usedSlots;
+        const take = Math.max(1, Math.min(part.entries.length - offset, remaining - 1));
+        currentCol.push({
+          part,
+          continued: offset > 0,
+          start: offset,
+          entries: part.entries.slice(offset, offset + take),
+        });
+        usedSlots += 1 + take;
+        offset += take;
+        if (usedSlots >= slotBudget) flushColumn();
       }
     }
-    const separate = filter === "all" ? finished : parts.find(part => part.key === filter);
-    for (let i = 0; i < separate.entries.length; i += capacity * 2) {
-      spreads.push([[separate, i], [separate, i + capacity]]);
+    flushColumn();
+    const spreads = [];
+    for (let i = 0; i < allColumns.length; i += colsPerSpread) {
+      const slice = allColumns.slice(i, i + colsPerSpread);
+      spreads.push(
+        colsPerSpread === 1
+          ? [slice, []]
+          : [slice.slice(0, colsPerPage), slice.slice(colsPerPage)],
+      );
     }
     const totalPages = Math.max(1, spreads.length);
     pageIndex = Math.min(pageIndex, totalPages - 1);
     const renderPage = (side) => {
       if (!spreads.length) return side ? "" :
-        `<p class="study-muted">${query || letter ? "没有找到匹配的书目。" : "这里还没有书目。"}</p>`;
-      const [part, start] = spreads[pageIndex][side];
-      const entries = part.entries.slice(start, start + capacity);
-      if (!entries.length && start > 0) return "";
-      const columns = [];
-      for (let i = 0; i < entries.length; i += rows) {
-        const column = entries.slice(i, i + rows).map((item, j) => renderEntry(item, start + i + j + 1));
-        columns.push(`<div class="catalog-col">${column.join("")}</div>`);
-      }
-      return `<div class="catalog-part-head" data-catalog-part="${part.key}">${part.title}${start ? "（续）" : ""}</div>
-        <div class="catalog-cols" data-catalog-cols="${cols}">${columns.join("") || '<p class="study-muted">暂无书目</p>'}</div>`;
+        `<p class="study-muted">${query || letter ? "没有找到匹配的书籍。" : "这里还没有书籍。"}</p>`;
+      const pageCols = spreads[pageIndex][side];
+      if (!pageCols.length) return "";
+      const columnsHtml = pageCols.map((segments) => {
+        const body = segments
+          .map((seg, segIdx) => {
+            const head = `<div class="catalog-part-head${segIdx > 0 ? " is-inline-part" : ""}" data-catalog-part="${seg.part.key}">${seg.part.title}${seg.continued ? "（续）" : ""}</div>`;
+            const list = seg.entries.map((item, idx) => renderEntry(item, seg.start + idx + 1)).join("");
+            return `<section class="catalog-part-group">${head}${list}</section>`;
+          })
+          .join("");
+        return `<div class="catalog-col">${body}</div>`;
+      });
+      return `<div class="catalog-cols" data-catalog-cols="${cols}">${columnsHtml.join("")}</div>`;
     };
 
     shell.left.innerHTML = `
@@ -228,7 +272,11 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       </div>
       <div class="catalog-body-left">
         <nav class="catalog-az" aria-label="字母索引">
-          ${ALPHABET.map((ch) => `<button type="button" class="${letter === ch ? "is-active" : ""}" data-az="${ch}">${ch}</button>`).join("")}
+          ${ALPHABET.map((ch) => {
+            const hasItems = availableBuckets.has(ch);
+            const disabled = !hasItems && letter !== ch;
+            return `<button type="button" class="${letter === ch ? "is-active" : ""}" data-az="${ch}"${disabled ? " disabled" : ""}>${ch}</button>`;
+          }).join("")}
         </nav>
         <div class="catalog-section">${renderPage(0)}</div>
       </div>
@@ -254,7 +302,7 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
           </div>
           <span class="catalog-tools-sep" aria-hidden="true"></span>
           <div class="catalog-search-wrap">
-            <input type="search" class="catalog-search" id="catalog-search" placeholder="检索目录…" aria-label="检索书架" value="${e(query)}">
+            <input type="search" class="catalog-search" id="catalog-search" placeholder="检索书架…" aria-label="检索书架" value="${e(query)}">
             <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5" fill="none" />
               <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -262,7 +310,7 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
           </div>
         </div>
       </div>
-      ${missingAuthors ? '<div class="catalog-sort-note" role="status">缺少作者的书目排在本组末尾，按书名排序。</div>' : ""}
+      ${missingAuthors ? '<div class="catalog-sort-note" role="status">缺少作者的书籍排在本组末尾，按书名排序。</div>' : ""}
       <div class="catalog-section">${renderPage(1)}</div>
       <div class="catalog-footer">
         <div class="catalog-pager">
@@ -314,7 +362,7 @@ export async function renderStudyCatalog(ctx, scope, { initialQuery = "" } = {})
       return;
     }
     const azBtn = ev.target.closest("[data-az]");
-    if (azBtn) {
+    if (azBtn && !azBtn.disabled) {
       letter = letter === azBtn.dataset.az ? "" : azBtn.dataset.az;
       pageIndex = 0;
       draw();

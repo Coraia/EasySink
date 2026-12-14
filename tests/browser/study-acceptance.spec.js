@@ -322,17 +322,111 @@ test("the shelf separates finished books, keeps archive and moves PDF progress t
   await first.locator(".catalog-details").click();
   await expect(page.locator(".pdf-preparation .pdf-import-progress")).toBeVisible();
   await page.getByRole("link", { name: "← 书架" }).click();
-  await expect(page.locator("[data-catalog-part=finished]")).toHaveCount(0);
+  await expect(page.locator("[data-catalog-part=reading]")).toBeVisible();
   await page.locator("[data-cat-filter=archived]").click();
   await expect(page.locator(".catalog-entry")).toContainText("Stored");
   await page.locator(".catalog-footer [data-cat-filter=all]").click();
   const seen = [];
-  while (await page.locator("[data-cat-page=next]").isEnabled()) {
-    seen.push(...await page.locator(".study-page-right .catalog-entry-title").allTextContents());
+  let sawDone = false;
+  for (let step = 0; step < 10; step++) {
+    seen.push(
+      ...(await page
+        .locator('.catalog-entry[data-catalog-state="unread"] .catalog-entry-title')
+        .allTextContents()),
+    );
+    if (await page.locator('.catalog-entry[data-catalog-state="finished"]').count()) {
+      await expect(page.locator('.catalog-entry[data-catalog-state="finished"]')).toContainText("Done");
+      sawDone = true;
+    }
+    if (step >= 1) {
+      const leftCount = await page.locator(".study-page-left .catalog-entry").count();
+      expect(leftCount).toBeGreaterThan(0);
+    }
+    const nextBtn = page.locator("[data-cat-page=next]");
+    if (!(await nextBtn.count()) || !(await nextBtn.isEnabled())) break;
     await page.locator("[data-cat-page=next]").click();
   }
   expect(new Set(seen).size).toBe(24);
-  await expect(page.locator(".catalog-entry")).toContainText("Done");
+  expect(sawDone).toBe(true);
+});
+
+test("A2 catalog flows skewed libraries continuously across columns and normalizes A-Z/# index", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const docs = [
+    { id: 1, title: "The Republic", author: "Plato", reading_state: "reading", progress_percent: 42 },
+    { id: 2, title: "A Tale of Two Cities", author: "Dickens", reading_state: "reading", progress_percent: 15 },
+    { id: 3, title: "An Enquiry Concerning Human Understanding", author: "Hume", reading_state: "unread" },
+    { id: 4, title: "红楼梦", author: "曹雪芹", reading_state: "unread" },
+    { id: 5, title: "2001: A Space Odyssey", author: "Clarke", reading_state: "unread" },
+    ...Array.from({ length: 27 }, (_, i) => ({
+      id: 10 + i,
+      title: `Unread Volume ${String(i + 1).padStart(2, "0")}`,
+      reading_state: "unread",
+    })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: 100 + i,
+      title: `Finished Essay ${i + 1}`,
+      reading_state: "finished",
+    })),
+  ];
+  await page.route("**/api/library/books", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/documents", (route) => route.fulfill({ json: docs }));
+
+  for (const [width, height, expectedCols] of [
+    [1440, 900, "4"],
+    [1024, 720, "2"],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/#/library");
+    await expect(page.locator("#catalog-search")).toHaveAttribute("placeholder", "检索书架…");
+    await expect(page.locator(".catalog-cols").first()).toHaveAttribute(
+      "data-catalog-cols",
+      expectedCols,
+    );
+    await expect(page.locator('[data-az="#"]')).toBeInViewport({ ratio: 0.99 });
+
+    let pageTurns = 0;
+    const finishedSeen = new Set();
+    while (true) {
+      if (pageTurns >= 1) {
+        expect(await page.locator(".study-page-left .catalog-entry").count()).toBeGreaterThan(0);
+      }
+      for (const title of await page
+        .locator('.catalog-entry[data-catalog-state="finished"] .catalog-entry-title')
+        .allTextContents()) {
+        finishedSeen.add(title);
+      }
+      const nextBtn = page.locator("[data-cat-page=next]");
+      if (!(await nextBtn.count()) || !(await nextBtn.isEnabled())) break;
+      await nextBtn.click();
+      pageTurns++;
+    }
+    expect(pageTurns).toBeGreaterThanOrEqual(1);
+    expect(finishedSeen.size).toBe(5);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/library");
+  await expect(page.locator('[data-az="Q"]')).toBeDisabled();
+  await expect(page.locator('[data-az="Z"]')).toBeDisabled();
+  await expect(page.locator('[data-az="R"]')).toBeEnabled();
+  await expect(page.locator('[data-az="T"]')).toBeEnabled();
+  await expect(page.locator('[data-az="E"]')).toBeEnabled();
+  await expect(page.locator('[data-az="#"]')).toBeEnabled();
+
+  await page.locator('[data-az="R"]').click();
+  await expect(page.locator(".catalog-entry-title")).toHaveText(["The Republic"]);
+  await page.locator('[data-az="T"]').click();
+  await expect(page.locator(".catalog-entry-title")).toHaveText(["A Tale of Two Cities"]);
+  await page.locator('[data-az="E"]').click();
+  await expect(page.locator(".catalog-entry-title")).toHaveText([
+    "An Enquiry Concerning Human Understanding",
+  ]);
+  await page.locator('[data-az="#"]').click();
+  const hashTitles = await page.locator(".catalog-entry-title").allTextContents();
+  expect(hashTitles.sort()).toEqual(["2001: A Space Odyssey", "红楼梦"]);
 });
 
 test("book summaries and the alphabet include collections beyond the first 200", async ({ page }) => {

@@ -1468,6 +1468,10 @@ body:has(.study-stage) {
   padding: 2px 0;
 }
 
+.study-book-catalog .catalog-az {
+  grid-template-rows: repeat(27, minmax(0, 1fr));
+}
+
 .catalog-az button {
   border: 0;
   background: transparent;
@@ -1475,7 +1479,7 @@ body:has(.study-stage) {
   width: 20px;
   min-height: 0;
   line-height: 1;
-  font-size: clamp(10px, 1.45vh, 13px);
+  font-size: clamp(9.5px, 1.38vh, 12.5px);
   font-family: var(--study-serif);
   color: var(--book-muted);
   border-radius: 3px;
@@ -1485,6 +1489,11 @@ body:has(.study-stage) {
   background: var(--book-paper-alt);
   color: var(--book-accent);
   font-weight: 700;
+}
+
+.catalog-az button:disabled {
+  opacity: 0.28;
+  cursor: default;
 }
 
 .catalog-section {
@@ -1516,6 +1525,13 @@ body:has(.study-stage) {
   grid-column: 1 / -1;
 }
 
+.catalog-part-group {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.9vh, 9px);
+  min-width: 0;
+}
+
 .catalog-part-head {
   font-family: var(--study-serif);
   font-size: calc(var(--fs-title) * 0.98);
@@ -1525,6 +1541,10 @@ body:has(.study-stage) {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--book-rule);
   margin: 4px 0 8px;
+}
+
+.catalog-part-head.is-inline-part {
+  margin-top: clamp(10px, 1.6vh, 18px);
 }
 
 .catalog-entry {

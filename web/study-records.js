@@ -22,7 +22,7 @@ export async function renderStudyRecords(ctx, scope) {
       activeTab: "records",
       kicker: "记录",
       heading: "阅读统计已关闭",
-      detail: "开启阅读统计后，此处将展示本周阅读节奏与用时最长的书目。",
+      detail: "开启阅读统计后，此处将展示本周阅读节奏与用时最长的书籍。",
     });
     return;
   }
@@ -98,7 +98,7 @@ export async function renderStudyRecords(ctx, scope) {
               </div>`,
             )
             .join("")
-        : '<p class="study-muted">开始阅读后，用时最长的书目会出现在这里。</p>';
+        : '<p class="study-muted">开始阅读后，用时最长的书籍会出现在这里。</p>';
 
       leftHtml = `
         <div class="study-page-kicker">阅读记录</div>

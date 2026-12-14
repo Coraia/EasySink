@@ -421,11 +421,13 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
 
     await page.goto("/#/library");
     await expect(page.locator(".study-book")).toBeVisible();
-    await expect(page.locator('.study-page-left [data-catalog-part="reading"]')).toBeVisible();
-    await expect(page.locator('.study-page-right [data-catalog-part="unread"]')).toBeVisible();
-    for (const [width, height] of [[960, 640], [1440, 900]]) {
+    await expect(page.locator('[data-catalog-part="reading"]')).toBeVisible();
+    await expect(page.locator('[data-catalog-part="unread"]')).toBeVisible();
+    await expect(page.locator("#catalog-search")).toHaveAttribute("placeholder", "检索书架…");
+    for (const [width, height] of [[960, 640], [1280, 800], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       await expect(page.locator('[data-az="Z"]')).toBeInViewport({ ratio: 0.99 });
+      await expect(page.locator('[data-az="#"]')).toBeInViewport({ ratio: 0.99 });
     }
 
     // Independent numbering starts at 1. in each part
