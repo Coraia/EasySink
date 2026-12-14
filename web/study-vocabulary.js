@@ -131,11 +131,11 @@ export async function renderStudyVocabulary(ctx, scope) {
   const draw = () => {
     if (review) {
       const current = review[0];
-      shell.left.innerHTML = `<div class="study-page-kicker">词汇复习</div>
-        <div class="vocab-review">${current ? renderWordEntry(current) : "本轮复习结束。"}</div>`;
+      shell.left.innerHTML = `<div class="study-page-kicker">语境重温</div>
+        <div class="vocab-review">${current ? renderWordEntry(current) : "本轮重温结束。"}</div>`;
       shell.right.innerHTML = `<div class="vocab-head">
           <button class="text-button" data-review-end>← 返回词汇表</button>
-          <span>待复习 ${pending().length}</span>
+          <span>待重温 ${pending().length}</span>
         </div>
         ${current ? `<div class="vocab-review-actions">
           <p>本轮还剩 ${review.length} 条，按当前例句标记。</p>
@@ -171,7 +171,7 @@ export async function renderStudyVocabulary(ctx, scope) {
             <span class="vocab-head-counts" data-vocab-counts>${e(countsText)}</span>
             ${
               data.understoodAvailable
-                ? `<span aria-hidden="true">·</span><button type="button" class="vocab-pending-btn${pendingOnly ? " is-active" : ""}" data-pending aria-pressed="${pendingOnly}">${pendingOnly ? "返回全部 · " : ""}待复习 ${queue.length}</button>`
+                ? `<span aria-hidden="true">·</span><button type="button" class="vocab-pending-btn${pendingOnly ? " is-active" : ""}" data-pending aria-pressed="${pendingOnly}">${pendingOnly ? "返回全部 · " : ""}待重温 ${queue.length}</button>`
                 : ""
             }
           </div>
@@ -181,18 +181,25 @@ export async function renderStudyVocabulary(ctx, scope) {
         ${
           leftItems.length
             ? leftItems.map(renderWordEntry).join("")
-            : `<p class="study-muted">${letter ? `暂无以 ${e(letter)} 开头的收藏词汇。` : pendingOnly ? "暂无待复习词汇。" : "阅读时在词卡中点击「收藏词语」，会整理在这里。"}</p>`
+            : `<p class="study-muted">${letter ? `暂无以 ${e(letter)} 开头的收藏词汇。` : pendingOnly ? "暂无待重温词汇。" : "阅读时在词卡中点击「收藏词语」，会整理在这里。"}</p>`
         }
       </div>`;
 
+    const exportHtml =
+      ctx.enabled("export") && items.length > 0
+        ? `<span class="vocab-export-group"><a class="vocab-export-btn" href="/api/export/glossary.tsv" download="easysink-glossary.tsv" data-vocab-export="tsv">导出闪卡</a><a class="vocab-export-alt" href="/api/export/glossary.csv" download="easysink-glossary.csv" data-vocab-export="csv" title="导出 CSV 格式">CSV</a></span>`
+        : "";
     shell.right.innerHTML = `
       <div class="vocab-head">
-        <span class="vocab-head-counts">${letter ? `筛选：${e(letter)}` : pendingOnly ? "当前：待复习" : ""}</span>
-        ${
-          data.understoodAvailable
-            ? `<button type="button" class="vocab-review-btn" data-review-start ${queue.length ? "" : "disabled"}>开始复习</button>`
-            : ""
-        }
+        <span class="vocab-head-counts">${letter ? `筛选：${e(letter)}` : pendingOnly ? "当前：待重温" : ""}</span>
+        <span class="vocab-head-actions">
+          ${exportHtml}
+          ${
+            data.understoodAvailable
+              ? `<button type="button" class="vocab-review-btn" data-review-start ${queue.length ? "" : "disabled"}>语境重温</button>`
+              : ""
+          }
+        </span>
       </div>
       <div class="vocab-right-grid">
         <div class="vocab-col">

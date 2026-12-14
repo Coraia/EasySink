@@ -509,7 +509,7 @@ test("layered thumb tabs, hardcover cover templates, and A2/A3/A4 prototype geom
   await page.goto("/#/vocabulary");
   await expect(page.locator(".vocab-head").first()).toBeVisible();
   await expect(page.locator(".study-turn-layer")).toHaveCount(0);
-  await expect(page.locator(".study-page-left [data-pending]")).toContainText("待复习 6");
+  await expect(page.locator(".study-page-left [data-pending]")).toContainText("待重温 6");
   const vocabAlign = await page.evaluate(() => {
     const heads = [...document.querySelectorAll(".vocab-head")].map(el => el.getBoundingClientRect().bottom);
     const colScroll = [...document.querySelectorAll(".vocab-col")].map(el => el.scrollHeight - el.clientHeight);

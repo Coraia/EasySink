@@ -223,6 +223,118 @@ def test_progress_bookmarks_export_stats(tmp_path, monkeypatch):
     assert gen.status_code == 400
 
 
+def test_export_glossary_tsv_and_csv(tmp_path, monkeypatch):
+    import csv as csv_mod
+    import io
+
+    c = client(tmp_path, monkeypatch)
+    text = "The ephemeral\tlight faded quickly. Another \"quoted\", calm sentence follows."
+    doc = c.post("/api/documents", json={"text": text, "title": "Chapter 1"}).json()
+    block = doc["blocks"][0]
+
+    def anchor(quote):
+        start = block["text"].index(quote)
+        return {
+            "version": doc["version"],
+            "block_id": block["id"],
+            "start": start,
+            "end": start + len(quote),
+            "quote": quote,
+            "prefix": block["text"][max(0, start - 20):start],
+            "suffix": block["text"][start + len(quote):start + len(quote) + 20],
+        }
+
+    first = c.post(
+        "/api/collections",
+        json={
+            "doc_id": doc["id"],
+            "kind": "word",
+            "anchor": anchor("ephemeral"),
+            "explanation": {"text": "短暂的\n瞬息的", "source": "local", "kind": "gloss"},
+        },
+    ).json()["item"]
+    c.patch(
+        f"/api/collections/{first['id']}",
+        json={"my_meaning": "短暂的,\t\"稍纵即逝\"\n注释"},
+    )
+    assert c.post(
+        "/api/collections/feedback",
+        json={"doc_id": doc["id"], "anchor": anchor("ephemeral"), "understood": True},
+    ).status_code == 200
+
+    second = c.post(
+        "/api/collections",
+        json={
+            "doc_id": doc["id"],
+            "kind": "word",
+            "anchor": anchor("calm"),
+            "explanation": {"text": "平静的", "source": "local", "kind": "gloss"},
+        },
+    ).json()["item"]
+    assert c.post(
+        "/api/collections/feedback",
+        json={"doc_id": doc["id"], "anchor": anchor("calm"), "understood": False},
+    ).status_code == 200
+
+    deleted = c.post(
+        "/api/collections",
+        json={"doc_id": doc["id"], "kind": "word", "anchor": anchor("faded")},
+    ).json()["item"]
+    c.delete(f"/api/collections/{deleted['id']}?revision={deleted['revision']}")
+
+    c.post(
+        "/api/collections",
+        json={"doc_id": doc["id"], "kind": "excerpt", "anchor": anchor("The ephemeral")},
+    )
+    c.post("/api/verdict", json={"lemma": "stray", "verdict": "known", "source": "manual"})
+
+    tsv_resp = c.get("/api/export/glossary.tsv")
+    assert tsv_resp.status_code == 200
+    assert 'filename="easysink-glossary.tsv"' in tsv_resp.headers["content-disposition"]
+    tsv_lines = tsv_resp.text.strip().split("\n")
+    assert len(tsv_lines) == 3
+    assert tsv_lines[0].split("\t") == [
+        "word",
+        "phonetic",
+        "meaning",
+        "context_sentence",
+        "source",
+        "status",
+    ]
+    calm_cols = tsv_lines[1].split("\t")
+    eph_cols = tsv_lines[2].split("\t")
+    assert calm_cols[0] == "calm"
+    assert calm_cols[2] == "平静的"
+    assert "quoted" in calm_cols[3] and "ephemeral" not in calm_cols[3]
+    assert calm_cols[4] == "Chapter 1"
+    assert calm_cols[5] == "待巩固"
+    assert eph_cols[0] == "ephemeral"
+    assert "\t" not in eph_cols[2] and "\n" not in eph_cols[2]
+    assert eph_cols[2] == '短暂的, "稍纵即逝" 注释'
+    assert eph_cols[3] == "The ephemeral light faded quickly."
+    assert eph_cols[5] == "已掌握"
+    assert [line.split("\t")[0] for line in tsv_lines[1:]] == ["calm", "ephemeral"]
+    assert "stray" not in tsv_resp.text
+
+    csv_resp = c.get("/api/export/glossary.csv")
+    assert csv_resp.status_code == 200
+    assert 'filename="easysink-glossary.csv"' in csv_resp.headers["content-disposition"]
+    parsed = list(csv_mod.reader(io.StringIO(csv_resp.text)))
+    assert len(parsed) == 3
+    assert parsed[2][0] == "ephemeral"
+    assert parsed[2][2] == '短暂的,\t"稍纵即逝"\n注释'
+
+    alt_csv = c.get("/api/export/glossary.tsv?format=csv")
+    assert alt_csv.status_code == 200
+    assert alt_csv.text == csv_resp.text
+
+    c.patch("/api/plugins/export", json={"enabled": False})
+    assert c.get("/api/export/glossary.tsv").status_code == 404
+    assert c.get("/api/export/glossary.csv").status_code == 404
+    c.patch("/api/plugins/export", json={"enabled": True})
+    assert c.get("/api/export/vocab.csv").status_code == 200
+
+
 def test_frontend_plugin_files(tmp_path, monkeypatch):
     from wise_reader.plugins.catalog import PLUGINS
     from wise_reader.settings import ROOT
