@@ -4,6 +4,7 @@ import {
   invalidateHighlightBlocks,
 } from "../highlight-repaint.js";
 import { actionIcon } from "../reading-action-icons.js";
+import { clearRangeOverlay, paintRangeOverlay } from "../selection-overlay.js";
 import { sourceRuns } from "../selection-range.js";
 import { sameSelection } from "../source-selection.js";
 import {
@@ -13,7 +14,10 @@ import {
 
 const versionKey = "bible-version";
 const highlightName = "bible-reference";
-const hoverName = "bible-reference-hover";
+const hoverOverlay = {
+  layerClass: "bible-hover-rects",
+  rectClass: "bible-hover-rect",
+};
 
 function hasCustomHighlights() {
   return Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
@@ -144,8 +148,6 @@ function mountReader(r) {
   const layer = document.createElement("div");
   layer.className = "bible-references";
   const highlight = hasCustomHighlights();
-  const hoverHighlight = highlight ? new Highlight() : null;
-  if (hoverHighlight) hoverHighlight.priority = 1;
   const hoverRects = new Map();
   let hovered;
   document.body.append(layer);
@@ -190,12 +192,11 @@ function mountReader(r) {
   }
 
   function setHoveredCitation(citation) {
-    if (!hoverHighlight || hovered === citation) return;
+    if (hovered === citation) return;
     hovered = citation;
-    hoverHighlight.clear();
     const parts = citation?.group ?? (citation ? [citation] : []);
-    for (const part of parts)
-      for (const range of part.ranges ?? []) hoverHighlight.add(range);
+    const ranges = parts.flatMap((part) => part.ranges ?? []);
+    paintRangeOverlay(article, ranges, hoverOverlay);
   }
 
   function positionMarks() {
@@ -203,7 +204,7 @@ function mountReader(r) {
     hoverRects.clear();
     for (const [citation, mark] of marks) {
       const boxes = rects(citation);
-      if (hoverHighlight) hoverRects.set(citation, boxes);
+      hoverRects.set(citation, boxes);
       const box = boxes.at(-1);
       mark.hidden = !box || box.bottom < 0 || box.top > innerHeight;
       if (mark.hidden) continue;
@@ -275,12 +276,17 @@ function mountReader(r) {
   const schedule = () => {
     frame ??= requestAnimationFrame(draw);
   };
+  const isOverlayNode = (node) =>
+    Boolean(
+      node?.classList?.contains("selection-rects") ||
+        node?.classList?.contains(hoverOverlay.layerClass),
+    );
   const isOverlayMutation = (record) =>
-    Boolean(record.target.closest?.(".selection-rects")) ||
+    Boolean(
+      record.target.closest?.(`.selection-rects, .${hoverOverlay.layerClass}`),
+    ) ||
     (record.type === "childList" &&
-      [...record.addedNodes, ...record.removedNodes].every((node) =>
-        node.classList?.contains("selection-rects"),
-      ));
+      [...record.addedNodes, ...record.removedNodes].every(isOverlayNode));
   const observer = new MutationObserver((records) => {
     if (records.every(isOverlayMutation)) return;
     schedule();
@@ -316,21 +322,19 @@ function mountReader(r) {
   }
   r.handleOutsidePopClick = handleCitationClick;
   scope.on(article, "click", handleCitationClick, { capture: true });
-  if (hoverHighlight) {
-    scope.on(article, "pointermove", (ev) => {
-      if (ev.pointerType === "mouse" && !ev.buttons) {
-        for (const [citation, boxes] of hoverRects) {
-          if (boxes.some((box) => containsPoint(box, ev))) {
-            setHoveredCitation(citation);
-            return;
-          }
+  scope.on(article, "pointermove", (ev) => {
+    if (ev.pointerType === "mouse" && !ev.buttons) {
+      for (const [citation, boxes] of hoverRects) {
+        if (boxes.some((box) => containsPoint(box, ev))) {
+          setHoveredCitation(citation);
+          return;
         }
       }
-      setHoveredCitation();
-    });
-    scope.on(article, "pointerleave", () => setHoveredCitation());
-    scope.on(window, "blur", () => setHoveredCitation());
-  }
+    }
+    setHoveredCitation();
+  });
+  scope.on(article, "pointerleave", () => setHoveredCitation());
+  scope.on(window, "blur", () => setHoveredCitation());
   scope.on(r.events, "draw", schedule);
   scope.on(window, "resize", positionMarks);
   scope.on(window, "scroll", positionMarks, { capture: true, passive: true });
@@ -340,16 +344,13 @@ function mountReader(r) {
     cancelAnimationFrame(frame);
     previousPaintedBlocks.clear();
     flushHighlightRepaint();
+    hovered = undefined;
+    clearRangeOverlay(article, hoverOverlay.layerClass);
     layer.remove();
     globalThis.CSS?.highlights?.delete(highlightName);
-    if (hoverHighlight) {
-      setHoveredCitation();
-      CSS.highlights.delete(hoverName);
-    }
     if (r.popElement?.dataset.annotationSource === "bible") r.closePop();
   });
   draw();
-  if (hoverHighlight) CSS.highlights.set(hoverName, hoverHighlight);
   return () => {
     if (!scope.signal.aborted) scope.dispose();
   };

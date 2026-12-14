@@ -400,39 +400,61 @@ test("citation hover differs from text selection in every theme and clears on le
     "For example, " + citation + " is often cited.",
     async () => {
       await expect.poll(() => references(page)).toBe(1);
-      const { x, y } = await page.evaluate(() => {
+      const { x, y, box } = await page.evaluate(() => {
         const [range] = CSS.highlights.get("bible-reference");
-        const box = range.getBoundingClientRect();
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const rect = range.getBoundingClientRect();
+        return {
+          x: rect.x + rect.width / 2,
+          y: rect.y + rect.height / 2,
+          box: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+        };
       });
-      const hovered = () =>
+      const hoverBoxes = () =>
         page.evaluate(() =>
-          [...CSS.highlights.get("bible-reference-hover")].map(String),
+          [...document.querySelectorAll("#article .bible-hover-rect")].map(
+            (node) => {
+              const rect = node.getBoundingClientRect();
+              return {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              };
+            },
+          ),
         );
+      await expect
+        .poll(() => page.evaluate(() => CSS.highlights.has("bible-reference-hover")))
+        .toBe(false);
       for (const theme of ["paper", "night", "sepia"]) {
         const styles = await page.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
           const article = document.querySelector("#article");
-          const paint = (name) => {
-            const { color, backgroundColor } = getComputedStyle(
-              article,
-              `::highlight(${name})`,
-            );
-            return { color, backgroundColor };
+          const { color, backgroundColor } = getComputedStyle(
+            article,
+            "::highlight(bible-reference)",
+          );
+          const probeStyle = (className) => {
+            const probe = document.createElement("i");
+            probe.className = className;
+            document.body.append(probe);
+            const computed = getComputedStyle(probe);
+            const pair = {
+              color: computed.color,
+              backgroundColor: computed.backgroundColor,
+            };
+            probe.remove();
+            return pair;
           };
-          const probe = document.createElement("i");
-          probe.className = "selection-rect";
-          document.body.append(probe);
-          const selectionStyle = getComputedStyle(probe);
-          const selection = {
-            color: selectionStyle.color,
-            backgroundColor: selectionStyle.backgroundColor,
-          };
-          probe.remove();
           return {
-            rest: paint("bible-reference"),
-            hover: paint("bible-reference-hover"),
-            selection,
+            rest: { color, backgroundColor },
+            hover: probeStyle("bible-hover-rect"),
+            selection: probeStyle("selection-rect"),
           };
         }, theme);
         expect(styles.rest.backgroundColor).toBe("rgba(0, 0, 0, 0)");
@@ -443,23 +465,90 @@ test("citation hover differs from text selection in every theme and clears on le
         expect(styles.hover.color).toBe(styles.rest.color);
         expect(styles.rest.color).not.toBe(styles.selection.color);
         await page.mouse.move(x, y);
-        await expect.poll(hovered).toEqual([citation]);
+        await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(1);
+        const [painted] = await hoverBoxes();
+        expect(Math.abs(painted.top - box.top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(painted.height - box.height)).toBeLessThanOrEqual(1);
         await page.mouse.move(x, y + 40);
-        await expect.poll(hovered).toEqual([]);
+        await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(0);
       }
       await page.mouse.move(x, y);
-      await expect.poll(hovered).toEqual([citation]);
+      await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(1);
       await page.mouse.click(x, y);
       const card = page.getByRole("dialog", { name: "圣经经文" });
       await expect(card.getByRole("heading")).toHaveText("约翰福音 3:16");
-      await expect.poll(hovered).toEqual([]);
+      await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(0);
       await page.mouse.move(x, y + 40);
       await page.mouse.move(x, y);
-      await expect.poll(hovered).toEqual([citation]);
+      await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(1);
       await page.mouse.move(x, y + 40);
       await page.keyboard.press("Escape");
       await expect(card).toHaveCount(0);
-      await expect.poll(hovered).toEqual([]);
+      await expect.poll(() => hoverBoxes().then((b) => b.length)).toBe(0);
+    },
+  );
+});
+
+test("clicking one citation and hovering the next leaves no residual hover rect (#175)", async ({
+  page,
+  request,
+}) => {
+  await withBibleDocument(
+    page,
+    request,
+    "In Christological hymns we repeatedly encounter cosmic language that links creation and redemption " +
+      "(see Rom. 8:22-23; Col. 1:15-20; Phil. 2:5-11).",
+    async () => {
+      await expect.poll(() => references(page)).toBe(3);
+      const targets = await page.evaluate(() => {
+        const ranges = [...CSS.highlights.get("bible-reference")];
+        const rectFor = (label) => {
+          const range = ranges.find((r) => r.toString() === label);
+          const rect = range.getBoundingClientRect();
+          return {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+          };
+        };
+        return {
+          col: rectFor("Col. 1:15-20"),
+          phil: rectFor("Phil. 2:5-11"),
+        };
+      });
+      await page.mouse.move(targets.col.x, targets.col.y);
+      await expect(page.locator("#article .bible-hover-rect")).toHaveCount(1);
+      await page.mouse.click(targets.col.x, targets.col.y);
+      const card = page.getByRole("dialog", { name: "圣经经文" });
+      await expect(card.getByRole("heading")).toHaveText("歌罗西书 1:15–20");
+      await expect(page.locator("#article .bible-hover-rects")).toHaveCount(0);
+      await page.mouse.move(targets.col.x + 2, targets.col.y);
+      await page.mouse.move(targets.phil.x, targets.phil.y);
+      await expect(page.locator("#article .bible-hover-rect")).toHaveCount(1);
+      const hoverRect = await page.evaluate(() => {
+        const rect = document
+          .querySelector("#article .bible-hover-rect")
+          .getBoundingClientRect();
+        return {
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        };
+      });
+      expect(Math.abs(hoverRect.left - targets.phil.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(hoverRect.top - targets.phil.top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(hoverRect.width - targets.phil.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(hoverRect.height - targets.phil.height)).toBeLessThanOrEqual(1);
+      await page.mouse.move(targets.phil.x, targets.phil.y - 40);
+      await expect(page.locator("#article .bible-hover-rects")).toHaveCount(0);
     },
   );
 });
@@ -490,20 +579,30 @@ test("colon-terminated and cross-block Bible citations highlight both halves and
             connected: [...(CSS.highlights.get("bible-reference") || [])].every(
               (r) => r.startContainer.isConnected && r.endContainer.isConnected,
             ),
-            hoverPriority: CSS.highlights.get("bible-reference-hover")?.priority,
+            hasHoverHighlight: CSS.highlights.has("bible-reference-hover"),
             cleanOpacity: [...document.querySelectorAll("#article [data-block]")].every(
               (el) => el.style.opacity === "",
             ),
           })),
         )
-        .toEqual({ connected: true, hoverPriority: 1, cleanOpacity: true });
+        .toEqual({ connected: true, hasHoverHighlight: false, cleanOpacity: true });
 
       const card = page.getByRole("dialog", { name: "圣经经文" });
       const heading = card.getByRole("heading");
       await clickCitation(page, "Phil. 2:9-11");
       await expect(heading).toHaveText("腓立比书 2:9–11");
+      const secondHalf = await page.evaluate(() => {
+        const range = [...CSS.highlights.get("bible-reference")].find(
+          (r) => r.toString() === "6:14; 15:20-22",
+        );
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.move(secondHalf.x, secondHalf.y);
+      await expect(page.locator("#article .bible-hover-rect")).toHaveCount(2);
       await clickCitation(page, "6:14; 15:20-22");
       await expect(heading).toHaveText("哥林多前书 6:14；15:20–22");
+      await expect(page.locator("#article .bible-hover-rects")).toHaveCount(0);
       // Clicking the paired half on the previous block toggles the same card closed.
       await clickCitation(page, "I Cor.");
       await expect(card).toHaveCount(0);
