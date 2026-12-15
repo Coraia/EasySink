@@ -3484,13 +3484,13 @@ dialog.reader-ending {
     inset: 0;
   }
   .page-leaf {
-    padding: 20px 16px;
+    padding: calc(18px + var(--host-inset-top, 0px)) 16px calc(20px + var(--host-inset-bottom, 0px));
   }
   .page-leaf .leaf-heading {
     margin-bottom: 18px;
   }
   .reading-banner {
-    padding: 0 10px;
+    padding: var(--host-inset-top, 0px) 10px 0;
     gap: 8px;
   }
   .reading-banner #reader-save {
@@ -3500,6 +3500,30 @@ dialog.reader-ending {
     opacity: 1;
     pointer-events: auto;
   }
+}
+html[data-host-platform="android"] .study-header,
+html[data-host-platform="android"] .top {
+  padding-top: var(--host-inset-top, 0px);
+}
+html[data-host-platform="android"] .study-shell,
+html[data-host-platform="android"] .study-book-wrap {
+  padding-bottom: calc(14px + var(--host-inset-bottom, 0px));
+}
+html[data-host-platform="android"] .annotation-pop {
+  position: fixed !important;
+  left: 10px !important;
+  right: 10px !important;
+  bottom: calc(10px + var(--host-inset-bottom, 0px)) !important;
+  top: auto !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: 62dvh !important;
+  overflow-y: auto;
+  border-radius: 16px;
+  box-shadow: 0 12px 36px rgba(24, 20, 14, 0.22);
+}
+html[data-host-platform="android"] .annotation-pop button {
+  min-height: 38px;
 }
 @media (prefers-reduced-motion: reduce) {
   .page-leaf .paragraph-actions {

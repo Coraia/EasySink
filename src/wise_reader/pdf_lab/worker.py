@@ -24,8 +24,8 @@ from urllib.parse import quote
 from .adapters.mineru import asset_holders, validate_formula_contract
 
 from .storage import ACTIVE_STATES, LabStore
+from wise_reader.settings import ROOT
 
-ROOT = Path(__file__).resolve().parents[3]
 CONVERTER = ROOT / "scripts/pdf_lab_convert.py"
 MAX_RESULT_BYTES = 64 * 1024 * 1024
 MAX_PAGE_BYTES = 32 * 1024 * 1024

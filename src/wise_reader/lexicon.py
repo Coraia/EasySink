@@ -7,6 +7,7 @@ they 若走 lemma 表会被错映射成 it。
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import unicodedata
 from collections import OrderedDict
@@ -22,8 +23,13 @@ from wise_reader.dictionary_payload import (
     full_detail,
     parse_senses,
 )
+from wise_reader.settings import ROOT
 
-DATA = Path(__file__).resolve().parent.parent.parent / "data"
+DATA = (
+    Path(os.environ["WR_DATA_DIR"]).resolve()
+    if os.environ.get("WR_DATA_DIR")
+    else ROOT / "data"
+)
 
 _LEMMA_CODE = "0"
 

@@ -6,8 +6,9 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from wise_reader import content
+from wise_reader.settings import ROOT
 
-ASSETS = Path(__file__).resolve().parents[2] / "web" / "assets" / "picturebook-full"
+ASSETS = ROOT / "web" / "assets" / "picturebook-full"
 
 
 @lru_cache(maxsize=1)

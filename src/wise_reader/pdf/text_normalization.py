@@ -26,7 +26,8 @@ _DICT_LOCAL = threading.local()
 
 
 def _dict_con():
-    path = Path(__file__).resolve().parents[3] / 'data/stardict.db'
+    from wise_reader.lexicon import DATA
+    path = DATA / "stardict.db"
     stat = path.stat()
     sig = (str(path), stat.st_size, stat.st_mtime_ns)
     cached = getattr(_DICT_LOCAL, 'entry', None)

@@ -29,3 +29,9 @@ data/speech-cache/
 data/picturebook-art/
 data/pdf/
 data/*-pdf/
+
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/data/

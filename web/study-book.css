@@ -2527,17 +2527,25 @@ body:has(.study-stage) {
   }
   .study-tabs {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     padding-top: 0;
     margin-left: 0;
     margin-bottom: 10px;
     gap: 6px;
   }
+  .study-tabs::-webkit-scrollbar {
+    display: none;
+  }
   .study-tab,
   .study-tab.is-active {
     width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
     height: 36px;
-    padding: 0 14px;
+    padding: 0 11px;
     font-size: 14px;
     margin-top: 0;
     border-radius: 6px;

@@ -23,6 +23,8 @@ import { renderAI } from "./ai-settings.js";
 import { installReadingTrackpad } from "./reading-trackpad.js";
 import { installDesktopLifecycle } from "./desktop-lifecycle.js";
 import { installReadingSpaces } from "./reading-spaces.js";
+import { installHostBridge, syncHostImmersive } from "./host-bridge.js";
+import { installReadingTouch } from "./reading-touch.js";
 import { renderStudyNow } from "./study-now.js";
 import { renderStudyCatalog } from "./study-catalog.js";
 import { renderStudyNotes } from "./study-notes.js";
@@ -65,7 +67,7 @@ const ctx = {
   },
   refresh: () => route(),
   cards,
-  importText: () => importText(),
+  importText: (initial) => importText(initial),
   openDialog,
   jump(doc_id, anchor) {
     if (anchor) local.set(`jump:${doc_id}`, anchor);
@@ -107,6 +109,8 @@ ctx.host = host;
 installReadingSpaces(ctx);
 // App-owned input stream survives chapter loading; it reads no stale Reader.
 installReadingTrackpad(ctx);
+installReadingTouch(ctx);
+installHostBridge(ctx);
 const palette = [
   "#dce4d8",
   "#e9dfcc",
@@ -140,6 +144,7 @@ async function route() {
   document.body.classList.remove("reading", "immersive", "paged-reading", "picturebook-reading", "children-space");
   if (name === "read" && /^\d+$/.test(id))
     document.body.classList.add("paged-reading");
+  syncHostImmersive(name === "read" && /^\d+$/.test(id));
   const headerContext = $("#header-context");
   if (headerContext) headerContext.textContent = "你的英文阅读空间";
   $$("[data-nav]").forEach((a) =>
@@ -230,8 +235,11 @@ async function route() {
     $("#retry-page").onclick = route;
   }
 }
-function importText() {
-  const draft = local.get("import-draft", { title: "", text: "" });
+function importText(initial = null) {
+  const saved = local.get("import-draft", { title: "", text: "" });
+  const draft = initial
+    ? { title: initial.title ?? saved.title ?? "", text: initial.text ?? saved.text ?? "" }
+    : saved;
   const d = openDialog(
     "把内容放进来",
     `<form id="paste-form" class="stack unified-import"><div id="import-entry" class="import-entry"><textarea id="paste-text" rows="7" required aria-label="粘贴网页链接或文字" placeholder="粘贴网页链接或文字，也可以把文件拖到这里">${e(draft.text)}</textarea><div class="import-entry-footer"><span id="import-supported">粘贴英文文字</span><span id="import-file-slot"></span></div></div><div id="import-detected" class="import-detected" role="status" aria-live="polite"><strong id="import-detected-title">等待内容</strong><span id="import-detected-copy">系统会自动识别链接、文字或文件；只有需要选择时才会继续询问。</span></div><div id="import-extension"></div><div id="import-text-options" hidden><label for="paste-title">标题（可选）</label><input id="paste-title" placeholder="给这篇阅读起个名字" value="${e(draft.title)}"></div><div class="import-actions"><button id="import-clear" type="button">清除</button><span class="save-state" id="paste-state">草稿保留在${storagePlace()}</span><button id="import-continue" class="primary" type="submit" disabled>继续</button></div></form>`,
@@ -308,7 +316,13 @@ function importText() {
     ).catch(() => {});
   };
   renderText();
-  ctx.run("importDialog", d).catch((err) => toast(err.message, { error: true }));
+  ctx.run("importDialog", d)
+    .then(() => {
+      if (initial?.text) {
+        text.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    })
+    .catch((err) => toast(err.message, { error: true }));
 }
 async function renderProfile(scope, container = ctx.root) {
   const p = ctx.profile;

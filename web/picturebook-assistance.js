@@ -197,6 +197,7 @@ export function createReadingSpeech(scope, report) {
     if (utterance) {
       utterance.onend = utterance.onerror = null;
       window.speechSynthesis?.cancel();
+      cancelHostSpeech();
       utterance = null;
     }
     current = "";
@@ -220,6 +221,10 @@ export function createReadingSpeech(scope, report) {
             ? "browser"
             : "local";
       if (engine === "browser") {
+      if (hasHostSpeech()) {
+        await speakWithHost(text, { lang: "en-US", rate: 0.94 });
+        return;
+      }
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance)
           throw Error("当前设备无法发音，请在 AI 与语音里选择本地英文音色。");
         utterance = new SpeechSynthesisUtterance(text);
@@ -285,3 +290,4 @@ export function createReadingSpeech(scope, report) {
   scope.cleanup(stop);
   return { toggle, stop };
 }
+import { cancelHostSpeech, hasHostSpeech, speakWithHost } from "./host-bridge.js";
