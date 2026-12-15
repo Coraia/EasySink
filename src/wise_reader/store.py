@@ -287,6 +287,11 @@ class Store:
         self._commit()
         return cur
 
+    def executemany(self, sql: str, seq) -> sqlite3.Cursor:
+        cur = self._con.executemany(sql, seq)
+        self._commit()
+        return cur
+
     def executescript(self, sql: str) -> None:
         self._con.executescript(sql)
         self._commit()

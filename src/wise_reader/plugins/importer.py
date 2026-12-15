@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import logging
 import posixpath
+import threading
 import zipfile
 from uuid import UUID
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from markdown_it import MarkdownIt
 
 from wise_reader import content
 from wise_reader import external_import
+from wise_reader import gutenberg_catalog
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 
 PLUGIN_ID = "importer"
@@ -51,6 +54,7 @@ def migrate(store):
       fingerprint TEXT PRIMARY KEY, book_id INTEGER NOT NULL, chapter_count INTEGER NOT NULL);
     """)
     external_import.migrate(store)
+    gutenberg_catalog.migrate(store)
 
 
 def epub_fingerprint(data):
@@ -693,5 +697,102 @@ def register(app: FastAPI, ctx: PluginContext):
         if not ext:
             raise HTTPException(404, "外部书单条目不存在")
         return external_import.match_external_book(ctx.store, int(ext["id"]))
+
+    async def _run_cancellable_download(request: Request, fn):
+        cancel_event = threading.Event()
+
+        async def _watch_disconnect():
+            while not cancel_event.is_set():
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.15)
+
+        watcher = asyncio.create_task(_watch_disconnect())
+        try:
+            return await run_in_threadpool(fn, cancel_event)
+        except gutenberg_catalog.DownloadError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        finally:
+            cancel_event.set()
+            watcher.cancel()
+            try:
+                await watcher
+            except asyncio.CancelledError:
+                pass
+
+    @router.get("/api/public-domain/gutenberg/status")
+    def gutenberg_status():
+        return gutenberg_catalog.catalog_status(ctx.store)
+
+    @router.post("/api/public-domain/gutenberg/sync")
+    async def gutenberg_sync(request: Request):
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(400, "请选择要导入的 pg_catalog.csv 或 .csv.gz 目录文件")
+            data = await upload.read(gutenberg_catalog.MAX_CATALOG_GZ_BYTES + 1)
+            if len(data) > gutenberg_catalog.MAX_CATALOG_GZ_BYTES:
+                raise HTTPException(413, "离线目录文件超过 20 MB")
+            try:
+                return await run_in_threadpool(
+                    gutenberg_catalog.import_catalog_bytes,
+                    ctx.store,
+                    data,
+                    source_url=getattr(upload, "filename", "") or "local-upload",
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return await _run_cancellable_download(
+            request,
+            lambda cancel_event: gutenberg_catalog.sync_official_catalog(
+                ctx.store, cancel_event=cancel_event
+            ),
+        )
+
+    @router.get("/api/public-domain/gutenberg/search")
+    def gutenberg_search(
+        q: str = Query("", max_length=200),
+        author: str = Query("", max_length=200),
+        language: str = Query("", max_length=16),
+        limit: int = Query(12, ge=1, le=30),
+    ):
+        return gutenberg_catalog.search_catalog(
+            ctx.store, q, author=author, language=language, limit=limit
+        )
+
+    @router.post("/api/public-domain/gutenberg/import")
+    async def gutenberg_import(body: gutenberg_catalog.GutenbergImportIn, request: Request):
+        if body.bind_book_id is not None:
+            ext = ctx.store.query_one(
+                "SELECT id FROM wr_external_book WHERE book_id = ? OR bound_book_id = ?",
+                (body.bind_book_id, body.bind_book_id),
+            )
+            if not ext:
+                raise HTTPException(404, "外部书单条目不存在")
+        downloaded = await _run_cancellable_download(
+            request,
+            lambda cancel_event: gutenberg_catalog.download_gutenberg_epub(
+                body.gutenberg_id, cancel_event=cancel_event
+            ),
+        )
+        imported = await run_in_threadpool(
+            import_epub_bytes, ctx.store, ctx.engine, downloaded.body
+        )
+        if body.bind_book_id is not None:
+            matched = await run_in_threadpool(
+                external_import.bind_external_book,
+                ctx.store,
+                body.bind_book_id,
+                int(imported["book_id"]),
+            )
+            return {
+                **matched,
+                "import_result": imported,
+                "source_url": downloaded.final_url,
+            }
+        return {**imported, "source_url": downloaded.final_url}
 
     app.include_router(router)
