@@ -1,4 +1,5 @@
 import { e, api, local } from "../core.js";
+import { mountGutenbergCatalog } from "../public-domain-catalog.js";
 import { pdfImportProgress, watchPDFImport } from "./pdf-import-progress.js";
 
 function isPDF(book) {
@@ -334,6 +335,7 @@ export function install(ctx) {
             }
           </div>
           <p id="external-bind-status" class="meta" role="status" aria-live="polite"></p>
+          <div id="external-gutenberg-slot" class="gutenberg-slot"></div>
         </section>
         <section class="card">
           <div class="eyebrow">不可变摘读篇章</div>
@@ -392,6 +394,19 @@ export function install(ctx) {
               fileInput.value = "";
             }
           }
+        });
+      }
+      const gutenbergSlot = ctx.root.querySelector("#external-gutenberg-slot");
+      if (gutenbergSlot) {
+        mountGutenbergCatalog(gutenbergSlot, scope, {
+          initialQuery: b.title || "",
+          initialAuthor: b.author || "",
+          initialLanguage: ext.language || "",
+          bindBookId: b.id,
+          autoSearchWhenSynced: true,
+          onImported: (res) => {
+            ctx.navigate(`#/book/${res.book_id}`);
+          },
         });
       }
       return;

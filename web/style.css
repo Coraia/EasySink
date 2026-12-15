@@ -4407,6 +4407,24 @@ dialog.ai-reading-dialog[open] {
 .external-highlight-note { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
 .external-status-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
 .external-status-badge.is-matched { color: var(--accent); border-color: var(--accent); }
+.gutenberg-slot { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gutenberg-catalog { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.gutenberg-head { gap: 10px; align-items: flex-start; }
+.gutenberg-sync-actions { gap: 8px; align-items: center; }
+.gutenberg-search-row { gap: 8px; align-items: center; }
+.gutenberg-query { flex: 1 1 240px; min-width: 0; }
+.gutenberg-error { color: var(--danger, #b42318); }
+.gutenberg-list { display: flex; flex-direction: column; gap: 10px; max-height: 22rem; overflow-y: auto; padding-right: 2px; }
+.gutenberg-candidate { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, transparent); display: flex; flex-direction: column; gap: 6px; }
+.gutenberg-candidate-head { gap: 12px; align-items: flex-start; }
+.gutenberg-candidate-head > div { flex: 1 1 200px; min-width: 0; }
+.gutenberg-candidate-head > .gutenberg-import-btn { flex: 0 0 auto; white-space: nowrap; }
+.gutenberg-candidate-title { font-family: var(--reading-font); font-size: 15px; font-weight: 600; color: var(--ink); }
+.gutenberg-candidate-edition { font-size: 12.5px; }
+.gutenberg-license-note { margin: 0; font-size: 12px; line-height: 1.5; }
+.gutenberg-empty { padding: 12px; border: 1px dashed var(--border); border-radius: 8px; }
+.gutenberg-ext-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.gutenberg-se-hint { margin: 2px 0 0; font-size: 12.5px; }
 .annotation-pop[data-annotation-source="bible"] { display:flex; flex-direction:column; overflow:hidden; }
 .annotation-pop[data-annotation-source="bible"] > :not(.bible-verses) { flex:none; }
 .bible-verses { min-height:0; max-height:14rem; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin-top:8px; padding-right:8px; }
