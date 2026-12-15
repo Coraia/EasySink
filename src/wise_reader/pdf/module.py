@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -38,7 +39,19 @@ def _projection_fingerprint() -> str:
     h = hashlib.sha256(b"pdf-projection-v1")
     root = Path(__file__).parent
     for name in ("representation.py", "paragraph_groups.py", "prose.py", "text_normalization.py"):
-        h.update((root / name).read_bytes())
+        source_path = root / name
+        if source_path.exists():
+            h.update(source_path.read_bytes())
+            continue
+        pyc_path = source_path.with_suffix(".pyc")
+        if pyc_path.exists():
+            h.update(pyc_path.read_bytes())
+            continue
+        spec = importlib.util.find_spec(f"{__package__}.{source_path.stem}")
+        if spec and spec.origin and spec.loader and hasattr(spec.loader, "get_data"):
+            h.update(spec.loader.get_data(spec.origin))
+        else:
+            h.update(name.encode("utf-8"))
     return h.hexdigest()
 
 

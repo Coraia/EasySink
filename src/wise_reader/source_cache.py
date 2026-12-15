@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import sqlite3
@@ -20,8 +21,21 @@ class SourceCache:
     def __init__(self, store, lexicon):
         self.store = store
         revision = hashlib.sha256(b"source-analysis-v1")
+        root = Path(__file__).parent
         for name in ("tokenize.py", "l0.py", "lexicon.py", "dictionary_payload.py", "dictionary_phrases.py", "semantics.py", "models.py", "engine.py", "source_cache.py"):
-            revision.update((Path(__file__).parent / name).read_bytes())
+            source_path = root / name
+            if source_path.exists():
+                revision.update(source_path.read_bytes())
+                continue
+            pyc_path = source_path.with_suffix(".pyc")
+            if pyc_path.exists():
+                revision.update(pyc_path.read_bytes())
+                continue
+            spec = importlib.util.find_spec(f"{__package__}.{source_path.stem}")
+            if spec and spec.origin and spec.loader and hasattr(spec.loader, "get_data"):
+                revision.update(spec.loader.get_data(spec.origin))
+            else:
+                revision.update(name.encode("utf-8"))
         for path in (lexicon.db_path, lexicon.lemma_path):
             stat = path.stat() if path.exists() else None
             revision.update(str((str(path.resolve()), stat.st_size if stat else 0,

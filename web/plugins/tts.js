@@ -119,6 +119,7 @@ export function install(ctx) {
         url = null;
       }
       window.speechSynthesis?.cancel();
+      cancelHostSpeech();
     };
     const stop = () => {
       generation++;
@@ -141,6 +142,15 @@ export function install(ctx) {
         for (const text of parts) {
           if (ticket !== generation || r.scope.signal.aborted) return;
           if (engine === "browser") {
+            if (hasHostSpeech()) {
+              mode = "playing";
+              controls();
+              await speakWithHost(text, {
+                lang: "en-US",
+                rate: local.get("speech-rate", 1),
+              });
+              continue;
+            }
             if (!window.speechSynthesis || !window.SpeechSynthesisUtterance)
               throw Error("当前设备没有可用的本机语音，请在 AI 与语音中选择可用方式");
             await new Promise((resolve, reject) => {
@@ -259,3 +269,4 @@ export function install(ctx) {
     loadConfig().catch(() => {});
   });
 }
+import { cancelHostSpeech, hasHostSpeech, speakWithHost } from "../host-bridge.js";

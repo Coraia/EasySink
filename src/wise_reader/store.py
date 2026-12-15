@@ -12,8 +12,9 @@ from threading import RLock
 
 from wise_reader.models import Annotation
 from wise_reader.profile import ReaderProfile
+from wise_reader.settings import ROOT
 
-DATA = Path(__file__).resolve().parent.parent.parent / "data"
+DATA = ROOT / "data"
 
 
 def _now() -> str:

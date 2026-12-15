@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parent.parent.parent
+ROOT = (
+    Path(os.environ["WR_APP_ROOT"]).resolve()
+    if os.environ.get("WR_APP_ROOT")
+    else Path(__file__).resolve().parent.parent.parent
+)
 
 
 class Settings(BaseSettings):
