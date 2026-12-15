@@ -33,8 +33,10 @@ val repoRoot = rootProject.projectDir.parentFile
 val generatedWebAssetsRoot = layout.buildDirectory.dir("generated/easysinkAssets")
 
 val syncSharedWebAssets by tasks.registering(Sync::class) {
-    from(File(repoRoot, "web"))
-    into(generatedWebAssetsRoot.map { it.dir("web") })
+    from(File(repoRoot, "web")) {
+        into("web")
+    }
+    into(generatedWebAssetsRoot)
     exclude("**/.DS_Store")
 }
 
@@ -109,17 +111,13 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDir(generatedWebAssetsRoot)
+            assets.srcDir(syncSharedWebAssets)
         }
     }
 
     androidResources {
         noCompress += listOf("bin", "db")
     }
-}
-
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
-    dependsOn(syncSharedWebAssets)
 }
 
 chaquopy {
