@@ -13,7 +13,10 @@ ASSETS = ROOT / "web" / "assets" / "picturebook-full"
 
 @lru_cache(maxsize=1)
 def edition():
-    return json.loads((ASSETS / "book.json").read_text())
+    manifest = ASSETS / "book.json"
+    if not manifest.is_file():
+        raise HTTPException(503, "绘本画册资源未就绪，请升级到最新安装包以恢复完整绘本")
+    return json.loads(manifest.read_text())
 
 
 def children_document_ids(store):

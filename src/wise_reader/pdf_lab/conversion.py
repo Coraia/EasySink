@@ -25,6 +25,7 @@ from .adapters.mineru import asset_holders, validate_formula_contract
 from .adapters.mineru_runtime import mineru_runtime_status, discover_mineru_runtime, MinerURuntimeUnavailable
 
 from .readiness import omarchy_capability as _omarchy_capability
+from ..platforms import embedded_runtime
 
 ROOT = Path(__file__).resolve().parents[3]
 PROCESSING_VERSION = 3
@@ -167,6 +168,85 @@ def _original_page_fallback(digital, number):
                         'fallback_reason': 'page_conversion_failed_after_retries'}]}
 
 
+class _EmbeddedPageEngine:
+    """One warm page engine with the subprocess body's exact semantics.
+
+    The embedded (Chaquopy/Android) interpreter cannot fork or spawn, so the
+    page engine runs as an object owned by its own driver thread. Callers
+    submit one command and block for one result, mirroring the pipe contract
+    of the spawned-process transport.
+    """
+
+    def __init__(self, source, output, engine, ocr_ready):
+        self.source, self.output = Path(source), Path(output)
+        self.engine, self.ocr_ready = engine, ocr_ready
+        self.digital = self.ocr = None
+        self.commands = queue.Queue()
+        self.results = queue.Queue(maxsize=1)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def close(self, timeout=5):
+        self.commands.put(_SESSION_STOP)
+        self.thread.join(timeout)
+
+    def convert(self, number, attempt, *, fallback=False, timeout=PAGE_TIMEOUT_SECONDS):
+        self.commands.put((number, attempt, fallback))
+        try:
+            return self.results.get(timeout=timeout)
+        except queue.Empty:
+            # Native page conversion is uninterruptible: stop the engine and
+            # let the task stop, exactly like a timed-out spawned process.
+            self.close()
+            raise PageAttemptError(f'Page {number} engine exceeded {timeout:g} seconds.',
+                category='page_timeout', retryable=not fallback, error_type='TimeoutError')
+
+    def _run(self):
+        try:
+            while True:
+                command = self.commands.get()
+                if command is _SESSION_STOP:
+                    return
+                self.results.put(self._convert_command(*command))
+        except BaseException as error:
+            self.results.put(error)
+
+    def _convert_command(self, number, attempt, fallback):
+        stage = 'initialization'
+        try:
+            if self.digital is None:
+                from .adapters.digital import DigitalAdapter
+                self.digital = DigitalAdapter(self.source, self.output)
+            self.digital.asset_metadata.clear()
+            stage = 'fallback' if fallback else 'page'
+            if fallback:
+                page = _original_page_fallback(self.digital, number)
+            else:
+                page = self.digital.convert_page(number) if self.engine != 'docling' else None
+                wants_ocr = self.engine == 'docling' or (self.engine == 'auto' and page['quality_state'] == 'image_fallback' and any(
+                    b.get('fallback_reason') in ['ocr_required', 'corrupt_text_layer', 'mixed_scan_requires_ocr', 'ambiguous_reading_order']
+                    for b in page['blocks']))
+                if page is not None and page.get('quality_state') == 'blank':
+                    wants_ocr = False
+                if wants_ocr and self.ocr_ready:
+                    if self.ocr is None:
+                        stage = 'initialization'
+                        from .adapters.docling import DoclingAdapter
+                        self.ocr = DoclingAdapter(self.source, self.output, self.digital)
+                    stage = 'page'
+                    page = self.ocr.convert_page(number, attempt=attempt)
+            payload = {'page': page, 'asset_metadata': self.digital.asset_metadata,
+                       'worker_peak_rss_bytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == 'darwin' else 1024)}
+            encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+            if len(encoded) > MAX_PAGE_JSON_BYTES:
+                raise ValueError('Page result exceeds the independent storage budget.')
+        except Exception as error:
+            encoded = json.dumps({'error': {'message': str(error)[:1000], 'type': type(error).__name__,
+                'category': classify_error(error), 'errno': getattr(error, 'errno', None),
+                'retryable': stage == 'page' and _retryable_page_error(error)}}).encode()
+        return encoded
+
+
 def _page_engine_main(connection, source, output, engine, ocr_ready):
     """A warm, disposable process: a hung native engine can actually be stopped."""
     sys.stdout = sys.stderr  # Spawn must not mix dependency banners into JSONL.
@@ -230,14 +310,22 @@ def _page_engine_main(connection, source, output, engine, ocr_ready):
         connection.close()
 
 
+_SESSION_STOP = object()
+
+
 class PageProcess:
     def __init__(self, source, output, engine, ocr_ready, timeout=PAGE_TIMEOUT_SECONDS):
         self.arguments = (str(source), str(output), engine, ocr_ready)
         self.timeout = timeout
         self.process = self.connection = None
         self.receiver = None
+        self.embedded = embedded_runtime()
+        self.session = None
 
     def close(self):
+        if self.session is not None:
+            self.session.close()
+            self.session = None
         if self.process is not None:
             if self.process.is_alive():
                 self.process.terminate()
@@ -260,6 +348,8 @@ class PageProcess:
             self.receiver = None
 
     def convert(self, number, attempt, *, fallback=False):
+        if self.embedded:
+            return self.convert_embedded(number, attempt, fallback=fallback)
         if self.process is None:
             context = multiprocessing.get_context('spawn')
             self.connection, child = context.Pipe()
@@ -295,6 +385,28 @@ class PageProcess:
             self.close()
             raise PageAttemptError('Page engine exited or was interrupted; task stopped.',
                                    category='page_engine_interrupted') from error
+        if 'error' in payload:
+            detail = payload['error']
+            self.close()  # A retry gets a fresh engine, not possibly damaged state.
+            if detail.get('errno') is not None:
+                raise OSError(detail['errno'], detail['message'])
+            raise PageAttemptError(detail['message'], category=detail['category'],
+                retryable=detail['retryable'], error_type=detail['type'])
+        return payload
+
+    def convert_embedded(self, number, attempt, *, fallback=False):
+        """In-process page engine for the embedded (Chaquopy/Android) runtime."""
+        if self.session is None:
+            self.session = _EmbeddedPageEngine(*self.arguments)
+        try:
+            encoded = self.session.convert(number, attempt, fallback=fallback, timeout=self.timeout)
+        except PageAttemptError:
+            self.close()
+            raise
+        if isinstance(encoded, Exception):
+            self.close()
+            raise encoded
+        payload = json.loads(encoded)
         if 'error' in payload:
             detail = payload['error']
             self.close()  # A retry gets a fresh engine, not possibly damaged state.
@@ -393,17 +505,57 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def module_file_sha256(path):
+    """Pipeline-code identity that survives zip-imported (Chaquopy) modules.
+
+    On Android the .py sources live inside the imy archive, not on the
+    filesystem. Hash the loader-provided source bytes when the path is
+    unreadable, falling back to the virtual path itself (fixed within one
+    APK build) so checkpoints still invalidate across app updates.
+    """
+    path = Path(path)
+    try:
+        return file_sha256(path)
+    except OSError:
+        pass
+    for module in sys.modules.values():
+        if module is not None and getattr(module, '__file__', None) == str(path):
+            try:
+                source = module.__loader__.get_source(module.__name__)
+            except Exception:
+                source = None
+            if source is not None:
+                return hashlib.sha256(source.encode('utf-8')).hexdigest()
+    return hashlib.sha256(('zipimport:' + str(path)).encode()).hexdigest()
+
+
+def adapter_code_hashes(pattern):
+    """Hash adapter sources by glob on the filesystem, or by loaded modules
+    when the package is zip-imported (embedded Android runtime)."""
+    found = {p.name: module_file_sha256(p) for p in sorted(
+        (Path(__file__).parent / 'adapters').glob(pattern))}
+    if found:
+        return found
+    stem = pattern.split('*')[0]
+    hashes = {}
+    for name, module in sys.modules.items():
+        if name.startswith('wise_reader.pdf_lab.adapters.' + stem) or (
+                stem == 'digital' and name == 'wise_reader.pdf_lab.adapters.digital'):
+            file = getattr(module, '__file__', None)
+            if file:
+                hashes[Path(file).name] = module_file_sha256(file)
+    return hashes
+
+
 def processing_config(engine, ocr_ready):
     packages = ['pdfplumber', 'pdfminer-six', 'pypdfium2', 'pillow']
-    digital_code = {p.name: file_sha256(p) for p in sorted(
-        (Path(__file__).parent / 'adapters').glob('digital*.py'))}
+    digital_code = adapter_code_hashes('digital*.py')
     if engine == 'mineru_source':
         runtime = discover_mineru_runtime()
         return {'processing_version': PROCESSING_VERSION, 'engine': engine,
-                'pipeline_code_sha256': file_sha256(Path(__file__)),
+                'pipeline_code_sha256': module_file_sha256(Path(__file__)),
                 'adapter_versions': {name: _version(name) for name in packages},
-                'adapter_code': {**digital_code, **{p.name: file_sha256(p) for p in sorted(
-                    (Path(__file__).parent / 'adapters').glob('mineru*.py'))}},
+                'adapter_code': {**digital_code, **adapter_code_hashes('mineru*.py')},
                 'runtime_identity': runtime.identity, 'runtime_settings': runtime.settings,
                 'page_resilience': {'attempts': PAGE_ATTEMPTS, 'timeout_seconds': runtime.settings['page_timeout_seconds'],
                                     'isolation': 'pinned_python_subprocess', 'fallback': 'original_page_once'},
@@ -415,9 +567,9 @@ def processing_config(engine, ocr_ready):
         # The read-only remote configuration probe fixes the model/code/version
         # identity. Launch must compare that identity before publishing pages.
         return {'processing_version': PROCESSING_VERSION, 'engine': engine,
-                'pipeline_code_sha256': file_sha256(Path(__file__)),
+                'pipeline_code_sha256': module_file_sha256(Path(__file__)),
                 'adapter_versions': {name: _version(name) for name in packages},
-                'adapter_code': {**digital_code, 'omarchy.py': file_sha256(Path(__file__).parent / 'adapters' / 'omarchy.py')},
+                'adapter_code': {**digital_code, 'omarchy.py': module_file_sha256(Path(__file__).parent / 'adapters' / 'omarchy.py')},
                 'ocr': omarchy_configuration(),
                 'driver': 'persistent_remote_batch', 'scope_policy': 'full_document_only',
                 'remote_services': True, 'asset_scale': ASSET_SCALE,
@@ -433,11 +585,11 @@ def processing_config(engine, ocr_ready):
                 raise RuntimeError('Local model checksum changed; model is not ready.')
             models.append({'file': item['file'], 'sha256': item['sha256']})
     return {'processing_version': PROCESSING_VERSION, 'engine': engine,
-            'pipeline_code_sha256': file_sha256(Path(__file__)),
+            'pipeline_code_sha256': module_file_sha256(Path(__file__)),
             'page_resilience': {'attempts': PAGE_ATTEMPTS, 'timeout_seconds': PAGE_TIMEOUT_SECONDS,
                                 'isolation': 'warm_spawn_process', 'fallback': 'original_page_once'},
             'adapter_versions': {name: _version(name) for name in packages},
-            'adapter_code': {**digital_code, 'docling.py': file_sha256(Path(__file__).parent / 'adapters' / 'docling.py')},
+            'adapter_code': {**digital_code, 'docling.py': module_file_sha256(Path(__file__).parent / 'adapters' / 'docling.py')},
             'models': models, 'ocr_ready': ocr_ready if engine != 'digital' else False,
             'ocr': {'backend': 'ocrmac', 'language': ['en-US'], 'recognition': 'accurate',
                     'force_full_page': True, 'layout_table_device': 'cpu', 'threads': 2,
@@ -587,7 +739,7 @@ def validated_checkpoint(output, page_number, identity, source_sha256, expected=
             'sha256': sha256, 'bytes': path.stat().st_size}, summary
 
 
-def convert_pdf(source, output, engine='auto', start_page=1, end_page=None, emit=None, *, sharded=False, resume=False):
+def convert_pdf(source, output, engine='auto', start_page=1, end_page=None, emit=None, *, sharded=False, resume=False, cancel_requested=None):
     import fcntl
 
     source, output = Path(source).resolve(), Path(output).resolve()
@@ -609,10 +761,10 @@ def convert_pdf(source, output, engine='auto', start_page=1, end_page=None, emit
         except BlockingIOError as error:
             raise RuntimeError('Another conversion owns this output directory.') from error
         return _convert_locked(source, output, engine, start_page, end_page,
-                               emit or (lambda event: None), sharded, resume)
+                               emit or (lambda event: None), sharded, resume, cancel_requested)
 
 
-def _convert_locked(source, output, engine, start_page, end_page, emit, sharded, resume):
+def _convert_locked(source, output, engine, start_page, end_page, emit, sharded, resume, cancel_requested=None):
     from .adapters.digital import DigitalAdapter
 
     started = time.perf_counter()
@@ -735,6 +887,13 @@ def _convert_locked(source, output, engine, start_page, end_page, emit, sharded,
             remote = OmarchyAdapter(source, output, digital, start_page, stop, emit,
                                     pages=missing_pages, expected_configuration=config['ocr'])
         for page_number in missing_pages:
+            if cancel_requested is not None and cancel_requested():
+                # The embedded supervisor stops cooperatively at page
+                # boundaries; atomically saved pages are retained for resume.
+                emit({'event': 'interrupted', 'category': 'cancelled',
+                      'done_pages': len(result['pages']), 'error': 'Conversion cancelled at a page boundary.'})
+                raise PageAttemptError('Conversion cancelled at a page boundary; completed pages retained.',
+                    category='cancelled')
             page_started = time.perf_counter()
             page = (remote.convert_page(page_number) if remote is not None else
                     convert_resilient_page(worker, digital, page_number, source, original_stat, emit, run_id))
@@ -787,7 +946,9 @@ def _convert_locked(source, output, engine, start_page, end_page, emit, sharded,
         emit({'event': 'completed', 'done_pages': len(result['pages']), 'result_path': 'result.json', 'metrics': result['metrics']})
         return result
     except Exception as error:
+        import traceback as _traceback
         failure = {'event': 'failed', 'category': classify_error(error), 'error': str(error),
+                   'traceback': ''.join(_traceback.format_exception(type(error), error, error.__traceback__))[:8000],
                    'done_pages': result['metrics']['done_pages'], 'elapsed_ms': round((time.perf_counter()-started)*1000, 3)}
         try:
             atomic_json(output / f'failure-{time.time_ns()}.json', failure)

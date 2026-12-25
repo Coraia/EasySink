@@ -41,6 +41,9 @@ class ReaderProfile:
     l1_enabled: bool = True
     # Append to preserve legacy positional constructors (including CLI callers).
     focus_domains: set[str] = field(default_factory=set)
+    onboarding_completed: bool = False
+    guides_seen: set[str] = field(default_factory=set)
+    guides_v2_completed: bool = False
 
     def rank_threshold(self) -> int:
         return max(500, self.vocab_size)

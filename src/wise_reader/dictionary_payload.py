@@ -112,11 +112,26 @@ def compact_gloss(senses: tuple[Sense, ...], max_len: int) -> str:
     ordered = preferred[:1] + [s for s in preferred[1:] if s.domains]
     ordered += [s for s in preferred[1:] if not s.domains]
     parts = []
+    seen_alternatives: set[str] = set()
     for sense in ordered:
-        value = ("".join(f"[{label}]" for label in sense.labels)
-                 + re.sub(r"\s+", " ", sense.text))
+        text = re.sub(r"\s+", " ", sense.text)
         if sense.language == "zh":
-            value = re.sub(r"([,，;；])\s+", r"\1", value)
+            text = re.sub(r"([,，;；])\s+", r"\1", text)
+            alternatives = [a.strip() for a in re.split(r"[,，;；]", text) if a.strip()]
+            fresh = [a for a in alternatives if a not in seen_alternatives]
+            seen_alternatives.update(alternatives)
+            if parts and not fresh:
+                # A later domain/POS line whose every alternative already
+                # appeared above adds only noise to the compact gloss.
+                continue
+            if len(fresh) != len(alternatives):
+                text = ",".join(fresh)
+        else:
+            key = text.strip()
+            if key in seen_alternatives:
+                continue
+            seen_alternatives.add(key)
+        value = "".join(f"[{label}]" for label in sense.labels) + text
         if value and value not in parts:
             parts.append(value)
     full = " / ".join(parts)
@@ -141,3 +156,37 @@ def compact_gloss(senses: tuple[Sense, ...], max_len: int) -> str:
         snippets.append(snippet)
         room -= len(snippet) + separator
     return (" / ".join(snippets) + "…")[:max_len]
+
+
+INLINE_GLOSS_MAX_LEN = 16
+
+
+def inline_gloss(senses: tuple[Sense, ...], max_len: int = INLINE_GLOSS_MAX_LEN) -> str:
+    """The shortest quiet hint for inline reflow: first sense, first one or two
+    comma alternatives. Domain senses and POS lines beyond the first never
+    appear inline; the word popover keeps the lossless detail."""
+    preferred = [s for s in senses if s.language == "zh"]
+    if not preferred:
+        preferred = [s for s in senses if s.language == "en"]
+    if not preferred:
+        return ""
+    prefix = "".join(f"[{label}]" for label in preferred[0].labels)
+    budget = max_len - len(prefix)
+    text = re.sub(r"\s+", " ", preferred[0].text)
+    if preferred[0].language == "zh":
+        text = re.sub(r"([,，;；])\s+", r"\1", text)
+        alternatives = [a.strip() for a in re.split(r"[,，;；]", text) if a.strip()]
+        if not alternatives:
+            return ""
+        first = alternatives[0]
+        if len(first) > budget:
+            return first[: max(1, max_len - 1)] + "…"
+        if len(alternatives) > 1:
+            second = alternatives[1]
+            if len(second) <= budget and len(first) + 1 + len(second) <= budget + 2:
+                return prefix + first + "," + second
+        return prefix + first
+    elif len(text) > max_len:
+        head = text[:max_len]
+        text = head.rsplit(" ", 1)[0] + "…" if " " in head else head[:-1] + "…"
+    return text

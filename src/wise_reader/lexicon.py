@@ -21,6 +21,7 @@ from wise_reader.dictionary_payload import (
     SOURCE,
     compact_gloss,
     full_detail,
+    inline_gloss,
     parse_senses,
 )
 from wise_reader.settings import ROOT
@@ -107,6 +108,10 @@ class Entry:
     def gloss(self, max_len: int = 48) -> str:
         """Compact candidates; ellipsis signals omitted text, full_gloss is lossless."""
         return compact_gloss(self.senses, max_len)
+
+    def inline_gloss(self) -> str:
+        """Quiet one-line hint for inline reflow annotations."""
+        return inline_gloss(self.senses)
 
 
 class Lexicon:

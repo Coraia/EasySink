@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 import traceback
 from urllib.parse import urlsplit
@@ -25,6 +26,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from wise_reader.pdf_lab.worker import worker_python
+from wise_reader.platforms import embedded_runtime
 from . import enhancement_provider as provider
 from .uploads import error
 
@@ -445,22 +447,32 @@ class EnhancementService:
         if original.is_symlink() or not original.resolve().is_relative_to(originals):
             raise error(409, 'source_changed', 'The registered PDF original is unavailable.')
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        async with self.render_lock:
-            process = await asyncio.create_subprocess_exec(str(worker_python()),
-                str(Path(__file__).with_name('enhancement_render.py')), str(original), str(number),
-                json.dumps(region, allow_nan=False), str(destination),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL)
-            try:
-                out, _ = await asyncio.wait_for(process.communicate(), timeout=30)
-            except BaseException:
-                if process.returncode is None:
-                    process.kill()
-                    await process.wait()
-                raise
-        if process.returncode != 0:
-            raise error(422, 'source_render_failed', 'Cannot render the selected original page/region. Check coordinates and PDF rendering availability.')
-        metadata = json.loads(out)
+        if embedded_runtime():
+            # The embedded runtime cannot spawn renderer subprocesses; run the
+            # identical bounded renderer in-process under the same lock.
+            from .enhancement_render import render
+            async with self.render_lock:
+                try:
+                    metadata = await asyncio.wait_for(asyncio.to_thread(render, original, number, region, destination), timeout=30)
+                except (asyncio.TimeoutError, ValueError):
+                    raise error(422, 'source_render_failed', 'Cannot render the selected original page/region. Check coordinates and PDF rendering availability.')
+        else:
+            async with self.render_lock:
+                process = await asyncio.create_subprocess_exec(str(worker_python()),
+                    str(Path(__file__).with_name('enhancement_render.py')), str(original), str(number),
+                    json.dumps(region, allow_nan=False), str(destination),
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL)
+                try:
+                    out, _ = await asyncio.wait_for(process.communicate(), timeout=30)
+                except BaseException:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+                    raise
+            if process.returncode != 0:
+                raise error(422, 'source_render_failed', 'Cannot render the selected original page/region. Check coordinates and PDF rendering availability.')
+            metadata = json.loads(out)
         if metadata['source_sha256'] != source['file_sha256']:
             raise error(409, 'source_changed', 'Original checksum no longer matches the registered book.')
         os.chmod(destination, 0o600)

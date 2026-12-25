@@ -31,6 +31,7 @@ fun gitRevision(): String {
 
 val repoRoot = rootProject.projectDir.parentFile
 val generatedWebAssetsRoot = layout.buildDirectory.dir("generated/easysinkAssets")
+val appVersionCode = 1553
 
 val syncSharedWebAssets by tasks.registering(Sync::class) {
     from(File(repoRoot, "web")) {
@@ -38,6 +39,12 @@ val syncSharedWebAssets by tasks.registering(Sync::class) {
     }
     into(generatedWebAssetsRoot)
     exclude("**/.DS_Store")
+    // Stamp the APK's versionCode into the web tree: overlay updates compare
+    // their build number against it on the same monotonic integer line, so a
+    // newer APK always supersedes older overlays when it re-extracts assets.
+    doLast {
+        File(generatedWebAssetsRoot.get().asFile, "web/build-number.txt").writeText("$appVersionCode\n")
+    }
 }
 
 android {
@@ -48,8 +55,8 @@ android {
         applicationId = "com.coraia.easysink"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1500
-        versionName = "1.5.0"
+        versionCode = appVersionCode
+        versionName = "1.5.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -111,13 +118,19 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDir(syncSharedWebAssets)
+            assets.srcDir(generatedWebAssetsRoot)
         }
     }
 
     androidResources {
         noCompress += listOf("bin", "db")
     }
+}
+
+// The shared web assets must be re-synced from the repo before every asset merge;
+// passing the Sync task itself to srcDir only forwards the path and never runs it.
+tasks.withType<com.android.build.gradle.tasks.MergeSourceSetFolders>().configureEach {
+    dependsOn(syncSharedWebAssets)
 }
 
 chaquopy {

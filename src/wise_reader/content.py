@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
@@ -154,14 +156,26 @@ class SemanticHTML(HTMLParser):
         "tr": "table-row",
     }
 
-    def __init__(self):
+    NOTE_TYPES = {"footnote", "endnote", "rearnote", "note"}
+    MARKER = re.compile(r"^(?:\d{1,3}|[*\u2020\u2021\u00a7])$")
+
+    def __init__(self, notes=False):
         super().__init__(convert_charrefs=True)
+        self.notes = notes
         self.blocks = []
         self.buf = []
         self.kind = "paragraph"
         self.skip = 0
         self.stack = []
         self.rows = []
+        self.roles = []
+        self.ids = []
+        self.links = []
+        self.sups = []
+        self.open_ids = []
+        self.open_links = []
+        self.open_sups = []
+        self.note_depth = 0
 
     def current_kind(self):
         if "pre" in self.stack:
@@ -186,7 +200,30 @@ class SemanticHTML(HTMLParser):
             text.strip("\r\n") if self.kind == "code" else re.sub(r"\s+", " ", text).strip()
         )
         if text:
-            self.blocks.append({"type": self.kind, "text": text})
+            block = {"type": "footnote" if self.notes and self.note_depth else self.kind, "text": text}
+            if self.notes:
+                raw = "".join(self.buf)
+                mapping = _collapse_map(raw, code=self.kind == "code")
+                block["_ids"] = [
+                    {"id": item["id"], "start": _map_pos(mapping, item["start"])}
+                    for item in self.ids
+                ]
+                block["_links"] = [
+                    {**item, "start": _map_pos(mapping, item["start"]), "end": _map_pos(mapping, item["end"])}
+                    for item in self.links
+                    if item["end"] > item["start"]
+                ]
+                styles = [
+                    {"kind": "sup", "start": _map_pos(mapping, item["start"]), "end": _map_pos(mapping, item["end"])}
+                    for item in self.sups
+                    if item["end"] > item["start"]
+                ]
+                if styles:
+                    block["inline_styles"] = styles
+            self.blocks.append(block)
+            self.ids = []
+            self.links = []
+            self.sups = []
         self.buf = []
 
     def handle_starttag(self, tag, attrs):
@@ -216,6 +253,23 @@ class SemanticHTML(HTMLParser):
                 self.blocks.append({"type": "caption", "text": f"[图片：{alt}]"})
         if tag not in ("br", "img", "hr", "meta", "link", "input", "wbr", "source"):
             self.stack.append(tag)
+            if self.notes:
+                attr = dict(attrs)
+                role = attr.get("epub:type") or attr.get("type") or ""
+                self.roles.append(role)
+                if any(part in self.NOTE_TYPES for part in role.split()):
+                    self.note_depth += 1
+                if attr.get("id"):
+                    self.open_ids.append(attr["id"])
+                    self.ids.append({"id": attr["id"], "start": len("".join(self.buf))})
+                if tag == "a" and attr.get("href"):
+                    self.open_links.append({
+                        "href": attr["href"],
+                        "role": role,
+                        "start": len("".join(self.buf)),
+                    })
+                if tag == "sup":
+                    self.open_sups.append(len("".join(self.buf)))
         self.kind = self.current_kind()
 
     def handle_endtag(self, tag):
@@ -241,7 +295,20 @@ class SemanticHTML(HTMLParser):
         if tag in self.stack:
             # Tolerate missing closing tags without leaking a child role.
             i = len(self.stack) - 1 - self.stack[::-1].index(tag)
+            closed = self.stack[i:]
             del self.stack[i:]
+            if self.notes:
+                for name in reversed(closed):
+                    role = self.roles.pop() if self.roles else ""
+                    if any(part in self.NOTE_TYPES for part in role.split()):
+                        self.note_depth = max(0, self.note_depth - 1)
+                    if name == "a" and self.open_links:
+                        link = self.open_links.pop()
+                        link["end"] = len("".join(self.buf))
+                        link["text"] = "".join(self.buf)[link["start"]:link["end"]]
+                        self.links.append(link)
+                    if name == "sup" and self.open_sups:
+                        self.sups.append({"start": self.open_sups.pop(), "end": len("".join(self.buf))})
         self.kind = self.current_kind()
 
     def handle_data(self, data):
@@ -253,8 +320,37 @@ class SemanticHTML(HTMLParser):
                 self.buf.append(data)
 
 
-def html_blocks(raw):
-    parser = SemanticHTML()
+def _collapse_map(raw, *, code=False):
+    if code:
+        trimmed = raw.strip("\r\n")
+        lead = len(raw) - len(raw.lstrip("\r\n"))
+        return [min(len(trimmed), max(0, i - lead)) for i in range(len(raw) + 1)]
+    mapping = [0]
+    out = 0
+    started = False
+    pending_space = False
+    for ch in raw:
+        if ch.isspace():
+            pending_space = started
+            mapping.append(out)
+            continue
+        if pending_space:
+            out += 1
+            pending_space = False
+        started = True
+        out += 1
+        mapping.append(out)
+    return mapping
+
+
+def _map_pos(mapping, pos):
+    if not mapping:
+        return 0
+    return mapping[min(max(pos, 0), len(mapping) - 1)]
+
+
+def html_blocks(raw, notes=False):
+    parser = SemanticHTML(notes=notes)
     parser.feed(raw)
     parser.close()
     while parser.rows:
@@ -266,6 +362,91 @@ def html_blocks(raw):
         b["end"] = pos + len(b["text"])
         pos = b["end"] + 2
     return identify(parser.blocks)
+
+
+def _resolve_href(base, href):
+    parsed = urlsplit(href)
+    if parsed.scheme or parsed.netloc:
+        return None
+    if not parsed.path:
+        return base, unquote(parsed.fragment)
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(base), unquote(parsed.path)))
+    if path.startswith("../") or path.startswith("/"):
+        return None
+    return path, unquote(parsed.fragment)
+
+
+def _utf16_offset(text, pos):
+    return len(text[:pos].encode("utf-16-le")) // 2
+
+
+def link_epub_footnotes(chapters):
+    """Pair EPUB noterefs with footnote targets across chapter files."""
+    targets = {}
+    for chapter in chapters:
+        path = chapter["path"]
+        for block in chapter["blocks"]:
+            block["_path"] = path
+            for item in block.get("_ids") or []:
+                targets[(path, item["id"])] = (block, item["start"])
+    for chapter in chapters:
+        path = chapter["path"]
+        for block in chapter["blocks"]:
+            for link in block.get("_links") or []:
+                marker = (link.get("text") or "").strip()
+                role = link.get("role") or ""
+                if "noteref" not in role.split() and not SemanticHTML.MARKER.fullmatch(marker):
+                    continue
+                resolved = _resolve_href(path, link["href"])
+                if not resolved or not resolved[1]:
+                    continue
+                target = targets.get(resolved)
+                if not target:
+                    continue
+                note, note_start = target
+                note["type"] = "footnote"
+                start, end = link["start"], link["end"]
+                if end <= start:
+                    continue
+                styles = block.setdefault("inline_styles", [])
+                if not any(style["start"] == start and style["end"] == end for style in styles):
+                    styles.append({"kind": "sup", "start": start, "end": end})
+                note_styles = note.setdefault("inline_styles", [])
+                note_end = note_start + len(marker)
+                if note["text"][note_start:note_end] != marker:
+                    found = note["text"].find(marker)
+                    if found >= 0:
+                        note_start, note_end = found, found + len(marker)
+                    else:
+                        note_end = min(len(note["text"]), note_start + 1)
+                if not any(style["start"] == note_start and style["end"] == note_end for style in note_styles):
+                    note_styles.append({"kind": "sup", "start": note_start, "end": note_end})
+                # Frontend anchors and footnote links use UTF-16 code units; inline_styles uses code points.
+                start_u16 = _utf16_offset(block["text"], start)
+                end_u16 = _utf16_offset(block["text"], end)
+                note_start_u16 = _utf16_offset(note["text"], note_start)
+                note_end_u16 = _utf16_offset(note["text"], note_end)
+                block.setdefault("footnote_links", []).append({
+                    "id": note["id"],
+                    "marker": marker,
+                    "start": start_u16,
+                    "end": end_u16,
+                    "note_start": note_start_u16,
+                    "path": note.get("_path"),
+                })
+                note.setdefault("footnote_references", []).append({
+                    "id": block["id"],
+                    "marker": marker,
+                    "start": start_u16,
+                    "note_start": note_start_u16,
+                    "note_end": note_end_u16,
+                    "path": block.get("_path"),
+                })
+        for block in chapter["blocks"]:
+            block.pop("_ids", None)
+            block.pop("_links", None)
+            block.pop("_path", None)
+    return chapters
 
 
 def put_content(store, doc_id, text, blocks=None):

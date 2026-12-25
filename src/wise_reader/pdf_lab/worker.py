@@ -12,18 +12,22 @@ import inspect
 import json
 import math
 import os
+import queue
 import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from .adapters.mineru import asset_holders, validate_formula_contract
 
+from .conversion import get_capabilities
 from .storage import ACTIVE_STATES, LabStore
+from wise_reader.platforms import embedded_runtime
 from wise_reader.settings import ROOT
 
 CONVERTER = ROOT / "scripts/pdf_lab_convert.py"
@@ -63,6 +67,9 @@ async def stop_process_group(pid: int):
             return
         await asyncio.sleep(.05)
     raise RuntimeError("Owned PDF process group did not exit after SIGKILL.")
+
+
+ANDROID_EMBEDDED = embedded_runtime()
 
 
 def worker_python() -> Path:
@@ -375,51 +382,22 @@ class LocalWorkers:
             cached = self.cached_capabilities.get(include_remote)
             if not fresh and cached and time.monotonic() - self.capability_time[include_remote] < 10:
                 return copy.deepcopy(cached)
-            reason = "Conversion entry point is not ready."
-            result = None
-            if CONVERTER.is_file() and not self.closing:
-                process = None
-                try:
-                    async with self.lock:
-                        if self.closing:
-                            raise ValueError("PDF service is stopping.")
-                        process = await asyncio.create_subprocess_exec(
-                            str(worker_python()), str(CONVERTER),
-                            "--capabilities" if include_remote else "--local-capabilities", cwd=ROOT,
-                            env=local_environment(), stdin=asyncio.subprocess.DEVNULL,
-                            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                            start_new_session=True)
-                        self.probes.add(process)
-                    try:
-                        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=7)
-                    except asyncio.CancelledError:
-                        await self.terminate(process)
-                        raise
-                    except asyncio.TimeoutError:
-                        await self.terminate(process)
-                        raise ValueError("Capability probe timed out.")
-                    if process.returncode or len(stdout) > 256 * 1024:
-                        raise ValueError("Capability probe failed.")
-                    result = json.loads(stdout)
-                    if not isinstance(result, dict):
-                        raise ValueError("Capability probe must return an object.")
-                    adapters = result.get("adapters")
-                    if not isinstance(adapters, list) or any(
-                        not isinstance(a, dict) or not isinstance(a.get("id"), str)
-                        or type(a.get("available")) is not bool for a in adapters
-                    ):
-                        raise ValueError("Capability probe returned an invalid contract.")
-                except (OSError, ValueError) as exc:
-                    reason = str(exc)
-                    result = None
-                finally:
-                    if process is not None:
-                        await self.terminate(process)
-                        self.probes.discard(process)
-            if result is None:
-                result = {"adapters": [{"id": "digital", "label": "Local digital text",
-                    "available": False, "missing_reason": reason, "supports_ocr": False,
-                    "version": None}]}
+            if ANDROID_EMBEDDED:
+                # The embedded runtime cannot spawn the converter CLI, so probe
+                # the in-process digital adapter directly. OCR engines and
+                # Omarchy are desktop/remote-only; report them honestly absent.
+                result = await asyncio.to_thread(get_capabilities, include_remote=False)
+                for adapter in result["adapters"]:
+                    if adapter["id"] != "digital":
+                        adapter["available"] = False
+                        adapter["missing_reason"] = "此引擎仅在电脑端提供；手机端使用本机数字文本引擎。"
+                result["adapters"] = [a for a in result["adapters"] if a["id"] == "digital"]
+            else:
+                result = await self._probe_capabilities(include_remote)
+                if result is None:
+                    result = {"adapters": [{"id": "digital", "label": "Local digital text",
+                        "available": False, "missing_reason": "Conversion entry point is not ready.",
+                        "supports_ocr": False, "version": None}]}
             result["cloud_enabled"] = False
             result["supported_actions"] = ["convert", "pause", "resume", "cancel", "recognize"]
             result["limits"] = {"upload_bytes": 256 * 1024 * 1024, "source_pages": 10000,
@@ -428,6 +406,49 @@ class LocalWorkers:
             self.cached_capabilities[include_remote] = result
             self.capability_time[include_remote] = time.monotonic()
             return copy.deepcopy(result)
+
+    async def _probe_capabilities(self, include_remote):
+        """Spawn the converter CLI probe; None means the probe never ran or failed."""
+        if not CONVERTER.is_file() or self.closing:
+            return None
+        process = None
+        try:
+            async with self.lock:
+                if self.closing:
+                    raise ValueError("PDF service is stopping.")
+                process = await asyncio.create_subprocess_exec(
+                    str(worker_python()), str(CONVERTER),
+                    "--capabilities" if include_remote else "--local-capabilities", cwd=ROOT,
+                    env=local_environment(), stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True)
+                self.probes.add(process)
+            try:
+                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=7)
+            except asyncio.CancelledError:
+                await self.terminate(process)
+                raise
+            except asyncio.TimeoutError:
+                await self.terminate(process)
+                raise ValueError("Capability probe timed out.")
+            if process.returncode or len(stdout) > 256 * 1024:
+                raise ValueError("Capability probe failed.")
+            result = json.loads(stdout)
+            if not isinstance(result, dict):
+                raise ValueError("Capability probe must return an object.")
+            adapters = result.get("adapters")
+            if not isinstance(adapters, list) or any(
+                not isinstance(a, dict) or not isinstance(a.get("id"), str)
+                or type(a.get("available")) is not bool for a in adapters
+            ):
+                raise ValueError("Capability probe returned an invalid contract.")
+            return result
+        except (OSError, ValueError):
+            return None
+        finally:
+            if process is not None:
+                await self.terminate(process)
+                self.probes.discard(process)
 
     async def engine_error(self, engine: str, *, fresh=True):
         capabilities = await self.capabilities(include_remote=engine == "omarchy", fresh=fresh)
@@ -673,6 +694,9 @@ class LocalWorkers:
             job.add_done_callback(self.notifications.discard)
 
     async def run(self, task_id: str, resume: bool = False):
+        if ANDROID_EMBEDDED:
+            await self.run_embedded(task_id, resume=resume)
+            return
         async with self.capacity:
             task = self.store.task(task_id)
             if task["state"] != "queued" or self.closing:
@@ -825,6 +849,168 @@ class LocalWorkers:
                 if self.processes.get(task_id) is process:
                     self.processes.pop(task_id, None)
                 self.store.update(task_id, pid=None)
+                self.headers.pop(task_id, None)
+
+    async def run_embedded(self, task_id: str, resume: bool = False):
+        """In-process conversion for the embedded (Chaquopy/Android) runtime.
+
+        Reuses convert_pdf, whose PageProcess already routes page engines
+        through an embedded thread session. A watchdog task polls the
+        registry state so stop()/cancel() keep responsive control while the
+        native converter blocks its worker thread.
+        """
+        async with self.capacity:
+            task = self.store.task(task_id)
+            if task["state"] != "queued" or self.closing:
+                return
+            readiness_error = await self.engine_error(task["engine"], fresh=True)
+            async with self.lock:
+                task = self.store.task(task_id)
+                if task["state"] != "queued" or self.closing:
+                    return
+                if readiness_error:
+                    self.store.update(task_id, state="paused", pid=None, error={**readiness_error,
+                        "message": readiness_error["message"] + " 原件和已完成内容保留；恢复服务后可继续转换。"})
+                    self.dispatch_notification(task_id)
+                    return
+            book = self.store.book(task["book_id"])
+            output = self.store.output(task)
+            from .conversion import convert_pdf
+            events = queue.Queue(maxsize=256)
+
+            def emit(event):
+                try:
+                    events.put_nowait(event)
+                except queue.Full:
+                    pass
+
+            def convert():
+                def cancelled():
+                    current = self.store.task(task_id)
+                    return current is None or current["state"] in {"paused", "cancelled"} or self.closing
+                try:
+                    return convert_pdf(self.store.source(book), output, task["engine"],
+                        task["start_page"], task["end_page"], emit, sharded=True, resume=resume,
+                        cancel_requested=cancelled)
+                except BaseException:
+                    import traceback
+                    try:
+                        Path(output).mkdir(parents=True, exist_ok=True)
+                        (Path(output) / "embedded-error.txt").write_text(traceback.format_exc())
+                    except OSError:
+                        pass
+                    raise
+
+            outcome = asyncio.create_task(asyncio.to_thread(convert))
+            now = time.time()
+            self.store.update(task_id, state="running", pid=None, error=None, metrics={
+                **task["metrics"], "conversion_started_at": task["metrics"].get("conversion_started_at", now),
+                "last_started_at": now, "resume_count": task["metrics"].get("resume_count", 0) + int(resume),
+                "quality_reviewed": False})
+            failure = None
+
+            async def process_event(event):
+                nonlocal failure
+                if event.get("event") == "page_completed":
+                    async with self.lock:
+                        current = self.store.task(task_id)
+                        if current["state"] != "running" or self.closing:
+                            return
+                        number = event.get("page_number")
+                        if type(number) is not int or event.get("result_path", "result.json") != "result.json":
+                            raise ValueError("Invalid page completion event.")
+                        updated = await asyncio.to_thread(self.publish, current, number,
+                            event.get("page_path"), conversion_metrics=event.get("metrics"))
+                        published = updated["done_pages"] > current["done_pages"]
+                    if published:
+                        self.dispatch_notification(task_id, number)
+                elif event.get("event") == "page_attempt" and event.get("status") == "failed":
+                    async with self.lock:
+                        current = self.store.task(task_id)
+                        if current["state"] == "running" and not self.closing:
+                            self.store.update(task_id, metrics={**current["metrics"],
+                                "last_page_attempt_error": {key: event.get(key) for key in
+                                    ("page_number", "attempt", "max_attempts", "elapsed_ms", "error", "retryable")}})
+                elif event.get("event") in {"error", "failed"}:
+                    failure = {"code": event.get("category", event.get("code", "conversion_failed")),
+                               "message": str(event.get("message", event.get("error", "Conversion failed.")))[:1000]}
+
+            try:
+                stopped = False
+                while not outcome.done():
+                    # Never block the event loop on the converter thread's queue:
+                    # poll briefly, yield, and re-check the lifecycle registry.
+                    while True:
+                        try:
+                            event = events.get_nowait()
+                        except queue.Empty:
+                            break
+                        await process_event(event)
+                    await asyncio.sleep(0.2)
+                    current = self.store.task(task_id)
+                    if current is None or current["state"] in {"paused", "cancelled"} or self.closing:
+                        stopped = True
+                        break
+                if stopped:
+                    return
+                # Drain events the converter produced just before finishing.
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    await process_event(event)
+                try:
+                    error = outcome.result()
+                except Exception as exc:
+                    error = exc
+                async with self.lock:
+                    current = self.store.task(task_id)
+                    if current["state"] in {"cancelled", "paused"} or self.closing:
+                        return
+                    if not isinstance(error, Exception):
+                        before = set(self.published_numbers(current))
+                        current = await asyncio.to_thread(self.publish, current)
+                        recovered_numbers = [number for number in self.published_numbers(current) if number not in before]
+                        if current["done_pages"] != current["total_pages"]:
+                            raise ValueError("Converter exited without completing the requested range.")
+                        metrics = {**current["metrics"], "range_completed_at": time.time(),
+                                   "range_conversion_ms": round((time.time() - current["metrics"]["conversion_started_at"]) * 1000, 3),
+                                   "exit_code": 0}
+                        if (current["start_page"], current["end_page"]) == (1, book["page_count"]):
+                            metrics["whole_book_conversion_finished_at"] = time.time()
+                        self.store.update(task_id, state="completed", error=None, metrics=metrics)
+                    else:
+                        recovered_numbers = []
+                        current = self.store.task(task_id)
+                        if failure is None:
+                            failure = {"code": "conversion_failed", "message": str(error)[:1000]}
+                        if getattr(error, "category", None) == "cancelled" or failure.get("code") == "cancelled":
+                            self.store.update(task_id, state="paused", error={
+                                "code": "user_cancelled", "message": "Local work cancelled; completed pages retained. Resume explicitly."})
+                            return
+                        self.store.update(task_id, state="partial" if current["done_pages"] else "failed",
+                            error=failure, metrics={**current["metrics"], "exit_code": 1})
+                for number in recovered_numbers:
+                    self.dispatch_notification(task_id, number)
+                self.dispatch_notification(task_id)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                current = self.store.task(task_id)
+                if current["state"] not in {"paused", "cancelled"}:
+                    self.store.update(task_id, state="partial" if current["done_pages"] else "failed",
+                        error={"code": "space_insufficient" if isinstance(exc, OSError) and exc.errno == 28 else "worker_contract_failed",
+                               "message": str(exc)[:1000]})
+                    if current['done_pages']:
+                        self.dispatch_notification(task_id)
+            finally:
+                if not outcome.done():
+                    # convert_pdf checks the registry per page and will stop at
+                    # the next page boundary; never abandon its thread silently.
+                    current = self.store.task(task_id)
+                    if current is not None and current["state"] in ACTIVE_STATES:
+                        self.store.update(task_id, state="paused", error={
+                            "code": "service_interrupted", "message": "Local work paused; completed pages retained."})
+                await outcome
                 self.headers.pop(task_id, None)
 
     @staticmethod

@@ -16,12 +16,15 @@ from xml.etree import ElementTree as ET
 
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from markdown_it import MarkdownIt
 
+from wise_reader import book_sources
 from wise_reader import content
 from wise_reader import external_import
 from wise_reader import gutenberg_catalog
+from wise_reader import source_plugins
 from wise_reader.plugins.runtime import PluginContext, require_plugin
 
 PLUGIN_ID = "importer"
@@ -29,6 +32,67 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_CHAPTERS = 500
 MAX_EXPANDED = 100 * 1024 * 1024
 EPUB_CONTAINER = "META-INF/container.xml"
+
+# In-memory progress registry for public-domain downloads so the client can poll
+# honest progress while the synchronous import endpoints keep their contract.
+_download_progress: dict[str, dict] = {}
+_download_progress_lock = threading.Lock()
+
+
+class SourceFallbackCandidate(BaseModel):
+    source_id: str = Field(min_length=2, max_length=40)
+    edition_key: str = Field(min_length=1, max_length=260)
+    title: str = Field(default="", max_length=300)
+    author: str = Field(default="", max_length=200)
+
+
+class SourceImportIn(BaseModel):
+    source_id: str = Field(min_length=2, max_length=40)
+    edition_key: str = Field(min_length=1, max_length=260)
+    title: str = Field(default="", max_length=300)
+    author: str = Field(default="", max_length=200)
+    replace_book_id: int | None = None
+    import_id: str = Field(default="", max_length=64)
+    fallbacks: list[SourceFallbackCandidate] = Field(default_factory=list, max_length=6)
+
+
+class EditionRatingIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    note: str = Field(default="", max_length=200)
+
+
+class SourcePluginInstallIn(BaseModel):
+    url: str = Field(min_length=8, max_length=500)
+
+
+class SourcePluginPatchIn(BaseModel):
+    enabled: bool
+
+
+def _progress_key(kind: str, ident: int | str) -> str:
+    return f"{kind}:{ident}"
+
+
+def _record_progress(kind: str, ident: int | str, stage: str, done: int = 0, total: int | None = None, **extra):
+    payload = {
+        "stage": stage,
+        "bytes_done": done,
+        "bytes_total": total,
+        **extra,
+    }
+    with _download_progress_lock:
+        _download_progress[_progress_key(kind, ident)] = payload
+
+
+def _clear_progress(kind: str, ident: int | str):
+    with _download_progress_lock:
+        _download_progress.pop(_progress_key(kind, ident), None)
+
+
+def read_progress(kind: str, ident: int | str) -> dict | None:
+    with _download_progress_lock:
+        entry = _download_progress.get(_progress_key(kind, ident))
+        return dict(entry) if entry else None
 
 
 def start_url_import(app: FastAPI, store):
@@ -55,6 +119,7 @@ def migrate(store):
     """)
     external_import.migrate(store)
     gutenberg_catalog.migrate(store)
+    book_sources.migrate(store)
 
 
 def epub_fingerprint(data):
@@ -216,14 +281,14 @@ def parse_epub_structured(data):
             ]
             if len(spine) > MAX_CHAPTERS:
                 raise ValueError("超过 500 章，请拆分书籍后导入（尚未保存任何章节）")
-            chapters = []
+            parsed = []
             total_chars = 0
             for idx, ref in enumerate(spine):
                 if ref not in manifest:
                     raise ValueError(f"第 {idx + 1} 章缺少清单记录")
                 path = _resolve(base, manifest[ref])
                 raw = z.read(root + path).decode("utf-8-sig")
-                blocks = content.html_blocks(raw)
+                blocks = content.html_blocks(raw, notes=True)
                 if not blocks:
                     continue
                 text = "\n\n".join(b["text"] for b in blocks)
@@ -236,9 +301,11 @@ def parse_epub_structured(data):
                     (b["text"] for b in blocks if b["type"] == "heading"),
                     f"Chapter {idx + 1}",
                 )
-                chapters.append((heading[:120], text, blocks))
-            if not chapters:
+                parsed.append({"path": path, "heading": heading[:120], "text": text, "blocks": blocks})
+            if not parsed:
                 raise ValueError("EPUB 中没有可读取的文字")
+            content.link_epub_footnotes(parsed)
+            chapters = [(item["heading"], item["text"], item["blocks"], item["path"]) for item in parsed]
             return title.strip()[:200], author.strip()[:160], chapters
     except (
         zipfile.BadZipFile,
@@ -253,7 +320,7 @@ def parse_epub_structured(data):
 
 def parse_epub(data):
     title, author, chapters = parse_epub_structured(data)
-    return title, author, [(t, s) for t, s, _ in chapters]
+    return title, author, [(chapter[0], chapter[1]) for chapter in chapters]
 
 
 def parse_plain(data, filename):
@@ -507,12 +574,15 @@ def _register_url_routes(app: FastAPI, ctx: PluginContext):
 
 
 def _persist_epub_book(
-    store, engine, title: str, author: str, chapters: list, fingerprint: str
+    store, engine, title: str, author: str, chapters: list, fingerprint: str, progress_fn=None
 ) -> dict:
-    prepared = [
-        engine.prepare_import(heading, text, blocks)
-        for heading, text, blocks in chapters
-    ]
+    total = len(chapters)
+    prepared = []
+    for idx, chapter in enumerate(chapters, start=1):
+        heading, text, blocks = chapter[:3]
+        prepared.append(engine.prepare_import(heading, text, blocks))
+        if progress_fn and (idx == total or idx == 1 or idx % 3 == 0):
+            progress_fn(idx, total)
     saved = []
     with store.transaction():
         existing = existing_import(store, fingerprint)
@@ -520,10 +590,13 @@ def _persist_epub_book(
             return existing
         store.execute("DELETE FROM wr_import_source WHERE fingerprint=?", (fingerprint,))
         book_id = content.add_book(store, title, author, "epub")
+        path_docs = {}
         for idx, entry in enumerate(prepared):
             doc = engine.persist_import(entry)
             heading = doc["title"]
             content.add_chapter(store, book_id, idx, heading, doc["id"])
+            if len(chapters[idx]) > 3:
+                path_docs[chapters[idx][3]] = doc["id"]
             saved.append(
                 {
                     "title": heading,
@@ -531,6 +604,21 @@ def _persist_epub_book(
                     "word_count": doc["word_count"],
                 }
             )
+        if path_docs:
+            for chapter in chapters:
+                for block in chapter[2]:
+                    for link in block.get("footnote_links") or []:
+                        if link.get("path") in path_docs:
+                            link["doc_id"] = path_docs[link["path"]]
+                        link.pop("path", None)
+                    for ref in block.get("footnote_references") or []:
+                        if ref.get("path") in path_docs:
+                            ref["doc_id"] = path_docs[ref["path"]]
+                        ref.pop("path", None)
+                store.execute(
+                    "UPDATE wr_content SET blocks=? WHERE doc_id=?",
+                    (json.dumps(chapter[2], ensure_ascii=False), path_docs[chapter[3]]),
+                )
         store.execute(
             "INSERT INTO wr_import_source VALUES(?,?,?)",
             (fingerprint, book_id, len(saved)),
@@ -542,11 +630,11 @@ def _persist_epub_book(
         "source": "epub",
         "reused": False,
         "chapters": saved,
-        "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字；本原型不保留原书版式与脚注链接。",
+        "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字。脚注可点注号跳转。",
     }
 
 
-def import_epub_bytes(store, engine, data: bytes) -> dict:
+def import_epub_bytes(store, engine, data: bytes, progress_fn=None) -> dict:
     try:
         title, author, chapters = parse_epub_structured(data)
         fingerprint = epub_fingerprint(data)
@@ -556,8 +644,14 @@ def import_epub_bytes(store, engine, data: bytes) -> dict:
         raise HTTPException(400, "EPUB 资源损坏或无法读取，尚未导入") from exc
     existing = existing_import(store, fingerprint)
     if existing:
+        if progress_fn:
+            n = len(existing.get("chapters") or []) or 1
+            progress_fn(n, n)
+        existing["notice"] = (
+            "这本 EPUB 已在书架。旧导入不会自动补上脚注；如需脚注跳转，请先删除这本书再重新导入。"
+        )
         return existing
-    return _persist_epub_book(store, engine, title, author, chapters, fingerprint)
+    return _persist_epub_book(store, engine, title, author, chapters, fingerprint, progress_fn=progress_fn)
 
 
 def register(app: FastAPI, ctx: PluginContext):
@@ -625,7 +719,7 @@ def register(app: FastAPI, ctx: PluginContext):
             "source": source,
             "reused": False,
             "chapters": saved,
-            "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字；本原型不保留原书版式与脚注链接。",
+            "notice": "已保留章节、标题、段落、列表和代码。图片显示替代文字。脚注可点注号跳转。",
         }
 
     @router.post("/api/external/import")
@@ -747,10 +841,28 @@ def register(app: FastAPI, ctx: PluginContext):
                 raise HTTPException(400, str(exc)) from exc
         return await _run_cancellable_download(
             request,
-            lambda cancel_event: gutenberg_catalog.sync_official_catalog(
-                ctx.store, cancel_event=cancel_event
-            ),
+            lambda cancel_event: _sync_catalog_tracked(ctx.store, cancel_event),
         )
+
+    @router.get("/api/public-domain/progress")
+    def public_domain_progress(kind: str = Query(..., max_length=20), ident: str = Query("", max_length=60)):
+        if kind not in ("sync", "import"):
+            raise HTTPException(400, "未知的进度类型")
+        entry = read_progress(kind, ident)
+        return entry or {"stage": "idle", "bytes_done": 0, "bytes_total": None}
+
+    def _sync_catalog_tracked(store, cancel_event):
+        def report(done: int, total: int | None):
+            _record_progress("sync", "", "downloading", done, total)
+
+        _record_progress("sync", "", "connecting")
+        try:
+            result = gutenberg_catalog.sync_official_catalog(
+                store, cancel_event=cancel_event, progress_fn=report
+            )
+            return result
+        finally:
+            _clear_progress("sync", "")
 
     @router.get("/api/public-domain/gutenberg/search")
     def gutenberg_search(
@@ -772,15 +884,25 @@ def register(app: FastAPI, ctx: PluginContext):
             )
             if not ext:
                 raise HTTPException(404, "外部书单条目不存在")
-        downloaded = await _run_cancellable_download(
-            request,
-            lambda cancel_event: gutenberg_catalog.download_gutenberg_epub(
-                body.gutenberg_id, cancel_event=cancel_event
-            ),
-        )
-        imported = await run_in_threadpool(
-            import_epub_bytes, ctx.store, ctx.engine, downloaded.body
-        )
+        gid = body.gutenberg_id
+
+        def report(done: int, total: int | None):
+            _record_progress("import", gid, "downloading", done, total)
+
+        _record_progress("import", gid, "connecting")
+        try:
+            downloaded = await _run_cancellable_download(
+                request,
+                lambda cancel_event: gutenberg_catalog.download_gutenberg_epub(
+                    gid, cancel_event=cancel_event, progress_fn=report
+                ),
+            )
+            _record_progress("import", gid, "importing")
+            imported = await run_in_threadpool(
+                import_epub_bytes, ctx.store, ctx.engine, downloaded.body
+            )
+        finally:
+            _clear_progress("import", gid)
         if body.bind_book_id is not None:
             matched = await run_in_threadpool(
                 external_import.bind_external_book,
@@ -794,5 +916,105 @@ def register(app: FastAPI, ctx: PluginContext):
                 "source_url": downloaded.final_url,
             }
         return {**imported, "source_url": downloaded.final_url}
+
+    @router.get("/api/sources/plugins")
+    async def list_source_plugins():
+        plugins = await run_in_threadpool(source_plugins.list_plugins, ctx.store)
+        directory = await run_in_threadpool(source_plugins.featured_directory, ctx.store)
+        return {"plugins": plugins, "directory": directory}
+
+    @router.post("/api/sources/plugins/install")
+    async def install_source_plugin(body: SourcePluginInstallIn):
+        res = await run_in_threadpool(source_plugins.install_plugin_from_url, ctx.store, body.url)
+        res["directory"] = await run_in_threadpool(source_plugins.featured_directory, ctx.store)
+        return res
+
+    @router.patch("/api/sources/plugins/{plugin_id:path}")
+    async def toggle_source_plugin(plugin_id: str, body: SourcePluginPatchIn):
+        res = await run_in_threadpool(source_plugins.set_plugin_enabled, ctx.store, plugin_id, body.enabled)
+        res["directory"] = await run_in_threadpool(source_plugins.featured_directory, ctx.store)
+        return res
+
+    @router.delete("/api/sources/plugins/{plugin_id:path}")
+    async def delete_source_plugin(plugin_id: str):
+        res = await run_in_threadpool(source_plugins.remove_plugin, ctx.store, plugin_id)
+        res["directory"] = await run_in_threadpool(source_plugins.featured_directory, ctx.store)
+        return res
+
+    @router.get("/api/sources/health")
+    async def unified_source_health(force: bool = False):
+        return await run_in_threadpool(book_sources.probe_sources_health, ctx.store, force=force)
+
+    @router.get("/api/sources/search")
+    async def unified_source_search(q: str = Query(..., min_length=2, max_length=160), limit: int = Query(12, ge=1, le=24)):
+        return await run_in_threadpool(book_sources.search_sources, ctx.store, q, limit=limit)
+
+    @router.get("/api/sources/import-progress")
+    def unified_source_import_progress(import_id: str = Query(..., min_length=1, max_length=64)):
+        entry = read_progress("source", import_id)
+        return entry or {
+            "stage": "idle",
+            "percent": 0,
+            "label": "",
+            "bytes_done": 0,
+            "bytes_total": None,
+            "chapters_done": 0,
+            "chapters_total": 0,
+        }
+
+    @router.post("/api/sources/import")
+    async def unified_source_import(body: SourceImportIn, request: Request):
+        imp_id = (body.import_id or "").strip()
+
+        def on_progress(info: dict):
+            if imp_id:
+                _record_progress(
+                    "source",
+                    imp_id,
+                    info.get("stage", "downloading"),
+                    int(info.get("bytes_done") or 0),
+                    info.get("bytes_total"),
+                    percent=info.get("percent"),
+                    label=info.get("label", ""),
+                    chapters_done=int(info.get("chapters_done") or 0),
+                    chapters_total=int(info.get("chapters_total") or 0),
+                )
+
+        if imp_id:
+            on_progress({"stage": "connecting", "percent": 3, "label": "正在获取电子书…"})
+        try:
+            return await _run_cancellable_download(
+                request,
+                lambda cancel_event: book_sources.import_source_edition(
+                    ctx.store,
+                    ctx.engine,
+                    import_epub_bytes,
+                    source_id=body.source_id,
+                    edition_key=body.edition_key,
+                    title=body.title,
+                    author=body.author,
+                    replace_book_id=body.replace_book_id,
+                    fallback_candidates=[f.model_dump() for f in body.fallbacks],
+                    progress_cb=on_progress if imp_id else None,
+                    cancel_event=cancel_event,
+                ),
+            )
+        finally:
+            if imp_id:
+                _clear_progress("source", imp_id)
+
+    @router.get("/api/books/{book_id}/edition-quality")
+    async def get_edition_quality(book_id: int):
+        return await run_in_threadpool(book_sources.get_book_edition_quality, ctx.store, book_id)
+
+    @router.post("/api/books/{book_id}/edition-rating")
+    async def post_edition_rating(book_id: int, body: EditionRatingIn):
+        return await run_in_threadpool(
+            book_sources.rate_book_edition,
+            ctx.store,
+            book_id,
+            rating=body.rating,
+            note=body.note,
+        )
 
     app.include_router(router)

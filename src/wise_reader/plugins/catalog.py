@@ -16,8 +16,8 @@ class PluginSpec:
 PLUGINS: tuple[PluginSpec, ...] = (
     PluginSpec(
         "auth",
-        "本机访问锁",
-        "用户名密码锁住本机实例；未建账号前保持开放。",
+        "访问锁",
+        "用密码保护当前设备上的阅读空间；未设置前直接进入。",
         backend="auth",
     ),
     PluginSpec(
@@ -51,12 +51,12 @@ PLUGINS: tuple[PluginSpec, ...] = (
     PluginSpec("bookmarks", "书签", "给原文位置打书签，换页或改变排版仍能返回。", backend="bookmarks"),
     PluginSpec("progress", "续读", "记住原文位置，重新分页后继续阅读。", backend="progress"),
     PluginSpec("export", "导出", "导出生词表和笔记。", backend="export"),
-    PluginSpec("tts", "朗读", "优先电脑本地语音，就地播放与停止；远程语音由你选择。", backend="tts"),
+    PluginSpec("tts", "朗读", "优先使用设备本地语音，就地播放与停止；云端语音按需开启。", backend="tts"),
     PluginSpec("theme", "主题", "纸色 / 夜间 / 羊皮纸。"),
     PluginSpec("typography", "排版", "字号、行距、栏宽。"),
     PluginSpec("search", "文内搜索", "在当前篇或整本书中找词并跳转。", backend="search"),
     PluginSpec("stats", "阅读统计", "累计阅读时长与篇数。", backend="stats"),
-    PluginSpec("evidence", "本机阅读证据", "首次明确开启后才采集；独立关闭、导出与清除。", backend="evidence"),
+    PluginSpec("evidence", "本地阅读证据", "首次明确开启后才记录；仅保存在当前设备，可随时导出或清除。", backend="evidence"),
     PluginSpec("shortcuts", "快捷键", "键盘操作密度、沉浸、搜索。"),
     PluginSpec("bible", "圣经", "点按正文引用，就地查看经文并切换译本。", default_on=False, backend="bible"),
     PluginSpec("timeline", "年表与人物关系", "按阅读进度整理 EPUB 情节与人物关系，并跳到原文。", default_on=False, backend="timeline"),

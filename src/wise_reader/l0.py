@@ -49,7 +49,7 @@ def candidates(doc: Document, lexicon: Lexicon) -> list[Annotation]:
         entries[key] = (
             entry,
             lexicon.lemma(key),
-            entry.gloss() if entry else "",
+            entry.inline_gloss() if entry else "",
             entry.rank if entry else 0,
             entry.full_gloss() if entry else "",
             entry.focus_domain if entry else None,

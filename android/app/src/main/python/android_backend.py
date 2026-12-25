@@ -79,8 +79,24 @@ def _bind_loopback_socket() -> tuple[socket.socket, int]:
     return sock, int(sock.getsockname()[1])
 
 
-def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str) -> str:
+def sync_system_proxy(proxy_url: str = "") -> None:
+    """Sync Android active network HTTP proxy into Python env (without overriding loopback)."""
+    clean = (proxy_url or "").strip()
+    if clean:
+        os.environ["HTTP_PROXY"] = clean
+        os.environ["HTTPS_PROXY"] = clean
+        os.environ["http_proxy"] = clean
+        os.environ["https_proxy"] = clean
+        os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+        os.environ["no_proxy"] = "127.0.0.1,localhost"
+    else:
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            os.environ.pop(key, None)
+
+
+def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str, proxy_url: str = "") -> str:
     with _LOCK:
+        sync_system_proxy(proxy_url)
         existing = _STATE.get("info")
         if existing is not None:
             return json.dumps(existing)
@@ -91,6 +107,7 @@ def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str) 
         for sub in ("home", "tmp", "cache"):
             (data_path / sub).mkdir(parents=True, exist_ok=True)
 
+        print(f"[easysink] platform={sys.platform} android_api={hasattr(sys, 'getandroidapilevel')}", flush=True)
         os.environ["WR_APP_ROOT"] = str(root_path)
         os.environ["WR_DATA_DIR"] = str(lexicon_path)
         os.environ["WR_USER_DB"] = str(data_path / "user.db")
@@ -99,6 +116,13 @@ def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str) 
         os.environ["TMPDIR"] = str(data_path / "tmp")
         os.environ["XDG_CACHE_HOME"] = str(data_path / "cache")
         os.environ["DO_NOT_TRACK"] = "1"
+        try:
+            import certifi
+            ca_bundle = certifi.where()
+            os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+            os.environ.setdefault("REQUESTS_CA_BUNDLE", ca_bundle)
+        except Exception:
+            pass
         tempfile.tempdir = str(data_path / "tmp")
 
         import uvicorn

@@ -203,6 +203,7 @@ class _DeadlineControl:
     def __init__(self, timeout_s: float, cancel_event: threading.Event | None):
         self.deadline = time.monotonic() + max(0.5, float(timeout_s))
         self.cancel_event = cancel_event
+        self.progress: Callable[[int, int | None], None] | None = None
         self._lock = threading.Lock()
         self._sock = None
 
@@ -316,10 +317,12 @@ def _default_https_hop(
         lengths = response.headers.get_all("Content-Length", [])
         if len(lengths) > 1:
             raise DownloadError("invalid_framing", "上游返回了冲突的内容长度头", 502)
+        declared_total: int | None = None
         if lengths:
             if not re.fullmatch(r"[0-9]{1,12}", lengths[0].strip()):
                 raise DownloadError("invalid_framing", "上游返回了非法的内容长度头", 502)
-            if int(lengths[0].strip()) > max_bytes:
+            declared_total = int(lengths[0].strip())
+            if declared_total > max_bytes:
                 raise DownloadError(
                     "size_limit",
                     f"文件超过 {max_bytes // (1024 * 1024)} MB 上限，已停止下载",
@@ -327,6 +330,9 @@ def _default_https_hop(
                 )
 
         body = bytearray()
+        progress = control.progress
+        if progress is not None:
+            progress(0, declared_total)
         while True:
             rem = control.check()
             if conn.sock is not None:
@@ -339,6 +345,8 @@ def _default_https_hop(
             if not chunk:
                 break
             body.extend(chunk)
+            if progress is not None:
+                progress(len(body), declared_total)
             if len(body) > max_bytes:
                 raise DownloadError(
                     "size_limit",
@@ -368,12 +376,14 @@ def download_bounded_binary(
     max_bytes: int = MAX_EPUB_BYTES,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     cancel_event: threading.Event | None = None,
+    progress_fn: Callable[[int, int | None], None] | None = None,
     allowed_hosts: frozenset[str] = ALLOWED_HOSTS,
     accept: str = "application/epub+zip, application/octet-stream",
     hop_fn: Callable[[str, str, int, str, int, _DeadlineControl, str], HopResult] | None = None,
 ) -> DownloadedBinary:
     """Dedicated HTTPS binary downloader with host allowlist, hop-by-hop redirect checks, and strict byte cap."""
     control = _DeadlineControl(timeout_s=timeout_s, cancel_event=cancel_event)
+    control.progress = progress_fn
     execute_hop = hop_fn or _default_https_hop
     current_url = url
 
@@ -509,6 +519,7 @@ def sync_official_catalog(
     catalog_url: str = OFFICIAL_CATALOG_URL,
     timeout_s: float = 45.0,
     cancel_event: threading.Event | None = None,
+    progress_fn: Callable[[int, int | None], None] | None = None,
     hop_fn: Callable | None = None,
     allowed_hosts: frozenset[str] = ALLOWED_HOSTS,
 ) -> dict:
@@ -517,6 +528,7 @@ def sync_official_catalog(
         max_bytes=MAX_CATALOG_GZ_BYTES,
         timeout_s=timeout_s,
         cancel_event=cancel_event,
+        progress_fn=progress_fn,
         allowed_hosts=allowed_hosts,
         accept="application/gzip, application/octet-stream, text/csv",
         hop_fn=hop_fn,
@@ -663,6 +675,7 @@ def download_gutenberg_epub(
     *,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     cancel_event: threading.Event | None = None,
+    progress_fn: Callable[[int, int | None], None] | None = None,
     hop_fn: Callable | None = None,
     allowed_hosts: frozenset[str] = ALLOWED_HOSTS,
 ) -> DownloadedBinary:
@@ -674,6 +687,7 @@ def download_gutenberg_epub(
             max_bytes=MAX_EPUB_BYTES,
             timeout_s=timeout_s,
             cancel_event=cancel_event,
+            progress_fn=progress_fn,
             allowed_hosts=allowed_hosts,
             hop_fn=hop_fn,
         )
@@ -685,6 +699,7 @@ def download_gutenberg_epub(
         max_bytes=MAX_EPUB_BYTES,
         timeout_s=timeout_s,
         cancel_event=cancel_event,
+        progress_fn=progress_fn,
         allowed_hosts=allowed_hosts,
         hop_fn=hop_fn,
     )

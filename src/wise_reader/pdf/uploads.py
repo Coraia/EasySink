@@ -1,6 +1,7 @@
 """Bounded original receipt before any short user-library transaction."""
 
 import asyncio
+import sys
 import hashlib
 import json
 import logging
@@ -12,6 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException, Response, UploadFile
 
 from wise_reader.pdf_lab.worker import ROOT, LocalWorkers, local_environment, worker_python
+from wise_reader.platforms import embedded_runtime
 
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 MIN_FREE_BYTES = 512 * 1024 * 1024
@@ -92,22 +94,31 @@ async def receive_original(file: UploadFile, root: Path, *, reclaim=None):
             stream.seek(max(0, size - 4096))
             if b"%%EOF" not in stream.read():
                 raise error(422, "format_unreadable", "PDF is truncated.")
-        process = await asyncio.create_subprocess_exec(str(worker_python()),
-            str(ROOT / "src/wise_reader/pdf_lab/validation.py"), str(temporary), cwd=ROOT,
-            env=local_environment(), stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, start_new_session=True)
-        try:
-            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=25)
-        except asyncio.TimeoutError:
-            raise error(422, "validator_timeout", "Local PDF validation timed out.")
-        finally:
-            # Request/service cancellation must also stop and reap the owned
-            # validator (including native parser children) before cleanup.
-            await LocalWorkers.terminate(process)
-        try:
-            validation = json.loads(stdout) if not process.returncode and len(stdout) < 65536 else None
-        except ValueError:
-            validation = None
+        if embedded_runtime():
+            # The embedded runtime cannot spawn validator subprocesses; run
+            # the identical validation contract in-process with a thread cap.
+            from wise_reader.pdf_lab.validation import validate
+            try:
+                validation = await asyncio.wait_for(asyncio.to_thread(validate, temporary), timeout=25)
+            except asyncio.TimeoutError:
+                raise error(422, "validator_timeout", "Local PDF validation timed out.")
+        else:
+            process = await asyncio.create_subprocess_exec(str(worker_python()),
+                str(ROOT / "src/wise_reader/pdf_lab/validation.py"), str(temporary), cwd=ROOT,
+                env=local_environment(), stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, start_new_session=True)
+            try:
+                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=25)
+            except asyncio.TimeoutError:
+                raise error(422, "validator_timeout", "Local PDF validation timed out.")
+            finally:
+                # Request/service cancellation must also stop and reap the owned
+                # validator (including native parser children) before cleanup.
+                await LocalWorkers.terminate(process)
+            try:
+                validation = json.loads(stdout) if not process.returncode and len(stdout) < 65536 else None
+            except ValueError:
+                validation = None
         if not isinstance(validation, dict):
             raise error(503, "validator_unavailable", "Local PDF validation is unavailable.")
         if validation.get("error"):

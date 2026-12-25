@@ -2,18 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from anyio import CancelScope
 from starlette.concurrency import run_in_threadpool
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from wise_reader.ai import AIConfig, register_ai
+from wise_reader.app_update import register_app_updates
+from wise_reader import diagnostics_log
 from wise_reader.engine import Engine
 from wise_reader.jobs import Jobs
 from wise_reader.l1 import NullLLM, OpenAICompatLLM
@@ -55,6 +58,10 @@ class ProfilePatch(BaseModel):
     repeat: bool | None = None
     l1_enabled: bool | None = None
     exam: str | None = None
+    onboarding_completed: bool | None = None
+    guides_v2_completed: bool | None = None
+    guide_seen: str | None = Field(default=None, min_length=1, max_length=64)
+    guides_seen: list[str] | None = None
 
 
 class LookupIn(BaseModel):
@@ -74,13 +81,50 @@ class FinishIn(BaseModel):
     felt_density: str | None = None
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+class DiagnosticExportIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+    device_info: dict[str, Any] = Field(default_factory=dict)
+    client_events: list[dict[str, Any]] = Field(default_factory=list, max_length=300)
+    host_logs: str = Field(default="", max_length=80000)
+
+
+def _compute_asset_prefix(web_dir: Path) -> str:
     assets = hashlib.sha256()
-    for path in sorted(WEB.rglob("*")):
-        if path.is_file() and path.suffix in (".js", ".css", ".html"):
-            assets.update(str(path.relative_to(WEB)).encode())
-            assets.update(path.read_bytes())
-    asset_prefix = "/assets/" + assets.hexdigest()[:16]
+    if web_dir.exists():
+        for path in sorted(web_dir.rglob("*")):
+            if path.is_file() and path.suffix in (".js", ".css", ".html"):
+                assets.update(str(path.relative_to(web_dir)).encode())
+                assets.update(path.read_bytes())
+    return "/assets/" + assets.hexdigest()[:16]
+
+
+class _VersionedStaticFiles:
+    """Serve ``/assets/<rev>/<relpath>`` from a live ``WEB`` directory.
+
+    Recomputing ``app.state.asset_prefix`` after an Android overlay swap
+    immediately rotates every static URL emitted by ``GET /`` without
+    restarting the Python process, so WebView reloads fresh JS/CSS instead of
+    serving the previous build from cache.
+    """
+
+    def __init__(self, directory: Path):
+        self._static = StaticFiles(directory=directory)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self._static(scope, receive, send)
+        mounted = (scope.get("path_params") or {}).get("path", "")
+        if not mounted:
+            root = scope.get("root_path", "")
+            raw = scope.get("path", "")
+            mounted = raw[len(root):] if root and raw.startswith(root) else raw
+        parts = mounted.lstrip("/").split("/", 1)
+        rel = "/" + parts[1] if len(parts) == 2 else "/"
+        forwarded = dict(scope, path=rel, root_path="", path_params={})
+        await self._static(forwarded, receive, send)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     lexicon = Lexicon()
     store = Store(Path(settings.wr_user_db) if settings.wr_user_db else None)
@@ -139,6 +183,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise BaseExceptionGroup("Application lifecycle failed", errors)
 
     app = FastAPI(title="EasySink", lifespan=lifespan)
+    diagnostics_log.install_log_handler()
+
+    @app.middleware("http")
+    async def _diag_api_middleware(request: Request, call_next):
+        path = request.url.path
+        if not path.startswith("/api/") or path in ("/api/sources/import-progress", "/api/diagnostics/export-log"):
+            return await call_next(request)
+        t0 = time.monotonic()
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            ms = round((time.monotonic() - t0) * 1000)
+            diagnostics_log.record_event(
+                "http.exc",
+                f"{request.method} {diagnostics_log.sanitize_path(path, request.url.query)}",
+                err=type(exc).__name__,
+                ms=ms,
+            )
+            raise
+        ms = round((time.monotonic() - t0) * 1000)
+        if response.status_code >= 400 or path.startswith(("/api/sources/", "/api/collections/", "/api/profile")):
+            diagnostics_log.record_event(
+                "http",
+                f"{request.method} {diagnostics_log.sanitize_path(path, request.url.query)}",
+                status=response.status_code,
+                ms=ms,
+            )
+        return response
+
     app.state.engine = engine
     app.state.store = store
     app.state.tester = tester
@@ -152,6 +225,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health")
     def health():
         return {"ok": True, "version": "0.2.0", "product_version": "1.3.0", "web_revision": "20261023-product-restore"}
+
+    @app.post("/api/diagnostics/export-log")
+    def export_diagnostic_log(body: DiagnosticExportIn):
+        return diagnostics_log.build_export_bundle(
+            note=body.note,
+            device_info=body.device_info,
+            client_events=body.client_events,
+            host_logs=body.host_logs,
+            app_version="1.5.3",
+        )
 
     @app.get("/api/jobs")
     def job_list():
@@ -193,6 +276,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "focus_domains": sorted(p.focus_domains),
             "repeat": p.repeat,
             "l1_enabled": p.l1_enabled,
+            "onboarding_completed": p.onboarding_completed,
+            "guides_v2_completed": p.guides_v2_completed,
+            "guides_seen": sorted(p.guides_seen),
             "known_count": len(p.known),
             "unknown_count": len(p.unknown),
             "verdict_count": len(p.known) + len(p.unknown),
@@ -220,6 +306,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             fields["repeat"] = body.repeat
         if body.l1_enabled is not None:
             fields["l1_enabled"] = body.l1_enabled
+        if body.onboarding_completed is not None:
+            fields["onboarding_completed"] = body.onboarding_completed
+        if body.guides_v2_completed is not None:
+            fields["guides_v2_completed"] = body.guides_v2_completed
+        if body.guides_seen is not None:
+            fields["guides_seen"] = [g.strip() for g in body.guides_seen if g.strip()]
+        if body.guide_seen is not None:
+            fields["guide_seen"] = body.guide_seen.strip()
         store.update_profile(**fields)
         return get_profile()
 
@@ -380,16 +474,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ai.ctx = ctx
     register_reading_assist(app, ctx)
     mount_plugins(app, ctx)
+    register_app_updates(app, WEB)
+
+    app.state.asset_prefix = _compute_asset_prefix(WEB)
+
+    def refresh_assets() -> str:
+        app.state.asset_prefix = _compute_asset_prefix(WEB)
+        return app.state.asset_prefix
+
+    app.state.refresh_assets = refresh_assets
 
     @app.get("/")
     def index():
         return HTMLResponse(
-            (WEB / "index.html").read_text().replace("/static/", asset_prefix + "/"),
+            (WEB / "index.html").read_text().replace("/static/", app.state.asset_prefix + "/"),
             headers={"Cache-Control": "no-store"},
         )
 
     if WEB.exists():
-        app.mount(asset_prefix, StaticFiles(directory=WEB), name="versioned-assets")
+        app.mount("/assets", _VersionedStaticFiles(WEB), name="versioned-assets")
         app.mount("/static", StaticFiles(directory=WEB), name="static")
 
     return app

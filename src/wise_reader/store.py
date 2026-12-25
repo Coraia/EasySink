@@ -97,6 +97,12 @@ class Store:
         if "focus_domains" not in columns:
             # Familiarity is not a request for help. Never backfill from domains.
             self._con.execute("ALTER TABLE profile ADD COLUMN focus_domains TEXT NOT NULL DEFAULT '[]'")
+        if "onboarding_completed" not in columns:
+            self._con.execute("ALTER TABLE profile ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0")
+        if "guides_seen" not in columns:
+            self._con.execute("ALTER TABLE profile ADD COLUMN guides_seen TEXT NOT NULL DEFAULT '[]'")
+        if "guides_v2_completed" not in columns:
+            self._con.execute("ALTER TABLE profile ADD COLUMN guides_v2_completed INTEGER NOT NULL DEFAULT 0")
         self._commit()
 
     def get_profile(self) -> ReaderProfile:
@@ -117,6 +123,9 @@ class Store:
             density=row["density"],
             repeat=bool(row["repeat_annotations"]),
             l1_enabled=bool(row["l1_enabled"]),
+            onboarding_completed=bool(row["onboarding_completed"]),
+            guides_seen=set(json.loads(row["guides_seen"])),
+            guides_v2_completed=bool(row["guides_v2_completed"]),
         )
 
     def update_profile(self, **fields) -> ReaderProfile:
@@ -127,7 +136,11 @@ class Store:
             "focus_domains",
             "repeat_annotations",
             "l1_enabled",
+            "onboarding_completed",
+            "guides_seen",
+            "guides_v2_completed",
         }
+        guide_seen_add = fields.pop("guide_seen", None)
         sets = []
         vals = []
         for k, v in fields.items():
@@ -135,17 +148,26 @@ class Store:
                 k = "repeat_annotations"
             if k not in allowed:
                 continue
-            if k in ("domains", "focus_domains"):
-                v = json.dumps(sorted(v) if not isinstance(v, str) else json.loads(v))
-            if k in ("repeat_annotations", "l1_enabled"):
+            if k in ("domains", "focus_domains", "guides_seen"):
+                v = json.dumps(sorted(set(v)) if not isinstance(v, str) else sorted(set(json.loads(v))))
+            if k in ("repeat_annotations", "l1_enabled", "onboarding_completed", "guides_v2_completed"):
                 v = 1 if v else 0
             sets.append(f"{k} = ?")
             vals.append(v)
-        if sets:
-            self._con.execute(
-                f"UPDATE profile SET {', '.join(sets)} WHERE id = 1", vals
-            )
-            self._commit()
+        if sets or guide_seen_add:
+            with self.transaction():
+                if sets:
+                    self._con.execute(
+                        f"UPDATE profile SET {', '.join(sets)} WHERE id = 1", vals
+                    )
+                if guide_seen_add:
+                    row = self._con.execute("SELECT guides_seen FROM profile WHERE id = 1").fetchone()
+                    current = set(json.loads(row["guides_seen"])) if row else set()
+                    current.add(str(guide_seen_add).strip())
+                    self._con.execute(
+                        "UPDATE profile SET guides_seen = ? WHERE id = 1",
+                        (json.dumps(sorted(g for g in current if g)),),
+                    )
         return self.get_profile()
 
     def set_verdict(self, lemma: str, verdict: str, source: str = "feedback") -> None:

@@ -4,5 +4,15 @@
         <item name="android:windowBackground">#FAF8F4</item>
         <item name="android:statusBarColor">#FAF8F4</item>
         <item name="android:navigationBarColor">#FAF8F4</item>
+        <item name="colorPrimary">#2B5445</item>
+        <item name="colorPrimaryDark">#234538</item>
+        <item name="colorAccent">#2B5445</item>
+        <item name="colorControlHighlight">#142B5445</item>
+        <item name="android:textColorHighlight">#332B5445</item>
+        <item name="android:colorActivatedHighlight">#142B5445</item>
+        <item name="android:colorFocusedHighlight">#00000000</item>
+        <item name="android:colorPressedHighlight">#142B5445</item>
+        <item name="android:colorLongPressedHighlight">#142B5445</item>
+        <item name="android:colorEdgeEffect">#00000000</item>
     </style>
 </resources>

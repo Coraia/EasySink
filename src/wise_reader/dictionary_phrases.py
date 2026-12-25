@@ -84,7 +84,7 @@ def candidates(doc, lexicon):
                     spans.append((first, last, key))
         entries = lexicon.lookup_exact_many(key for _, _, key in spans)
         presentations = {
-            key: (entry.gloss(), entry.full_gloss(), entry.rank)
+            key: (entry.inline_gloss(), entry.full_gloss(), entry.rank)
             for key, entry in entries.items() if _automatic_entry(entry)
         }
         for first, last, key in spans:
