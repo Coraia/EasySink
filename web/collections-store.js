@@ -68,6 +68,8 @@ export function createCollectionsStore() {
   const undo = (result, message, { afterUndo, error = false } = {}) =>
     toast(message, {
       error,
+      undo: Boolean(result.undo_token),
+      duration: result.undo_token ? 4500 : undefined,
       action: result.undo_token
         ? {
             label: "撤销",

@@ -35,7 +35,7 @@ export function captureRetainedWordLayout(pages, fallbackAnchor = null) {
     const i=order.get(node.dataset.sourceBlock),j=order.get(a.block_id);
     return (i<j || i===j && +node.dataset.sourceEnd<=a.end) && !node.closest('.annotation-gloss-space,[aria-hidden="true"]');
   }).map(node=>({node,rect:rect(node.getBoundingClientRect())}));
-  return {r,pages,owner,pop,anchor:{...a},target,block,leaves,column,prose,
+  return {r,pages,owner,pop,cardScope:r.popScope,anchor:{...a},target,block,leaves,column,prose,
     proseRects:prose.map(node=>rect(node.getBoundingClientRect())),leafRects:leaves.map(node=>rect(node.getBoundingClientRect())),
     targetRect,blockRect,contentLeft,lineHeight,prefix,
     sourceIdentity:pages.sourceIdentity,geometryEpoch:pages.geometryEpoch,navigation:pages.navigation,
@@ -387,7 +387,7 @@ export async function reconcileRetainedWordLayout(pages, request) {
   const a=request.anchor;
   const valid=()=>pages.retainedLayoutSerial===serial && pages.retainedLayoutPending===request &&
     pages===request.r.pages && !request.r.scope.signal.aborted && request.r.doc.version===a.version &&
-    (request.r.popElement===request.pop || !request.r.popElement) && request.target.isConnected &&
+    (request.r.popScope===request.cardScope || !request.r.popElement) && request.target.isConnected &&
     pages.sourceIdentity===request.sourceIdentity && pages.geometryEpoch===request.geometryEpoch &&
     pages.navigation===request.navigation && request.leaves.every(leaf=>leaf.isConnected);
   try {

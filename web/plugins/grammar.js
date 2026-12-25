@@ -1,5 +1,5 @@
 import { anchorSegments, linkedRanges, rangeAnchor } from "../source-selection.js";
-import { openReadingAI } from "../ai-setup-guard.js";
+import { guideAISetup, openReadingAI } from "../ai-setup-guard.js";
 import { $, $$, api, e, local, sourceTextNodes } from "../core.js";
 
 const PREFETCH_CONCURRENCY = 3;
@@ -113,8 +113,12 @@ export function install(ctx) {
     const modeBar = document.createElement("div");
     modeBar.className = "grammar-mode-bar";
     modeBar.dataset.grammarModeBar = "";
-    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" title="开启后分析当前页，并在向前阅读时预分析后续页面；悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button><button type="button" class="reader-mode-toggle" data-grammar-resume title="分析尚未缓存的句子，翻页时继续后台分析" hidden>继续分析</button>`;
-    $(".reader-page-caption .caption-end")?.prepend(modeBar);
+    modeBar.innerHTML = `<button type="button" class="reader-mode-toggle" data-grammar-mode-toggle aria-pressed="false" aria-label="语法模式" title="开启后分析当前页，并在向前阅读时预分析后续页面；悬停原文即可查看从句修饰与 it/that/which 回指"><span class="reader-mode-dot" aria-hidden="true"></span><span>语法模式</span></button><span class="grammar-mode-status" data-grammar-mode-status hidden></span><button type="button" class="reader-mode-toggle" data-grammar-retry hidden>重试失败项</button><button type="button" class="reader-mode-toggle" data-grammar-resume title="分析尚未缓存的句子，翻页时继续后台分析" hidden>继续分析</button>`;
+    if (r.mountModeControl) {
+      r.mountModeControl(modeBar, { id: "grammar", label: "语法", fullLabel: "语法模式", isActive: () => modeOn });
+    } else {
+      $(".reader-page-caption .caption-end")?.prepend(modeBar);
+    }
 
     const modeToggleBtn = $("[data-grammar-mode-toggle]", modeBar);
     const modeStatusEl = $("[data-grammar-mode-status]", modeBar);
@@ -321,11 +325,15 @@ export function install(ctx) {
         key: sentenceKey(item.anchor),
         cached: item.cached || hasCachedAssist(item.anchor),
       }));
-      if (run.prefetch && !plan.provider_available && items.some(item => !item.cached)) {
+      if (!plan.provider_available) {
+        if (r.ctx.profile) r.ctx.profile.l1_available = false;
+        r.syncModeControls?.();
         const cachedCount = items.filter(item => item.cached).length;
         if (!cachedCount) {
           stopMode();
-          openReadingAI(r, { anchor: items[0].anchor, kind: "grammar" })
+          local.set(modeKey, false);
+          if (r.compactReading?.()) guideAISetup(r, { feature: "语法模式" });
+          else openReadingAI(r, { anchor: items[0]?.anchor, kind: "grammar" })
             .catch(err => r.status(err.message, { error: true }));
           return;
         }
@@ -360,10 +368,17 @@ export function install(ctx) {
     r.scope.on(modeToggleBtn, "click", () => {
       local.set(modeKey, !modeOn);
       if (modeOn) stopMode();
-      else startMode(true);
+      else startMode(r.ctx.profile?.l1_available !== false);
+      r.syncModeControls?.();
     });
     r.scope.on(modeResumeBtn, "click", () => {
-      if (!modeResumeBtn.hidden) startMode(true);
+      if (modeResumeBtn.hidden) return;
+      if (r.ctx.profile?.l1_available === false) {
+        if (r.compactReading?.()) guideAISetup(r, { feature: "语法模式" });
+        else openReadingAI(r, { kind: "grammar" }).catch(err => r.status(err.message, { error: true }));
+        return;
+      }
+      startMode(true);
     });
     r.scope.on(modeRetryBtn, "click", () => {
       const run = modeRun;
@@ -612,7 +627,46 @@ export function install(ctx) {
       }
       return null;
     };
+    let lastPointerType = "";
+    r.scope.on(article, "pointerdown", ev => {
+      lastPointerType = ev.pointerType || "";
+    }, { capture: true });
+    r.scope.on(article, "click", ev => {
+      if (!modeOn || lastPointerType !== "touch" || r.selecting || r.aiSetupOpen) return;
+      const unit = ev.target.closest(".source-unit");
+      if (!unit) {
+        if (!hoverCard.hidden) {
+          preview = null;
+          hideHoverCard();
+          updateActive();
+        }
+        return;
+      }
+      const found = sourceNode(unit);
+      if (!found || !found.node || found.fromPanel) {
+        if (!hoverCard.hidden) {
+          preview = null;
+          hideHoverCard();
+          updateActive();
+        }
+        return;
+      }
+      const pair = { result: found.result, node: found.node };
+      if (!hoverCard.hidden && samePair(preview, pair)) {
+        preview = null;
+        hideHoverCard();
+        updateActive();
+      } else {
+        hoverUnit = unit;
+        preview = pair;
+        updateActive();
+        showHoverCard(pair, unit);
+      }
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }, { capture: true });
     const enter = ev => {
+      if (ev.pointerType === "touch") return;
       if (r.selecting || ev.buttons || r.aiSetupOpen) return;
       const trigger = ev.target.closest("[data-grammar-node],.source-unit"), panel = ev.target.closest(".inline-grammar:not([hidden])");
       if (panel) inspect(true);
@@ -637,6 +691,7 @@ export function install(ctx) {
       updateActive();
     };
     const leave = ev => {
+      if (ev.pointerType === "touch") return;
       const trigger = ev.target.closest("[data-grammar-node],.source-unit");
       if (!trigger || trigger.contains(ev.relatedTarget)) return;
       preview = null;

@@ -11,6 +11,9 @@ import {
   renderEmptyShelfSpread,
   renderPluginDisabledSpread,
 } from "./study-book-shell.js";
+import { noteTypeLabel } from "./ui-labels.js";
+
+const isCompactPhone = () => window.matchMedia?.("(max-width: 959px)")?.matches ?? false;
 
 // Chapters of one book share a section; standalone articles group by document.
 function groupKey(entry) {
@@ -282,16 +285,16 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     const filterButtons = [
       { id: "all", label: "全部", count: queryEntries.length, enabled: true },
       {
-        id: "excerpt",
-        label: "摘录划线",
-        count: queryEntries.filter((x) => x.type === "excerpt").length,
-        enabled: hasExcerpts,
-      },
-      {
         id: "note",
         label: "笔记",
         count: queryEntries.filter((x) => x.type === "note").length,
         enabled: hasNotes,
+      },
+      {
+        id: "excerpt",
+        label: "摘录",
+        count: queryEntries.filter((x) => x.type === "excerpt").length,
+        enabled: hasExcerpts,
       },
       {
         id: "bookmark",
@@ -300,10 +303,114 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
         enabled: hasBookmarks,
       },
     ]
-      .filter((f) => f.enabled)
+      .filter((f) => f.enabled);
+
+    // Phone layout: unified card stream with compact overflow actions, single-row bookmarks,
+    // zero exposed CRUD delete buttons, and hidden zero-count unselected filter pills.
+    if (isCompactPhone()) {
+      const mobileEntries = filtered;
+      const mobileFilters = [
+        { id: "all", label: "全部", count: queryEntries.length, enabled: true },
+        { id: "note", label: "想法", count: queryEntries.filter((x) => x.type === "note").length, enabled: hasNotes },
+        { id: "excerpt", label: "划线", count: queryEntries.filter((x) => x.type === "excerpt").length, enabled: hasExcerpts },
+        { id: "bookmark", label: "书签", count: queryEntries.filter((x) => x.type === "bookmark").length, enabled: hasBookmarks },
+      ].filter((f) => f.enabled && (f.id === "all" || f.count > 0 || filter === f.id));
+      const nonZeroTypes = mobileFilters.filter((f) => f.id !== "all" && f.count > 0).length;
+      const showFilterBar = nonZeroTypes > 1 || filter !== "all";
+
+      const renderMobileNoteCard = (entry) => {
+        const typeLabel = noteTypeLabel(entry.type);
+        const sourceAttr =
+          entry.type === "bookmark"
+            ? `data-bm="${e(entry.id)}"`
+            : `data-jump-uid="${e(entry.uid)}"`;
+        const within = sourceWithinBook(entry);
+        const bookLine = within && within !== entry.bookTitle ? `${entry.bookTitle} · ${within}` : entry.bookTitle;
+        const cardMenu = `<details class="m-more-menu m-card-menu">
+          <summary class="m-card-more-btn" aria-label="条目操作">⋯</summary>
+          <div class="m-more-popover">
+            <button type="button" class="m-more-item is-danger" data-delete-uid="${e(entry.uid)}">删除</button>
+          </div>
+        </details>`;
+
+        if (entry.type === "bookmark") {
+          const summary = entry.quote && entry.quote !== "书签位置" ? entry.quote : bookLine;
+          return `<article class="m-note-card is-bookmark-row" data-entry-type="bookmark" data-entry-uid="${e(entry.uid)}">
+            <button type="button" class="m-bookmark-jump" ${sourceAttr}>
+              <span class="m-bookmark-icon" aria-hidden="true">🔖</span>
+              <span class="m-bookmark-text">
+                <strong>${e(entry.bookTitle)}</strong>
+                <small>${e(summary !== entry.bookTitle ? summary : date(entry.createdAt))}</small>
+              </span>
+              <span class="m-bookmark-chevron" aria-hidden="true">›</span>
+            </button>
+            ${cardMenu}
+          </article>`;
+        }
+
+        return `<article class="m-note-card" data-entry-type="${e(entry.type)}" data-entry-uid="${e(entry.uid)}">
+          <div class="m-note-top">
+            ${filter === "all" ? `<span class="m-note-tag is-${e(entry.type)}">${typeLabel}</span>` : ""}
+            <span class="m-note-book">${e(bookLine)}</span>
+            <span class="m-note-date">${e(date(entry.createdAt))}</span>
+            ${cardMenu}
+          </div>
+          ${entry.quote ? `<blockquote class="m-note-quote">${e(entry.quote)}</blockquote>` : ""}
+          ${entry.body ? `<p class="m-note-body">${e(entry.body)}</p>` : ""}
+          <div class="m-note-foot">
+            ${
+              entry.sourceAvailable
+                ? `<button type="button" class="m-note-jump" ${sourceAttr}>回原文 ›</button>`
+                : '<span class="m-note-gone">原文已移除</span>'
+            }
+          </div>
+        </article>`;
+      };
+      const hasOverflowActions = (hasNotes && ctx.enabled("export")) || hasExcerpts;
+      shell.left.innerHTML = `
+        <div class="m-page-header">
+          <h1 class="m-page-title">笔记</h1>
+          <div class="m-page-actions">
+            ${
+              hasOverflowActions
+                ? `<details class="m-more-menu">
+                    <summary class="m-chip-btn" aria-label="更多操作">⋯</summary>
+                    <div class="m-more-popover">
+                      ${hasNotes && ctx.enabled("export") ? '<a class="m-more-item" href="/api/export/notes.md" download>导出 Markdown</a>' : ""}
+                      ${hasExcerpts ? '<button type="button" class="m-more-item" data-notes-manage>批量整理</button>' : ""}
+                    </div>
+                  </details>`
+                : ""
+            }
+          </div>
+        </div>
+        ${
+          showFilterBar
+            ? `<div class="m-control-strip">
+                <div class="m-filter-pills" role="group" aria-label="笔记筛选">
+                  ${mobileFilters
+                    .map(
+                      (f) =>
+                        `<button type="button" class="m-pill-tab${filter === f.id ? " is-active" : ""}" data-notes-filter="${f.id}">${f.label} <em>${f.count}</em></button>`,
+                    )
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+        ${
+          mobileEntries.length
+            ? `<div class="m-notes-stream">${mobileEntries.map(renderMobileNoteCard).join("")}</div>`
+            : `<div class="m-empty-box"><p>${q ? "没有找到匹配的笔记或摘录。" : "阅读时选中英文句子即可划线、写笔记或加书签，会按时间清晰整理在这里。"}</p></div>`
+        }`;
+      shell.right.innerHTML = "";
+      return;
+    }
+
+    const filterButtonsHtml = filterButtons
       .map(
         (f) =>
-          `<button type="button" class="notes-filter-btn${filter === f.id ? " is-active" : ""}" data-notes-filter="${f.id}"><span>${f.label}</span> <span>${f.count}</span></button>`,
+          `<button type="button" class="notes-filter-btn${filter === f.id ? " is-active" : ""}" data-notes-filter="${f.id}"><span>${f.label === "摘录" ? "摘录划线" : f.label}</span> <span>${f.count}</span></button>`,
       )
       .join("");
 
@@ -312,7 +419,7 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
         <aside class="notes-rail" aria-label="批注筛选">
           <div class="study-page-kicker">批注</div>
           <div class="notes-rail-count">${selected ? "本书" : searching ? "全库检索" : `${groups.length} 本`} · ${filtered.length} 条</div>
-          ${filterButtons}
+          ${filterButtonsHtml}
           <div class="notes-rail-tools">
             ${hasNotes && ctx.enabled("export") ? '<a class="button" href="/api/export/notes.md" download>导出 Markdown</a>' : ""}
             ${hasExcerpts ? '<button type="button" data-notes-manage>资料管理 ⋯</button>' : ""}
@@ -353,6 +460,18 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
   };
 
   draw();
+
+  const topSearch = $("#shelf-search");
+  if (topSearch) {
+    scope.on(topSearch, "input", (ev) => {
+      if (ev.isComposing) return;
+      const value = topSearch.value;
+      if (value === query) return;
+      query = value;
+      pageIndex = 0;
+      draw();
+    });
+  }
 
   let collectionsStore = null;
   scope.cleanup(() => collectionsStore?.dispose());
@@ -424,14 +543,19 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
     if (delBtn) {
       const entry = normalized.find((x) => x.uid === delBtn.dataset.deleteUid);
       if (!entry || delBtn.disabled) return;
+      // Bookmarks have no backend undo endpoint; confirm explicitly on compact touch before deleting.
+      if (entry.type === "bookmark" && isCompactPhone() && !window.confirm("删除这条书签？")) {
+        return;
+      }
       delBtn.disabled = true;
       try {
+        let res = null;
         if (entry.type === "note") {
-          await api(`/notes/${entry.id}`, { method: "DELETE" });
+          res = await api(`/notes/${entry.id}`, { method: "DELETE" });
         } else if (entry.type === "bookmark") {
-          await api(`/bookmarks/${entry.id}`, { method: "DELETE" });
+          res = await api(`/bookmarks/${entry.id}`, { method: "DELETE" });
         } else if (entry.type === "excerpt") {
-          await api(
+          res = await api(
             `/collections/${encodeURIComponent(entry.id)}?revision=${encodeURIComponent(entry.revision)}`,
             { method: "DELETE" },
           );
@@ -444,7 +568,26 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
           pageIndex = indexPage;
         }
         draw();
-        toast("已删除");
+        const undoToken = res?.undo_token;
+        if (undoToken && (entry.type === "note" || entry.type === "excerpt")) {
+          const undoPath = entry.type === "note" ? "/notes/undo" : "/collections/undo";
+          toast("已删除", {
+            undo: true,
+            duration: 4500,
+            action: {
+              label: "撤销",
+              run: async () => {
+                await api(undoPath, { method: "POST", body: { token: undoToken } });
+                if (!scope.signal.aborted) {
+                  await renderStudyNotes(ctx, scope, { initialFilter: filter });
+                  toast("已恢复");
+                }
+              },
+            },
+          });
+        } else {
+          toast("已删除");
+        }
       } catch (err) {
         if (!scope.signal.aborted) {
           toast(err.message, { error: true });

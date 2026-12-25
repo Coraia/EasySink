@@ -36,7 +36,7 @@ export function install(ctx) {
               ? "natural"
               : config.mode === "browser"
                 ? "browser"
-                : config.local.available
+                : config.local.available && !hasHostSpeech()
                   ? "local"
                   : "browser";
           controls();
@@ -152,7 +152,7 @@ export function install(ctx) {
               continue;
             }
             if (!window.speechSynthesis || !window.SpeechSynthesisUtterance)
-              throw Error("当前设备没有可用的本机语音，请在 AI 与语音中选择可用方式");
+              throw Error("当前设备没有可用的本机语音，请在系统设置中启用语音服务，或在 AI 与语音中选择其他方式");
             await new Promise((resolve, reject) => {
               cancelPlayback = resolve;
               const u = new SpeechSynthesisUtterance(text);

@@ -1,4 +1,5 @@
 import { api } from "./core.js";
+import { pickPreviewBlocks } from "./ui-labels.js";
 
 /**
  * Centralized thin API/view-model adapter for Book-within-a-Book phase 1 (#185/#186).
@@ -76,17 +77,12 @@ function maxTimestamp(a, b) {
 }
 
 function extractFirstTextBlocks(doc, maxBlocks = 3, maxChars = 1100) {
-  const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
-  const out = [];
-  let chars = 0;
-  for (const b of blocks) {
-    const text = (b?.text || "").trim();
-    if (!text) continue;
-    out.push({ id: b.id, type: b.type || "paragraph", text });
-    chars += text.length;
-    if (out.length >= maxBlocks || chars >= maxChars) break;
-  }
-  return out;
+  return pickPreviewBlocks(doc?.blocks, {
+    title: doc?.title || "",
+    author: doc?.author || "",
+    maxBlocks,
+    maxChars,
+  });
 }
 
 /**

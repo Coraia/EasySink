@@ -6,7 +6,6 @@ import {
 import { actionIcon } from "../reading-action-icons.js";
 import { clearRangeOverlay, paintRangeOverlay } from "../selection-overlay.js";
 import { sourceRuns } from "../selection-range.js";
-import { sameSelection } from "../source-selection.js";
 import {
   bibleReferences,
   bibleReferencesAcrossBlocks,
@@ -159,38 +158,35 @@ function mountReader(r) {
     if (!rect) return;
     setHoveredCitation();
     const anchor = r.anchorFor(citation.blockId, citation.start, citation.end);
-    if (
-      r.popElement?.dataset.annotationSource === "bible" &&
-      (sameSelection(r.popAnchor, anchor) ||
-        (citation.group && r.popElement._bibleGroup === citation.group))
-    ) {
-      r.closePop();
-      return;
-    }
-    const pop = document.createElement("section");
-    pop.className = "annotation-pop";
-    pop.dataset.annotationSource = "bible";
-    pop._bibleGroup = citation.group || null;
-    pop.dataset.readerLocalScroll = "";
-    pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", "圣经经文");
-    pop.innerHTML = `<header class="word-card-title"><h3></h3>
-      <button class="close" aria-label="关闭经文">${actionIcon("close")}</button></header>
-      <label class="bible-version">译本<select disabled></select></label>
-      <div class="bible-verses" role="region" aria-label="经文正文" aria-live="polite" tabindex="0"></div>
-      <p class="bible-notice"></p>`;
-    $("h3", pop).textContent = citation.text;
-    const body = $(".bible-verses", pop);
-    const cardScope = r.mountAnchoredPop(trigger, pop, anchor, {
+    const group = citation.group || [citation];
+    const key = "bible:" + group.map(part => `${part.blockId}:${part.start}:${part.end}`).join("|");
+    return r.anchoredCard.open({
+      key,
+      el: trigger,
+      anchor,
       sourceRect: () => rects(citation)[0],
-      scrollBody: body,
       restoreFocus: true,
       keepOpenOnPointerDown: citationAt,
+      render: (pop, cardScope) => {
+        pop.className = "annotation-pop";
+        pop.dataset.annotationSource = "bible";
+        pop._bibleGroup = citation.group || null;
+        pop.dataset.readerLocalScroll = "";
+        pop.setAttribute("role", "dialog");
+        pop.setAttribute("aria-label", "圣经经文");
+        pop.innerHTML = `<header class="word-card-title"><h3></h3>
+          <button class="close" aria-label="关闭经文">${actionIcon("close")}</button></header>
+          <label class="bible-version">译本<select disabled></select></label>
+          <div class="bible-verses" role="region" aria-label="经文正文" aria-live="polite" tabindex="0"></div>
+          <p class="bible-notice"></p>`;
+        $("h3", pop).textContent = citation.text;
+        const body = $(".bible-verses", pop);
+        mountPassage(pop, cardScope, body, citation.passages);
+        pop.focus({ preventScroll: true });
+        return { scrollBody: body };
+      },
     });
-    mountPassage(pop, cardScope, body, citation.passages);
-    pop.focus({ preventScroll: true });
   }
-
   function setHoveredCitation(citation) {
     if (hovered === citation) return;
     hovered = citation;
@@ -321,6 +317,21 @@ function mountReader(r) {
     return true;
   }
   r.handleOutsidePopClick = handleCitationClick;
+  r.hasBibleCitationAt = (target, clientX, clientY) =>
+    Boolean(citationAt({ target, clientX, clientY }));
+  r.openBibleCitationAt = (target, clientX, clientY) => {
+    const citation = citationAt({ target, clientX, clientY });
+    if (!citation) return false;
+    open(marks.get(citation), citation);
+    return true;
+  };
+  r.openBibleCitationTarget = target => {
+    const button = target.closest?.(".bible-reference-button");
+    const entry = button && [...marks].find(([, mark]) => mark === button);
+    if (!entry) return false;
+    open(entry[1], entry[0]);
+    return true;
+  };
   scope.on(article, "click", handleCitationClick, { capture: true });
   scope.on(article, "pointermove", (ev) => {
     if (ev.pointerType === "mouse" && !ev.buttons) {
@@ -340,6 +351,9 @@ function mountReader(r) {
   scope.on(window, "scroll", positionMarks, { capture: true, passive: true });
   scope.cleanup(() => {
     delete r.handleOutsidePopClick;
+    delete r.hasBibleCitationAt;
+    delete r.openBibleCitationAt;
+    delete r.openBibleCitationTarget;
     observer.disconnect();
     cancelAnimationFrame(frame);
     previousPaintedBlocks.clear();

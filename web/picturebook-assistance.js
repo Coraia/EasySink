@@ -214,19 +214,28 @@ export function createReadingSpeech(scope, report) {
     try {
       config ||= await api("/speech/status", { signal });
       if (id !== ticket || scope.signal.aborted) return;
+      const hostSpeech = hasHostSpeech();
       const engine =
         config.mode === "natural"
           ? "natural"
-          : config.mode === "browser" || !config.local.available
+          : config.mode === "browser" || (!config.local.available && !hostSpeech)
             ? "browser"
             : "local";
-      if (engine === "browser") {
-      if (hasHostSpeech()) {
-        await speakWithHost(text, { lang: "en-US", rate: 0.94 });
+      if (engine !== "natural" && hostSpeech) {
+        report("playing", key, engine);
+        try {
+          await speakWithHost(text, { lang: "en-US", rate });
+        } catch (error) {
+          if (id !== ticket || scope.signal.aborted) return;
+          throw error;
+        }
+        if (id !== ticket) return;
+        stop();
         return;
       }
+      if (engine === "browser") {
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance)
-          throw Error("当前设备无法发音，请在 AI 与语音里选择本地英文音色。");
+          throw Error("当前设备没有可用的本机语音，请在系统设置中启用语音服务，或在 AI 与语音中选择其他方式。");
         utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = "en-US";
         utterance.rate = rate;

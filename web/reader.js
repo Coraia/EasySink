@@ -1,8 +1,9 @@
 import { actionIcon } from "./reading-action-icons.js";
 import { sameSelection } from "./source-selection.js";
-import { renderDictionaryCard } from "./dictionary-card.js";
+import { renderDictionaryCard, renderContextSentence } from "./dictionary-card.js";
 import { anchorFromDOMRange } from "./selection-range.js";
 import { ReaderInteraction } from "./reader-state.js";
+import { AnchoredCard } from "./anchored-card.js";
 import { $, $$, e, api, Scope, local, toast, errorBox } from "./core.js";
 import { ReadingPages } from "./pagination.js";
 import { captureAnnotationLayout, updateAnnotationLayout, captureRetainedWordLayout, reconcileRetainedWordLayout } from "./annotation-layout.js";
@@ -16,6 +17,9 @@ import {
   readerIcon,
   readerToolLabels,
 } from "./reader-chrome.js";
+import { installReaderGuides } from "./reader-guides.js";
+import { installReaderFootnotes } from "./reader-footnotes.js";
+import { aiReadingReturn, forgetAIReadingReturn } from "./ai-setup-guard.js";
 
 function bboxOverlapArea(a, b, pad = 2) {
   if (!Array.isArray(a) || a.length !== 4 || !a.every(Number.isFinite) ||
@@ -70,6 +74,7 @@ export class Reader {
     this.doc = doc;
     this.sourceBlocks = handoff?.pages.r.sourceBlocks || doc.blocks;
     this.interaction = new ReaderInteraction(this);
+    this.anchoredCard = new AnchoredCard(this);
     this.lookups = 0;
     this.panelScope = null;
     this.panelId = null;
@@ -84,7 +89,7 @@ export class Reader {
     document.body.classList.add("reading");
     $("#header-context").textContent = d.title;
     document.body.classList.add("paged-reading");
-    this.ctx.root.innerHTML = readerShell(d, this.ctx.enabled("progress"));
+    this.ctx.root.innerHTML = readerShell(d, this.ctx.enabled("progress"), this.ctx.returnToStudyHash || "#/");
     this.events = new EventTarget();
     this.emit = (name, detail) => this.events.dispatchEvent(new CustomEvent(name, { detail }));
     this.on = (name, fn) => this.scope.on(this.events, name, fn);
@@ -101,14 +106,29 @@ export class Reader {
       });
     });
     this.pages = new ReadingPages(this);
+    let initialAnchor = null;
     if (!this.handoff) {
       const searchHighlight = local.get(`search-highlight:${d.id}`);
       if (searchHighlight) {
         local.remove(`search-highlight:${d.id}`);
         this.search = String(searchHighlight).slice(0, 120);
       }
+      const queuedJump = local.get(`jump:${d.id}`);
+      const pendingPos = local.get(`position-pending:${d.id}`);
+      if (queuedJump) {
+        initialAnchor = queuedJump;
+      } else if (pendingPos) {
+        initialAnchor = pendingPos;
+        this.initialAnchorApplied = true;
+      } else if (this.initialProgress?.anchor) {
+        initialAnchor = this.initialProgress.anchor;
+        this.initialAnchorApplied = true;
+      } else if (typeof this.initialProgress?.scroll_ratio === "number" && this.initialProgress.scroll_ratio > 0) {
+        initialAnchor = { ratio: this.initialProgress.scroll_ratio };
+        this.initialAnchorApplied = true;
+      }
     }
-    await this.draw();
+    await this.draw({ initialAnchor });
     const s = this.scope;
     s.on($(".density-control"), "click", (ev) => {
       const b = ev.target.closest("[data-density]");
@@ -117,20 +137,8 @@ export class Reader {
     s.on($("#article"), "click", (ev) => {
       if (this.suppressWordClick || this.selecting || ev.detail > 1 || window.getSelection()?.toString()) return;
       const el = ev.target.closest("[data-annotation]");
-      if (el) {
-        if (ev.altKey && this.quickDismissAnnotation?.(el, ev)) return;
-        this.pop(el);
-      } else {
-        const unit = ev.target.closest("[data-word]");
-        if (unit) {
-          const anchor = this.anchorFor(
-            unit.dataset.sourceBlock,
-            +unit.dataset.sourceStart,
-            +unit.dataset.sourceEnd,
-          );
-          this.lookup(unit.dataset.word, unit, anchor);
-        }
-      }
+      if (el && ev.altKey && this.quickDismissAnnotation?.(el, ev)) return;
+      this.activateCardTarget(ev.target, ev.clientX, ev.clientY);
     });
     s.on($("#article"), "keydown", (ev) => {
       if (
@@ -154,6 +162,8 @@ export class Reader {
     });
     s.on(document, "selectionchange", () => this.captureSelection());
     installReaderEnding(this);
+    installReaderGuides(this);
+    installReaderFootnotes(this);
     s.on($("#archive-reading"), "click", async (ev) => {
       try {
         await api(
@@ -172,15 +182,16 @@ export class Reader {
       $("#chapter-nav").innerHTML = d.chapters
         .map((ch, i) =>
           Math.abs(i - currentChapter) === 1
-            ? `<a class="button" href="#/read/${ch.doc_id}">${i < currentChapter ? "← 上一章" : "下一章 →"}</a>`
+            ? `<a class="button" data-chapter="${ch.doc_id}" href="#/read/${ch.doc_id}">${i < currentChapter ? "← 上一章" : "下一章 →"}</a>`
             : "",
         )
         .join(" ");
+      s.on($("#chapter-nav"), "click", (ev) => this.followChapterLink(ev));
     }
     this.tool("outline", "目录", () => this.outline());
     s.cleanup(() => {
       this.panelScope?.dispose();
-      this.closePop();
+      this.closePop({ force: true });
       document.body.classList.remove("reading", "immersive", "paged-reading");
     });
     try {
@@ -201,7 +212,11 @@ export class Reader {
     const selector = this.handoff ? null : local.get(`jump:${d.id}`);
     if (selector) {
       local.remove(`jump:${d.id}`);
-      await this.restore(selector, { automatic: selector.resume_position === true, mark: !selector.resume_position, alignStart: selector.resume_position === true });
+      // The first draw already opened at the start. Going there again would
+      // pull back a reader who turned the page while the tools were loading.
+      const start = selector.ratio === 0 && !selector.block_id && !selector.quote && !selector.pdf_source;
+      if (!start) await this.restore(selector, { automatic: selector.resume_position === true, mark: !selector.resume_position && !selector.footnote, alignStart: selector.resume_position === true });
+      if (selector.footnote && selector.block_id) local.set("footnote-flash", { doc_id: d.id, block_id: selector.block_id, start: selector.start || 0, isBack: Boolean(selector.footnote_back) });
     }
     if (s.signal.aborted) return;
     await this.pages.observeViewport();
@@ -227,6 +242,11 @@ export class Reader {
           performance.now() - this.ctx.readStarted
         ).toFixed(1);
         this.emit("reader-ready");
+        const returning = aiReadingReturn();
+        if (returning?.doc_id === d.id) {
+          forgetAIReadingReturn();
+          if (this.sourceParts(returning.anchor)) this.choose(returning.anchor);
+        }
       }),
     );
     local.set("last-document", d.id);
@@ -316,33 +336,55 @@ export class Reader {
     const bookHeader = this.book
       ? `<p class="muted"><a href="#/book/${this.book.id}">${e(this.book.title)}</a> · ${this.doc.chapters.length} 章</p>`
       : "";
+    const chapters = this.doc.chapters.length > 1 ? this.doc.chapters : null;
+    const headings = chapters ? [] : this.doc.blocks.filter((b) => b.type === "heading");
+    const section = chapters ? null : this.currentHeading(headings);
+    const mark = (current) => (current ? 'class="toc-link active" aria-current="true"' : 'class="toc-link"');
+    const entries = chapters
+      ? chapters.map(
+          (ch) =>
+            `<a ${mark(ch.doc_id === this.doc.id)} data-chapter="${ch.doc_id}" href="#/read/${ch.doc_id}">${ch.idx + 1}. ${e(ch.title)}</a>`,
+        )
+      : headings.map((b) => `<button ${mark(b === section)} data-jump="${b.id}">${e(b.text)}</button>`);
     this.panel(
       "outline",
       "阅读目录",
-      bookHeader + (this.doc.chapters.length
-        ? this.doc.chapters
-            .map(
-              (ch) =>
-                `<a class="toc-link ${ch.doc_id === this.doc.id ? "active" : ""}" href="#/read/${ch.doc_id}">${ch.idx + 1}. ${e(ch.title)}</a>`,
-            )
-            .join("")
-        : this.doc.blocks
-            .filter((b) => b.type === "heading")
-            .map(
-              (b) =>
-                `<button class="toc-link" data-jump="${b.id}">${e(b.text)}</button>`,
-            )
-            .join("") ||
-            '<p class="muted">这是一篇短文，可以直接从头阅读。</p>'),
-      (el, s) =>
+      bookHeader + (entries.join("") || '<p class="muted">这是一篇短文，可以直接从头阅读。</p>'),
+      (el, s) => {
+        const current = $("[aria-current]", el);
+        if (current) {
+          const panel = $("#tool-panel"), view = panel.getBoundingClientRect(), row = current.getBoundingClientRect();
+          panel.scrollTop += row.top + row.height / 2 - (view.top + view.height / 2);
+        }
         s.on(el, "click", (ev) => {
-          const b = ev.target.closest("[data-jump]");
-          if (b) {
-            this.restore({ block_id: b.dataset.jump });
-            this.closePanel();
-          }
-        }),
+          this.followChapterLink(ev);
+          const heading = ev.target.closest("[data-jump]");
+          if (!heading) return;
+          this.recordJumpReturn();
+          this.focus.close();
+          this.restore({ block_id: heading.dataset.jump, start: 0 }, { alignStart: true });
+        });
+      },
     );
+  }
+  currentHeading(headings) {
+    const visible = (this.visibleSource() || this.position()).block_id;
+    const read = new Set(this.doc.blocks.slice(0, this.doc.blocks.findIndex((b) => b.id === visible) + 1));
+    return headings.filter((b) => read.has(b)).at(-1);
+  }
+  // Chapter links stay real links, so a modified click can still open a window.
+  followChapterLink(ev) {
+    const link = ev.target.closest("[data-chapter]");
+    if (!link || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    ev.preventDefault();
+    const id = +link.dataset.chapter;
+    this.recordJumpReturn();
+    if (id === this.doc.id) {
+      this.focus.close();
+      this.restore({ ratio: 0 }, { mark: false });
+      return;
+    }
+    if (local.set(`jump:${id}`, { ratio: 0 })) this.ctx.navigate(`#/read/${id}`);
   }
   highlight(text) {
     if (!this.search) return e(text);
@@ -352,8 +394,8 @@ export class Reader {
       .map((s, i) => (i % 2 ? `<mark class="search-hit">${e(s)}</mark>` : e(s)))
       .join("");
   }
-  draw({preserveLayout = false, signal = null, refreshAnchor = null} = {}) {
-    const position = this.pages.position();
+  draw({preserveLayout = false, signal = null, refreshAnchor = null, initialAnchor = null, alignStart = false} = {}) {
+    const position = initialAnchor || this.pages.position();
     const cardAnchor = this.popElement && this.isAnchorVisible(this.popAnchor) ? this.popAnchor : null;
     const displaced = preserveLayout && cardAnchor && !this.pages.displayPending &&
       this.pages.validAnchor(position) && this.pages.spreadFor(position) !== this.pages.index &&
@@ -378,6 +420,9 @@ export class Reader {
       this.pages.annotationLayout = null;
       return this.pages.reflow(this.pages.position(), { reason: "annotation" });
     };
+    const directRefreshAlign = Boolean(
+      refreshAnchor && !liveReflow && !repack && alignStart && !this.doc.pdf,
+    );
     const ready = retained
       ? reconcileRetainedWordLayout(this.pages, retained).then(
           (updated) => (updated ? true : fallbackReflow()),
@@ -389,11 +434,11 @@ export class Reader {
           )
         : prepared && !this.handoff.adopted
       ? (this.handoff.adopted = true, this.pages.adopt(prepared))
-      : this.pages.reflow(anchor, {
+      : this.pages.reflow(directRefreshAlign ? refreshAnchor : anchor, {
         reason: preserveLayout ? "annotation" : "source",
-        alignment: repack ? "source" : null,
+        alignment: repack || directRefreshAlign ? "source" : null,
         keepVisible: repack ? cardAnchor : null,
-        signal: repack ? signal : null,
+        signal: repack || directRefreshAlign ? signal : null,
       });
     $("#annotation-meta").textContent =
       `${this.doc.annotation_count} 处辅助理解`;
@@ -401,18 +446,20 @@ export class Reader {
       ? `${this.doc.automatic_count} 处自动辅助 + ${this.doc.forced_count} 处你保留的注释；保留词不会占用自动辅助名额。`
       : this.doc.automatic_count < this.doc.automatic_budget
         ? "当前档位的可用注释已全部显示；‘多’会扩大词汇解释范围。"
-        : "单击单词查阅或反馈；拖选文字使用浮动工具条。";
+        : window.matchMedia?.("(max-width: 959px), (pointer: coarse)")?.matches
+          ? "轻点词注查看释义，长按文字可选取、查词。"
+          : "单击单词查阅或反馈；拖选文字使用浮动工具条。";
 
     $$("[data-density]").forEach((b) => {
       const active = +b.dataset.density === this.doc.density;
       b.classList.toggle("active", active);
       b.setAttribute("aria-pressed", String(active));
     });
-    return refreshAnchor && !liveReflow && !repack
-      ? ready.then(() => this.restore(refreshAnchor, {automatic: true, signal}))
+    return refreshAnchor && !liveReflow && !repack && !directRefreshAlign
+      ? ready.then(() => this.restore(refreshAnchor, {automatic: true, mark: false, signal, alignStart}))
       : ready;
   }
-  async refresh(density, {pdfBackground = false, nextDocument = null, preserveLayout = false} = {}) {
+  async refresh(density, {pdfBackground = false, nextDocument = null, preserveLayout = false, alignStart = false} = {}) {
     if (this.scope.signal.aborted) return;
     if (pdfBackground && (this.restoring || !this.pdfCanRefresh?.())) return false;
     const refresh = this.interaction.beginRefresh();
@@ -447,7 +494,7 @@ export class Reader {
       this.sourceBlocks = doc.blocks;
       if (doc.pdf) this.emit("pdf-prose");
       const anchored = preserveLayout && this.pages.wordReflow.eligible();
-      await this.draw({preserveLayout, signal: refresh.signal, refreshAnchor: anchor});
+      await this.draw({preserveLayout, signal: refresh.signal, refreshAnchor: anchor, alignStart});
       if (anchored && !this.popElement) await this.pages.wordReflow.flush({reconcile:true});
       if (refresh.signal.aborted) return false;
       restoredPosition = pdfBackground;
@@ -478,6 +525,7 @@ export class Reader {
       await api("/profile", { method: "PATCH", body: { density: value } });
       if (this.scope.signal.aborted) return;
       this.ctx.profile.density = value;
+      this.ctx.invalidateReadingPrefetch?.();
       await this.refresh(value);
       if (!this.scope.signal.aborted)
         $("#reader-save").textContent = "辅助偏好已自动保存";
@@ -584,7 +632,7 @@ export class Reader {
     }
     return null;
   }
-  async restore(anchor, {automatic = false, mark = true, signal, alignStart = false} = {}) {
+  async restore(anchor, {automatic = false, mark = !automatic, signal, alignStart = false} = {}) {
     if (signal?.aborted || this.scope.signal.aborted) return false;
     if (automatic && this.handoff) return false;
     let unprovenPosition = false;
@@ -659,23 +707,69 @@ export class Reader {
     if (sameSelection(this.selection, anchor)) { this.positionSelection(); return; }
     this.choose(anchor);
   }
-  closePop() {
-    const wasOpen = Boolean(this.popElement);
-    this.popScope?.dispose();
-    this.popScope = null;
-    this.popElement?.remove();
-    this.popElement = null;
-    this.interaction.cancelLookup();
-    this.positionSelection?.();
-    if (wasOpen) this.emit?.("reading-uncovered");
+  isCardTargetAt(target, clientX, clientY) {
+    const element = target instanceof Element ? target : target?.parentElement;
+    if (!element) return false;
+    const button = element.closest(".bible-reference-button");
+    if (button) {
+      const rect = button.getBoundingClientRect();
+      return clientX >= rect.left && clientX <= rect.right &&
+        clientY >= rect.top && clientY <= rect.bottom;
+    }
+    if (!$("#article")?.contains(element)) return false;
+    const unit = element.closest("[data-annotation]");
+    if (unit) {
+      return [...unit.getClientRects()].some(rect =>
+        clientX >= rect.left && clientX <= rect.right &&
+        clientY >= rect.top && clientY <= rect.bottom);
+    }
+    return Boolean(this.hasBibleCitationAt?.(element, clientX, clientY));
   }
-  renderDictionary(pop, item) {
-    renderDictionaryCard(pop, {...item, anchor: item.anchor || this.popAnchor});
+
+  activateCardTarget(target, clientX, clientY) {
+    const element = target instanceof Element ? target : target?.parentElement;
+    if (!element) return false;
+    if (element.closest(".bible-reference-button")) {
+      return Boolean(this.openBibleCitationTarget?.(element));
+    }
+    if (!$("#article")?.contains(element)) return false;
+    const annotation = element.closest("[data-annotation]");
+    if (annotation) {
+      this.suppressWordClick = false;
+      this.selecting = false;
+      if (!this.selection) window.getSelection?.()?.removeAllRanges?.();
+      this.pop(annotation);
+      return true;
+    }
+    if (this.openBibleCitationAt?.(element, clientX, clientY)) return true;
+    // An open card treats a plain word like blank paper: close, do not look it up.
+    if (this.popElement) {
+      this.closePop();
+      return true;
+    }
+    const unit = element.closest("[data-word]");
+    if (!unit) return false;
+    const anchor = this.anchorFor(
+      unit.dataset.sourceBlock,
+      +unit.dataset.sourceStart,
+      +unit.dataset.sourceEnd,
+    );
+    if (!unit.dataset.word || !anchor) return false;
+    void this.lookup(unit.dataset.word, unit, anchor);
+    return true;
   }
-  pop(el, custom) {
-    const item = custom || this.annotations[+el.dataset.annotation];
-    if (!item) return this.closePop();
-    const pop = document.createElement("section");
+
+  closePop(options) {
+    return this.anchoredCard.close(options);
+  }
+
+  wordCardKey(anchor) {
+    return anchor
+      ? `word:${anchor.block_id}:${anchor.start}:${anchor.end}`
+      : "word:selection";
+  }
+
+  renderWordPop(pop, scope, el, item, anchor) {
     pop.className = "annotation-pop";
     pop.dataset.annotationSource = item.source || "dictionary";
     pop.setAttribute("role", "dialog");
@@ -690,119 +784,29 @@ export class Reader {
       "curated-term": "术语释义",
     };
     pop.innerHTML = `<header class="word-card-title"><h3>${e(item.text)}</h3><button class="close" aria-label="关闭注释">${actionIcon("close")}</button></header><div class="meta">${e(labels[item.source] || "词典释义")}</div><div class="meaning">${e(item.note || "词典中暂无释义")}</div><details class="word-gloss-detail"><summary>注释补充</summary><p class="muted">${e(item.detail || "通用释义仅供参考，可主动解释此处用法。")}</p></details>${item.target && item.source !== "curated-term" && !this.ctx.enabled("collections") ? '<footer><button data-verdict="known">已掌握 ✓</button><button data-verdict="unknown">保留注释</button></footer>' : ""}`;
-    const anchor =
-      item.anchor ||
-      (item.block
-        ? this.anchorFor(item.block.id, item.start, item.end)
-        : this.selection);
-    const scope = this.mountAnchoredPop(el, pop, anchor);
     this.renderDictionary(pop, item);
     this.bindDictionaryPop(el, pop, item, anchor, scope);
   }
-  mountAnchoredPop(el, pop, anchor, { sourceRect, scrollBody = pop, restoreFocus = false, keepOpenOnPointerDown } = {}) {
-    this.closePop();
-    const selectionMenu = $("#reading-selection");
-    if (selectionMenu) selectionMenu.hidden = true;
-    const scope = (this.popScope = new Scope());
-    this.popElement = pop;
-    this.popAnchor = anchor;
-    if (!pop.hasAttribute("tabindex")) pop.tabIndex = -1;
-    this.emit?.("pop-open");
-    document.body.append(pop);
-    let frame = 0;
-    const place = () => {
-      frame = 0;
-      if (scope.signal.aborted) return;
-      const viewport = window.visualViewport;
-      const left = (viewport?.offsetLeft || 0) + 14;
-      const top = (viewport?.offsetTop || 0) + 14;
-      const right = left + (viewport?.width || window.innerWidth) - 28;
-      const bottom = top + (viewport?.height || window.innerHeight) - 28;
-      pop.style.maxHeight = `${Math.max(1, bottom - top)}px`;
-      // Pagination may replace the source node when the viewport changes.
-      const trigger = sourceRect ? null : el.isConnected
-        ? el
-        : $$("#article .source-unit").find(
-            (unit) =>
-              unit.dataset.sourceBlock === anchor?.block_id &&
-              +unit.dataset.sourceStart <= anchor.start &&
-              +unit.dataset.sourceEnd > anchor.start,
-          );
-      const rect = sourceRect ? sourceRect() : trigger?.getBoundingClientRect();
-      if (!rect) return this.closePop();
-      if (rect.bottom < top || rect.top > bottom) return this.closePop();
-      const height = pop.offsetHeight;
-      const below = rect.bottom + 12;
-      const above = rect.top - height - 12;
-      pop.style.left = `${Math.max(left, Math.min(right - pop.offsetWidth, rect.left))}px`;
-      pop.style.top = `${Math.max(top, Math.min(bottom - height, below + height <= bottom || above < top ? below : above))}px`;
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(place);
-    };
-    const resize = new ResizeObserver(schedule);
-    resize.observe(pop);
-    scope.on(this.events, "draw", schedule);
-    scope.on(window, "resize", schedule, { passive: true });
-    scope.on(window, "scroll", schedule, { passive: true });
-    scope.on(document, "scroll", schedule, { passive: true, capture: true });
-    scope.on(window.visualViewport, "resize", schedule, { passive: true });
-    scope.on(window.visualViewport, "scroll", schedule, { passive: true });
-    scope.on(
-      pop,
-      "wheel",
-      (ev) => {
-        if (ev.ctrlKey) return;
-        if (scrollBody !== pop && !scrollBody.contains(ev.target)) {
-          ev.preventDefault();
-          return;
-        }
-        const edge =
-          ev.deltaY < 0
-            ? scrollBody.scrollTop <= 0
-            : scrollBody.scrollTop + scrollBody.clientHeight >= scrollBody.scrollHeight - 1;
-        if (
-          (ev.deltaY && edge) ||
-          (ev.deltaX &&
-            (scrollBody === pop || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) &&
-            scrollBody.scrollWidth <= scrollBody.clientWidth + 1)
-        )
-          ev.preventDefault();
-      },
-      { passive: false },
-    );
-    scope.cleanup(() => {
-      resize.disconnect();
-      cancelAnimationFrame(frame);
+
+  pop(el, custom) {
+    const item = custom || this.annotations[+el.dataset.annotation];
+    if (!item) return this.closePop();
+    const anchor = item.anchor ||
+      (item.block ? this.anchorFor(item.block.id, item.start, item.end) : this.selection);
+    return this.anchoredCard.open({
+      key: this.wordCardKey(anchor),
+      el,
+      anchor,
+      render: (pop, scope) => this.renderWordPop(pop, scope, el, item, anchor),
     });
-    place();
-    const dismiss = () => {
-      this.closePop();
-      el.focus({ preventScroll: true });
-    };
-    scope.on($(".close", pop), "click", () => restoreFocus ? dismiss() : this.closePop());
-    if (restoreFocus) scope.on(pop, "keydown", (ev) => {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      dismiss();
-    });
-    scope.on(document, "keydown", (ev) => {
-      if (document.querySelector("dialog[open]")) return;
-      if (ev.key === "Escape") {
-        dismiss();
-      }
-    });
-    scope.on(document, "pointerdown", (ev) => {
-      if (document.querySelector("dialog[open]")) return;
-      if (
-        !pop.contains(ev.target) &&
-        !el.contains(ev.target) &&
-        !keepOpenOnPointerDown?.(ev)
-      )
-        this.closePop();
-    });
-    return scope;
+  }
+
+  renderDictionary(pop, item) {
+    const anchor = item.anchor || this.popAnchor;
+    renderDictionaryCard(pop, {...item, anchor});
+    if (pop.dataset.annotationSource !== "bible") {
+      renderContextSentence(pop, this.doc?.blocks, anchor);
+    }
   }
   bindDictionaryPop(el, pop, item, anchor, scope) {
     scope.on(pop, "click", async (ev) => {
@@ -853,8 +857,24 @@ export class Reader {
     });
     pop.focus({ preventScroll: true });
   }
-  async lookup(word, el, anchor) {
-    const lookup = this.interaction.beginLookup();
+  async lookup(word, el, anchor, { retry = false } = {}) {
+    const key = this.wordCardKey(anchor);
+    const opened = this.anchoredCard.open({
+      key,
+      el,
+      anchor,
+      state: "pending",
+      toggle: !retry,
+      render: pop => {
+        pop.className = "annotation-pop";
+        pop.dataset.annotationSource = "dictionary";
+        pop.setAttribute("role", "dialog");
+        pop.setAttribute("aria-label", "注释详情");
+        pop.innerHTML = `<header class="word-card-title"><h3>${e(word)}</h3><button class="close" aria-label="关闭注释">${actionIcon("close")}</button></header><div class="meta">词典释义</div><p class="card-pending" role="status">正在查词…</p>`;
+      },
+    });
+    if (!opened) return;
+    const lookup = this.interaction.beginLookup(opened.scope.signal);
     try {
       const result = await api("/lookup", {
         method: "POST",
@@ -863,7 +883,7 @@ export class Reader {
       });
       if (lookup.signal.aborted || this.selecting || this.suppressWordClick) return;
       this.lookups++;
-      this.pop(el, {
+      const item = {
         text: word,
         note: result.note,
         detail: result.detail,
@@ -872,9 +892,23 @@ export class Reader {
         target: result.found ? result.lemma : "",
         source: "dictionary",
         anchor,
+      };
+      this.anchoredCard.update(key, {
+        render: (pop, scope) => this.renderWordPop(pop, scope, el, item, anchor),
       });
     } catch (err) {
-      if (err.name !== "AbortError") toast(err.message, { error: true });
+      if (err.name === "AbortError") return;
+      this.anchoredCard.update(key, {
+        render: (pop, scope) => {
+          pop.className = "annotation-pop has-card-error";
+          pop.dataset.annotationSource = "dictionary";
+          pop.setAttribute("role", "dialog");
+          pop.setAttribute("aria-label", "注释详情");
+          pop.innerHTML = `<header class="word-card-title"><h3>${e(word)}</h3><button class="close" aria-label="关闭注释">${actionIcon("close")}</button></header><div class="meta">词典释义</div><p class="card-error" role="alert">查词失败：${e(err.message)}</p><button type="button" class="card-retry" data-lookup-retry>重试</button>`;
+          scope.on($("[data-lookup-retry]", pop), "click", () =>
+            this.lookup(word, el, anchor, { retry: true }));
+        },
+      });
     } finally {
       lookup.finish();
     }

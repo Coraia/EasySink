@@ -81,7 +81,7 @@ export function install(ctx) {
     entryScope.on(reader.events, "notes-change", render);
     entryScope.on(reader.events, "draw", render);
     const openFromCard = () => {
-      if (!scope.signal.aborted && !reader.scope.signal.aborted && reader.popElement === pop)
+      if (!scope.signal.aborted && !reader.scope.signal.aborted && reader.popScope === scope)
         notes.openOccurrenceNotes(anchor, pop.getBoundingClientRect());
     };
     entryScope.on(button, "click", openFromCard);
@@ -1046,8 +1046,10 @@ export class ReaderNotes {
       .join(
         "",
       )}${renderListBody()}<p class="muted note-list-help">点原句回到原文，Alt+↑/↓ 切换上/下一条笔记。</p>`;
-    $("#tool-panel .panel-header h2").textContent =
-      `阅读笔记 · ${this.notes.length}`;
+    if (this.activeTab !== "collections") {
+      const heading = $("#tool-panel .panel-header h2");
+      if (heading) heading.textContent = `阅读笔记 · ${this.notes.length}`;
+    }
     for (const id of expanded) {
       const zone = $(`[data-note-delete-zone="${id}"]`, el);
       if (zone) {
@@ -1060,14 +1062,46 @@ export class ReaderNotes {
       if (b) b.disabled = true;
     }
   }
-  list() {
+  list(initialTab = "notes") {
+    const collectionsTab = this.r.mountCollectionsTab;
+    const hasTabs = Boolean(collectionsTab);
+    const startTab = hasTabs && initialTab === "collections" ? "collections" : "notes";
+    this.activeTab = startTab;
     return this.r.panel(
       "notes",
-      "阅读笔记",
-      '<div id="notes-content"></div>',
+      startTab === "collections" ? collectionsTab.title : "阅读笔记",
+      `${hasTabs ? `<div class="panel-tabs" role="tablist" aria-label="笔记与收藏"><button type="button" role="tab" data-notes-tab="notes" aria-selected="${startTab === "notes"}">笔记</button><button type="button" role="tab" data-notes-tab="collections" aria-selected="${startTab === "collections"}">收藏</button></div>` : ""}<div id="notes-content" data-notes-pane="notes"${startTab === "collections" ? " hidden" : ""}></div>${hasTabs ? `<div id="notes-collections-content" data-notes-pane="collections"${startTab === "collections" ? "" : " hidden"}></div>` : ""}`,
       (el, scope) => {
-        this.drawList();
+        let collectionsMounted = false;
+        const switchTab = (tab) => {
+          this.activeTab = tab;
+          const notesPane = $("#notes-content", el);
+          const colPane = $("#notes-collections-content", el);
+          if (notesPane) notesPane.hidden = tab !== "notes";
+          if (colPane) colPane.hidden = tab !== "collections";
+          el.querySelectorAll("[data-notes-tab]").forEach((btn) => {
+            btn.setAttribute("aria-selected", String(btn.dataset.notesTab === tab));
+          });
+          const heading = $("#tool-panel .panel-header h2");
+          if (tab === "collections" && collectionsTab && colPane) {
+            if (heading) heading.textContent = collectionsTab.title;
+            if (!collectionsMounted) {
+              collectionsMounted = true;
+              collectionsTab.mount(colPane, scope);
+            }
+          } else {
+            this.drawList();
+          }
+        };
+        if (startTab === "collections") switchTab("collections");
+        else this.drawList();
         scope.on(el, "click", (ev) => {
+          const tabBtn = ev.target.closest("[data-notes-tab]");
+          if (tabBtn) {
+            switchTab(tabBtn.dataset.notesTab);
+            return;
+          }
+          if (this.activeTab === "collections") return;
           this.cardAction(ev, "list");
           const b = ev.target.closest("button");
           if (!b) return;

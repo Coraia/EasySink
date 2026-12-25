@@ -68,24 +68,38 @@ export function install(ctx) {
         });
       return queue;
     };
-    const saved = await api(`/documents/${id}/progress`, {
-      signal: scope.signal,
-    });
+    const saved =
+      reader.initialProgress ||
+      (await api(`/documents/${id}/progress`, {
+        signal: scope.signal,
+      }));
     if (scope.signal.aborted) return;
     const pending = local.get(`position-pending:${id}`);
-    if (!local.get(`jump:${id}`))
+    if (!local.get(`jump:${id}`) && !reader.initialAnchorApplied)
       await reader.restore(
         pending || saved.anchor || { ratio: saved.scroll_ratio },
         { automatic: true, mark: false, alignStart: true },
       );
+    let hasSavedThisSession = false;
     const changed = () => {
       const anchor = capturePosition();
       if (!anchor) return;
       last = anchor;
+      hasSavedThisSession = true;
       clearTimeout(timer);
       timer = setTimeout(save, 650);
     };
     reader.on("position", changed);
+    // Touch recency when a book opens and settles so returning to Home always
+    // places the most recently opened book first — even without turning a page.
+    reader.on("reader-ready", () => {
+      if (scope.signal.aborted || hasSavedThisSession) return;
+      const anchor = capturePosition();
+      if (!anchor) return;
+      last = anchor;
+      hasSavedThisSession = true;
+      void save();
+    });
     scope.on(
       window,
       "scroll",

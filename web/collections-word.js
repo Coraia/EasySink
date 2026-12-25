@@ -5,7 +5,9 @@ import { childScope } from "./collections-store.js";
 import { editCollection } from "./collections-dialogs.js";
 import { adoptedAt } from "./collections-context.js";
 import { dictionaryAnnotationNote } from "./dictionary-card.js";
+import { createGlossDustHooks, createGlossCoalesceSession } from "./gloss-dust.js";
 import { submitUsageFeedback } from "./collections-feedback.js";
+import { isCompactSinglePage } from "./mobile-gloss-reflow.js";
 
 export function mountCollectionWord(
   ctx,
@@ -24,7 +26,8 @@ export function mountCollectionWord(
         (entry.start < anchor.start || entry.end > anchor.end),
     ),
   );
-  if (builtIn || enclosedByAnnotation) reader.pages?.wordReflow?.dispose?.();
+  const compactSinglePage = isCompactSinglePage(reader);
+  if (compactSinglePage || builtIn || enclosedByAnnotation) reader.pages?.wordReflow?.dispose?.();
   else {
     reader.pages?.wordReflow?.focus(anchor);
     const preparedNote = dictionaryAnnotationNote(item);
@@ -64,8 +67,24 @@ export function mountCollectionWord(
     saved = null,
     feedback = null,
     suppressedMeaning = null;
-  let usageChoices = null, chosenScope = null, editorOpen = false, usageError = null;
+  let usageChoices = null, chosenScope = null, savedScope = null, scopeEdited = false, editorOpen = false, usageError = null;
+  let saveError = null;
+  let lastActionPointerType = "";
+  scope.on(section, "pointerdown", (ev) => {
+    lastActionPointerType = ev.pointerType || "";
+  });
   const status = $("[role=status]", section);
+  const currentCard = () => !scope.signal.aborted && reader.popScope === parentScope;
+  reader.anchoredCard.protect(parentScope, () => {
+    if (busy) {
+      status.textContent = "正在保存，完成后才能关闭或切换卡片。";
+      return false;
+    }
+    if (scopeEdited) {
+      return window.confirm("生效范围尚未保存，确定放弃修改并离开这张卡片吗？");
+    }
+    return true;
+  });
   const annotationNotes = () => {
     const dictionary = dictionaryAnnotationNote(item);
     const adopted = adoptedAt(controller.state, anchor)?.payload.meaning?.trim() || "";
@@ -110,7 +129,9 @@ export function mountCollectionWord(
     $("[data-state-retry]", section).hidden = !controller.error && !usageError;
     $(".collections-actions", section).hidden = !saved && !controller.error && !usageError;
     if (!busy)
-      status.textContent = controller.error
+      status.textContent = saveError
+        ? `保存失败：${saveError.message}`
+        : controller.error
         ? `记录未能加载：${controller.error.message}`
         : usageError ? `生效范围暂不可用：${usageError.message}` : "";
     if (builtIn) {
@@ -175,6 +196,8 @@ export function mountCollectionWord(
         ? `需注释 · ${suffix}`
         : feedback?.understood === true
         ? "此前记录：已掌握本处"
+        : window.matchMedia?.("(max-width: 959px)")?.matches
+        ? "按默认判断"
         : "未反馈";
     const notes = annotationNotes();
     const availability = $("[data-annotation-availability]", section);
@@ -224,13 +247,13 @@ export function mountCollectionWord(
     if (button.hasAttribute("data-learning-open")) { await reader.learning?.openStats(); return; }
     if (button.hasAttribute("data-usage-edit")) { editorOpen = !editorOpen; render(); return; }
     if (button.hasAttribute("data-word-edit")) {
-      if (saved) {
-        reader.closePop();
+      if (saved && reader.closePop()) {
         editCollection(ctx, store, saved, reader.scope);
       }
       return;
     }
     busy = true;
+    saveError = null;
     render();
     status.textContent = "正在保存…";
     try {
@@ -242,7 +265,7 @@ export function mountCollectionWord(
         const note = annotationNotes().dictionary;
         if (scope.signal.aborted || (action === 'need' && !note) ||
             (action === 'scope' && emptyScopedNeed())) return;
-        if (!enclosedByAnnotation && (action === 'known' || action === 'need'))
+        if (!compactSinglePage && !enclosedByAnnotation && (action === 'known' || action === 'need'))
           reader.pages?.wordReflow?.prepareNote(action === 'known' ? null : note);
         const message =
           action === "scope"
@@ -257,18 +280,83 @@ export function mountCollectionWord(
             ? "已认识；后续不再自动标注（短语及明确保留的注释仍显示）"
             : "已设为需注释；后续继续显示词注";
         editorOpen = false;
-        await submitUsageFeedback({
-          reader,
-          store,
-          controller,
-          anchor,
-          action,
-          scopeId: chosenScope || "pending",
-          note: note || "",
-          detail: "",
-          target: item.target || anchor.quote,
-          message,
-        });
+        const fromTouch = lastActionPointerType === "touch";
+        const coalesceSession =
+          compactSinglePage && action === "need" && note
+            ? createGlossCoalesceSession($("#article"), reader, anchor, note, {
+                signal: reader.scope.signal,
+              })
+            : null;
+        let coalesceCommitted = false;
+        const dustHooks =
+          action === "known"
+            ? createGlossDustHooks({
+                article: $("#article"),
+                reader,
+                controller,
+                signal: reader.scope.signal,
+                onDisappeared: () => {
+                  if (fromTouch && currentCard()) reader.closePop({ force: true });
+                },
+              })
+            : coalesceSession
+              ? {
+                  afterDraw: (_res, inPlace) => {
+                    coalesceCommitted = true;
+                    const glossEl =
+                      inPlace?.createdGlossEls?.[0] ||
+                      document.querySelector(".page-leaf .annotation.is-gloss-entering > .gloss");
+                    coalesceSession.commit(glossEl || null);
+                  },
+                }
+              : {};
+        let submitted = null;
+        try {
+          submitted = await submitUsageFeedback({
+            reader,
+            store,
+            controller,
+            anchor,
+            action,
+            scopeId: chosenScope || "pending",
+            note: note || "",
+            detail: "",
+            target: item.target || anchor.quote,
+            message,
+            preserveLayout: !compactSinglePage,
+            beforeApply: () => {
+              // Close the translucent mobile word card ONLY after write succeeds and right before
+              // the gloss materializes or dissolves, so bottom-half words are unobstructed.
+              // Also clear any selection that opened this word card so #reading-selection,
+              // handles, and highlight rects never flash back over the gloss animation.
+              if (
+                compactSinglePage &&
+                (action === "known" || action === "need")
+              ) {
+                if (reader.selection && sameSelection(reader.selection, anchor)) {
+                  reader.clearSelection();
+                } else {
+                  window.getSelection?.()?.removeAllRanges?.();
+                }
+                if (currentCard()) {
+                  reader.closePop({ force: true });
+                }
+              }
+            },
+            ...dustHooks,
+          });
+        } finally {
+          if (coalesceSession && !coalesceCommitted) {
+            coalesceSession.cancel();
+          }
+        }
+        if (submitted) {
+          savedScope = chosenScope;
+          scopeEdited = false;
+        }
+        if (submitted && compactSinglePage && fromTouch && (action === "known" || action === "need") && currentCard()) {
+          reader.closePop({ force: true });
+        }
         return;
       }
       else if (button.hasAttribute("data-collection-word")) {
@@ -343,7 +431,10 @@ export function mountCollectionWord(
       }
       if (reader.annotationDrawPromise) await reader.annotationDrawPromise;
     } catch (error) {
-      if (!scope.signal.aborted) toast(error.message, { error: true });
+      if (!scope.signal.aborted) {
+        saveError = error;
+        toast(error.message, { error: true });
+      }
     } finally {
       busy = false;
       render();
@@ -351,7 +442,11 @@ export function mountCollectionWord(
   };
   scope.on(section, "click", onAction);
   scope.on(saveButton, "click", onAction);
-  scope.on(section, "change", event => { if (event.target.matches("[data-usage-scope]")) chosenScope = event.target.value; });
+  scope.on(section, "change", event => {
+    if (!event.target.matches("[data-usage-scope]")) return;
+    chosenScope = event.target.value;
+    scopeEdited = chosenScope !== savedScope;
+  });
   async function loadUsage() {
     usageError = null;
     try {
@@ -363,6 +458,8 @@ export function mountCollectionWord(
       const select = $("[data-usage-scope]", section);
       select.innerHTML = usageChoices.map(choice => `<option value="${e(choice.id)}">${e(choice.label || choice.usage.pattern)}</option>`).join("") + '<option value="pending">仅当前位置</option>';
       select.value = chosenScope;
+      savedScope = chosenScope;
+      scopeEdited = false;
     } catch (error) {
       if (!scope.signal.aborted) { usageError = error; render(); }
     }

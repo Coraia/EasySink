@@ -2,6 +2,10 @@
 // the word card and inline quick-dismiss.
 
 import { api } from "./core.js";
+import {
+  applyMobileInPlaceGlossUpdate,
+  isCompactSinglePage,
+} from "./mobile-gloss-reflow.js";
 
 const inFlightAnchors = new Set();
 
@@ -22,6 +26,8 @@ export async function submitUsageFeedback({
   detail = "",
   target = "",
   message = "",
+  preserveLayout = true,
+  beforeApply = null,
   beforeDraw = null,
   afterDraw = null,
 }) {
@@ -66,13 +72,31 @@ export async function submitUsageFeedback({
       if (reader.scope.signal.aborted) return result;
       if (docResult.error) throw docResult.error;
       if (loaded) beforeDraw?.(docResult.doc);
-      if (action === "auto") reader.pages?.wordReflow?.dispose();
-      const refreshed = await reader.refresh(undefined, {
-        nextDocument: docResult.doc,
-        preserveLayout: true,
-      });
+      if (loaded) beforeApply?.(docResult.doc);
+      let refreshed = false;
+      let inPlaceResult = null;
+      if (!preserveLayout && isCompactSinglePage(reader)) {
+        inPlaceResult = applyMobileInPlaceGlossUpdate({
+          reader,
+          nextDoc: docResult.doc,
+          focusAnchor: anchor,
+          animateMaterialize: action === "need",
+        });
+        refreshed = Boolean(inPlaceResult.applied);
+      }
+      if (!refreshed) {
+        if (!preserveLayout || action === "auto") {
+          reader.pages?.wordReflow?.dispose();
+          if (reader.pages) reader.pages.annotationLayout = null;
+        }
+        refreshed = await reader.refresh(undefined, {
+          nextDocument: docResult.doc,
+          preserveLayout,
+          alignStart: !preserveLayout,
+        });
+      }
       if (reader.scope.signal.aborted) return result;
-      if (loaded && refreshed) afterDraw?.(result);
+      if (loaded && refreshed) afterDraw?.(result, inPlaceResult);
       updated = Boolean(loaded && refreshed);
     } catch (error) {
       if (!reader.scope.signal.aborted) console.error(error);

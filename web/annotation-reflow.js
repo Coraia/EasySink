@@ -34,7 +34,7 @@ function* sourceRects(node, range) {
 export class AnnotationReflow {
   constructor(pages) {
     this.reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.pages=pages; this._run=null; this._flushSignal=null; this.updating=false; this._closePending=false; this.cache=new Map(); this.groups=[];
+    this.pages=pages; this._run=null; this.flushTicket=null; this.updating=false; this._closePending=false; this.cache=new Map(); this.groups=[];
     pages.r.scope.cleanup(()=>this.dispose());
     pages.r.on('before-selection',()=>this.interruptPreparation());
     pages.r.on('before-page',event=>this.retireDeferredPrefixHistory(event));
@@ -1027,7 +1027,9 @@ export class AnnotationReflow {
   }
   async flush({reconcile = false, anchor = this.pendingLayout?.originView?.visibleAnchor,
     ticket = this.pages.captureLayoutTicket()} = {}) {
-    if(this.flushing && this._flushSignal && !this._flushSignal.aborted) return this.flushing;
+    // A turn retires this word's own run, not the repagination: that pauses
+    // under the moving sheet and must continue instead of starting over.
+    if(this.flushing && this.isCurrentFlush()) return this.flushing;
     // Notifications do not own a new layout revision. Apply actual dirty data
     // once, after the turn has either retained or committed its source window.
     if(!this.pages.isCurrent(ticket) || !this.pages.validAnchor(anchor)) return false;
@@ -1037,12 +1039,12 @@ export class AnnotationReflow {
     const ownsPresentation=this.eligible(),navigation=this.pages.navigation;
     if(!mutation || mutation.docId!==ticket.docId || mutation.sourceVersion!==ticket.sourceVersion ||
         mutation.revision!==ticket.annotationRevision || (!ownsPresentation && !reconcile) || this.pages.animating) return false;
-    const flushSignal=this._flushSignal=this.currentRun().signal;
     const started=this.pages.reflow(anchor,{keepDOM:true,reason:'annotation'});
-    const flow=this.pages.flowReady,publication=this.pages.captureLayoutTicket();
+    const flow=this.pages.flowReady;
+    this.flushTicket=this.pages.captureLayoutTicket();
     const pending=(async()=>{
       const landed=await started,complete=landed && await flow;
-      if(flushSignal.aborted || !this.pages.isCurrent(publication)) return false;
+      if(this.flushing!==pending || !this.isCurrentFlush()) return false;
       // Canonical page numbers may change without changing a single visible
       // source node. Keep the same DOM owner valid for the delayed metadata
       // refresh; otherwise it falls back to the new canonical page's start.
@@ -1053,9 +1055,13 @@ export class AnnotationReflow {
         this.pages.painter.warm();this.pages.warmRanges();
       }
       return complete;
-    })().finally(()=>{if(this.flushing===pending){this.flushing=null;this._flushSignal=null;}this.pages.markStable();});
+    })().finally(()=>{if(this.flushing===pending){this.flushing=null;this.flushTicket=null;}this.pages.markStable();});
     this.flushing=pending;
     return pending;
+  }
+  isCurrentFlush() {
+    return Boolean(this.flushTicket) &&
+      this.pages.isCurrent({...this.flushTicket,navigation:this.pages.navigation});
   }
   retireTextures(textures) {
     this.retiredTextures ||= [];

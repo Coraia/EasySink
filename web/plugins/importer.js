@@ -1,4 +1,5 @@
 import { $, api, e, Scope } from "../core.js";
+import { mountBookSourceSearch } from "../book-source-search.js";
 import { mountGutenbergCatalog } from "../public-domain-catalog.js";
 import { pdfImportProgress, watchPDFImport } from "./pdf-import-progress.js";
 
@@ -389,6 +390,15 @@ export function install(ctx) {
     const scope = (dialogScope = new Scope());
     let closeURL = () => {};
     scope.on(dialog, "close", () => { closeURL(); scope.dispose(); });
+    const searchSlot = $("#book-source-search-slot", dialog);
+    const orDivider = $("#import-or-divider", dialog);
+    if (searchSlot) {
+      if (orDivider) orDivider.hidden = false;
+      mountBookSourceSearch(searchSlot, ctx, dialog, scope, {
+        initialQuery: dialog.dataset.searchQuery || "",
+        replaceBookId: dialog.dataset.replaceBookId ? Number(dialog.dataset.replaceBookId) : null,
+      });
+    }
     $("#import-supported", dialog).textContent = "支持 PDF、EPUB、TXT、Markdown，或通用书单 JSON / CSV";
     $("#import-file-slot", dialog).innerHTML = '<label class="import-file-button">选择文件<input id="upload-file" type="file" accept=".pdf,application/pdf,.epub,.zip,.txt,.md,.markdown,.json,application/json,.csv,text/csv" aria-label="选择阅读文件"></label>';
     $("#import-extension", dialog).innerHTML =

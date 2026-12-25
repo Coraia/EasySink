@@ -8,8 +8,8 @@ export function openChildrenPlan(ctx) {
     "家长确认与少儿阅读计划",
     `<div class="children-plan">
       <div class="children-parent-exit">
-        <p>为避免孩子误触离开绘本空间，请长按 1 秒返回成人书房（键盘用户可直接按 Enter 确认）。</p>
-        <button type="button" class="primary cs-hold-btn" id="cs-parent-return">长按 1 秒返回成人书房</button>
+        <p>为避免孩子误触离开绘本空间，请长按 1 秒返回书房（键盘用户可直接按 Enter 确认）。</p>
+        <button type="button" class="primary cs-hold-btn" id="cs-parent-return">长按 1 秒返回书房</button>
         <div class="cs-hold-status" id="cs-hold-status" role="status"></div>
       </div>
       <div class="children-plan-status">
@@ -40,7 +40,7 @@ export function openChildrenPlan(ctx) {
           clearTimeout(timer);
           timer = null;
           holdBtn.classList.remove("is-holding");
-          status.textContent = "按住满 1 秒即可返回成人书房";
+          status.textContent = "按住满 1 秒即可返回书房";
         }
       };
 
@@ -85,20 +85,41 @@ export function installReadingSpaces(ctx) {
 
 async function mountChildrenShelf(ctx, scope) {
   const statsEnabled = ctx.enabled("stats");
-  const [catalog, statsResult] = await Promise.all([
-    api("/picturebook/shelf", { signal: scope.signal }),
-    statsEnabled
-      ? fetchStatsSummary({ days: 1, space: "children", signal: scope.signal })
-          .then((res) => ({ ok: true, res }))
-          .catch((err) => {
-            if (err?.name === "AbortError") throw err;
-            return { ok: false, err };
-          })
-      : Promise.resolve({ ok: true, res: { available: false, data: null } }),
-  ]);
+  let catalog;
+  let statsResult;
+  try {
+    [catalog, statsResult] = await Promise.all([
+      api("/picturebook/shelf", { signal: scope.signal }),
+      statsEnabled
+        ? fetchStatsSummary({ days: 1, space: "children", signal: scope.signal })
+            .then((res) => ({ ok: true, res }))
+            .catch((err) => {
+              if (err?.name === "AbortError") throw err;
+              return { ok: false, err };
+            })
+        : Promise.resolve({ ok: true, res: { available: false, data: null } }),
+    ]);
+  } catch (err) {
+    if (err?.name === "AbortError" || scope.signal.aborted) return;
+    document.body.classList.add("children-space");
+    scope.cleanup(() => document.body.classList.remove("children-space"));
+    ctx.setView(
+      `<section class="children-shelf" data-children-shelf-error>
+        <header class="cs-head">
+          <a class="cs-back-link" href="#/">← 回到书房</a>
+        </header>
+        <div class="card" style="max-width:520px;margin:24px auto;">
+          ${errorBox(err)}
+          <p class="muted" style="margin-top:10px;">若在 Android 端遇到绘本资源缺失，请更新到最新安装包以恢复本地绘本画册。</p>
+        </div>
+      </section>`,
+    );
+    return;
+  }
   if (scope.signal.aborted) return;
 
   document.body.classList.add("children-space");
+  local.set("children-last-used-at", Date.now());
   scope.cleanup(() => document.body.classList.remove("children-space"));
 
   const entries = (catalog.books || []).map((book) => {

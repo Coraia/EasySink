@@ -412,7 +412,7 @@ function mountBookSearch(r, bookId, el, scope) {
 
 export function install(ctx) {
   return ctx.hook("read", (r) =>
-    r.tool("search", "搜索（⌘F / /）", () => {
+    r.tool("search", "搜索", () => {
       const bookId = r.doc.pdf?.book_id ?? r.doc.chapter?.book_id ?? null;
       const hasBookScope = Boolean(
         bookId != null && (r.doc.pdf || (r.doc.chapters?.length || 0) > 1),

@@ -1,4 +1,5 @@
 import { e, api, local } from "../core.js";
+import { mountBookEditionQuality } from "../book-source-search.js";
 import { mountGutenbergCatalog } from "../public-domain-catalog.js";
 import { pdfImportProgress, watchPDFImport } from "./pdf-import-progress.js";
 
@@ -428,7 +429,9 @@ export function install(ctx) {
       wireRematch(b.id);
       return;
     }
-    ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">${e(b.source.toUpperCase())} · ${b.chapters.length} CHAPTERS</div><h1>${e(b.title)}</h1><p>${e(b.author || "我的书籍")}</p></div><a class="button" href="#/library">← 书架</a></div><section class="card">${b.chapters.map((ch) => `<a class="list-item row between" href="#/read/${ch.doc_id}"><div><span class="meta">${String(ch.idx + 1).padStart(2, "0")}</span>　${e(ch.title)}</div><span class="meta">${ch.word_count.toLocaleString()} 词 →</span></a>`).join("") || '<p class="muted">这本书还没有章节。</p>'}</section>${renderBoundExternalSection(b.external)}</div>`;
+    const sourceLabel = b.source === "epub" ? "EPUB 电子书" : b.source === "pdf" ? "PDF" : "本地导入";
+    ctx.root.innerHTML = `<div class="page"><div class="page-head"><div><div class="eyebrow">${e(sourceLabel)} · ${b.chapters.length} 章</div><h1>${e(b.title)}</h1><p>${e(b.author || "我的书籍")}</p></div><a class="button" href="#/library">← 书架</a></div><div id="edition-quality-slot"></div><section class="card">${b.chapters.map((ch) => `<a class="list-item row between" href="#/read/${ch.doc_id}"><div><span class="meta">${String(ch.idx + 1).padStart(2, "0")}</span>　${e(ch.title)}</div><span class="meta">${ch.word_count.toLocaleString()} 词 →</span></a>`).join("") || '<p class="muted">这本书还没有章节。</p>'}</section>${renderBoundExternalSection(b.external)}</div>`;
+    void mountBookEditionQuality(ctx.root.querySelector("#edition-quality-slot"), ctx, scope, b);
     wireRematch(b.id);
   });
   return () => {

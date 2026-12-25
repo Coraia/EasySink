@@ -132,6 +132,7 @@ export function install(ctx) {
       const active = r.bookmarks.some(b => b.anchor?.block_id === block);
       button.disabled = adding || removing.size > 0;
       button.setAttribute("aria-pressed", String(active));
+      $('[data-selection-action="bookmarks"]')?.setAttribute("aria-pressed", String(active));
       button.textContent = active ? "已加书签" : "书签";
       button.title = active ? "移除当前段落的书签" : "为当前段落添加书签";
     };

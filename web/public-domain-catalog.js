@@ -21,6 +21,7 @@ export function mountGutenbergCatalog(
   let downloadingId = null;
   let lastResult = null;
   let errorText = "";
+  let liveProgress = null;
 
   const abortActive = () => {
     if (activeController) {
@@ -63,16 +64,69 @@ export function mountGutenbergCatalog(
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("zh-CN");
   };
 
+  const formatBytes = (n) => {
+    const value = Number(n) || 0;
+    if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+    if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+    return `${value} B`;
+  };
+
+  const progressLabel = () => {
+    if (!liveProgress?.value) return "";
+    const { stage, bytes_done, bytes_total } = liveProgress.value;
+    if (stage === "connecting") return "正在连接官方站点…";
+    if (stage === "importing") return "下载完成，正在导入书房…";
+    if (stage === "downloading") {
+      if (bytes_total) {
+        const percent = Math.max(0, Math.min(100, Math.round((bytes_done / bytes_total) * 100)));
+        return `已下载 ${formatBytes(bytes_done)} / ${formatBytes(bytes_total)}（${percent}%）`;
+      }
+      return bytes_done > 0 ? `已下载 ${formatBytes(bytes_done)}…` : "正在下载…";
+    }
+    return "";
+  };
+
+  const pollProgress = async (kind, ident) => {
+    const key = `${kind}:${ident}`;
+    while (!scope.signal.aborted) {
+      if (!activeController || liveProgress?.key !== key) return;
+      try {
+        const entry = await api(`/public-domain/progress?kind=${kind}&ident=${encodeURIComponent(String(ident))}`, {
+          signal: scope.signal,
+        });
+        if (scope.signal.aborted || !activeController || liveProgress?.key !== key) return;
+        liveProgress.value = entry;
+        render();
+      } catch (err) {
+        if (err.name === "AbortError") return;
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  };
+
+  const startProgress = (kind, ident) => {
+    liveProgress = { key: `${kind}:${ident}`, value: null };
+    void pollProgress(kind, ident);
+  };
+
+  const stopProgress = () => {
+    liveProgress = null;
+  };
+
   const render = () => {
     if (scope.signal.aborted) return;
     const busy = Boolean(busyAction);
+    const progress = progressLabel();
     if (status.synced) {
       const updated = formatUpdated(status.updated_at);
       statusLine.textContent = `本机离线目录已就绪：共 ${status.book_count.toLocaleString()} 本公版文本书${updated ? `（更新于 ${updated}）` : ""}，检索全程不联网。`;
-      syncBtn.textContent = busyAction === "sync" ? "正在同步目录…" : "更新离线目录";
+      syncBtn.textContent = busyAction === "sync" ? progress || "正在同步目录…" : "更新离线目录";
     } else {
       statusLine.textContent = "尚未同步官方离线目录（pg_catalog.csv.gz，约 5.6 MB，仅存本机，同步后离线检索）。";
-      syncBtn.textContent = busyAction === "sync" ? "正在同步目录…" : "同步官方离线目录";
+      syncBtn.textContent = busyAction === "sync" ? progress || "正在同步目录…" : "同步官方离线目录";
+    }
+    if (busyAction === "sync" && progress) {
+      statusLine.textContent = `正在同步官方离线目录：${progress}`;
     }
     syncBtn.disabled = busy;
     cancelBtn.hidden = !busy;
@@ -118,7 +172,7 @@ export function mountGutenbergCatalog(
               <div class="meta">${e(metaParts.join(" · "))}</div>
             </div>
             <button type="button" class="button primary gutenberg-import-btn" data-gutenberg-id="${item.gutenberg_id}" ${busy ? "disabled" : ""}>${
-              isThisDownloading ? "正在下载 EPUB…" : actionLabel
+              isThisDownloading ? progress || "正在下载 EPUB…" : actionLabel
             }</button>
           </div>
           <div class="meta gutenberg-candidate-edition">
@@ -166,6 +220,7 @@ export function mountGutenbergCatalog(
     abortActive();
     busyAction = "";
     downloadingId = null;
+    stopProgress();
     errorText = "已取消操作";
     render();
   });
@@ -176,6 +231,7 @@ export function mountGutenbergCatalog(
     activeController = new AbortController();
     busyAction = "sync";
     errorText = "";
+    startProgress("sync", "");
     render();
     try {
       const res = await api("/public-domain/gutenberg/sync", {
@@ -188,6 +244,7 @@ export function mountGutenbergCatalog(
         updated_at: res.updated_at || null,
         book_count: Number(res.book_count || 0),
       };
+      stopProgress();
       busyAction = "";
       activeController = null;
       render();
@@ -225,6 +282,7 @@ export function mountGutenbergCatalog(
     busyAction = "import";
     downloadingId = gid;
     errorText = "";
+    startProgress("import", gid);
     render();
     try {
       const payload = { gutenberg_id: gid };
@@ -235,6 +293,7 @@ export function mountGutenbergCatalog(
         signal: activeController.signal,
       });
       if (scope.signal.aborted) return;
+      stopProgress();
       busyAction = "";
       downloadingId = null;
       activeController = null;
@@ -243,6 +302,7 @@ export function mountGutenbergCatalog(
     } catch (err) {
       if (!scope.signal.aborted) {
         errorText = err.name === "AbortError" ? "公版 EPUB 下载已取消" : err.message;
+        stopProgress();
         busyAction = "";
         downloadingId = null;
         activeController = null;

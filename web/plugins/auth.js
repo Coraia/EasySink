@@ -30,7 +30,7 @@ export function install(ctx) {
     if (scope.signal.aborted) return;
     const section = document.createElement("section");
     section.className = "card";
-    section.innerHTML = `<h2>本机访问锁</h2><p class="muted">${status.user ? "当前用户：" + e(status.user) : "尚未设置访问锁。此功能保护本机实例，不提供云端账号。"}</p>${status.user ? '<button id="logout-local">退出登录并锁定</button>' : '<a class="button" href="#/login">设置用户名与密码 →</a>'}`;
+    section.innerHTML = `<h2>访问锁</h2><p class="muted">${status.user ? "当前用户：" + e(status.user) : "尚未设置访问锁。仅用于保护当前设备上的阅读空间，不提供云端账号。"}</p>${status.user ? '<button id="logout-local">退出登录并锁定</button>' : '<a class="button" href="#/login">设置用户名与密码 →</a>'}`;
     $("#profile-extensions").append(section);
     scope.on($("#logout-local"), "click", async () => {
       await api("/auth/logout", { method: "POST" });

@@ -1,5 +1,5 @@
 import { $, api, e } from "../core.js";
-import { openReadingAI } from "../ai-setup-guard.js";
+import { guideAISetup, openReadingAI } from "../ai-setup-guard.js";
 
 const LOOKAHEAD = 2, MAX_BLOCKS = 48, MAX_SOURCE = 8000;
 const AI_REQUIRED = "请先在 AI 与语音中配置并启用文本 AI";
@@ -63,18 +63,26 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
     reload = $("[data-page-translation-reload]", section),
     failures = $("[data-page-translation-failures]", section),
     text = $("[data-page-translation-segments]", section);
+  const enabled = () => enabledBooks.has(book);
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "reader-mode-toggle";
   toggle.dataset.pageTranslationToggle = "";
   toggle.title = "使用已配置的文本 AI，按完整自然段预译当前页和后续页面";
+  toggle.setAttribute("aria-label", "整本翻译");
   toggle.innerHTML = '<span class="reader-mode-dot" aria-hidden="true"></span><span>整本翻译</span>';
-  $(".reader-page-caption .caption-end").prepend(toggle);
-  const updateToggle = () => toggle.setAttribute("aria-pressed", String(enabled()));
+  if (r.mountModeControl) {
+    r.mountModeControl(toggle, { id: "page-translation", label: "译文", fullLabel: "整本翻译", isActive: () => enabled() });
+  } else {
+    $(".reader-page-caption .caption-end").prepend(toggle);
+  }
+  const updateToggle = () => {
+    toggle.setAttribute("aria-pressed", String(enabled()));
+    r.syncModeControls?.();
+  };
 
   let source = sourceUnits(r.doc), version = r.doc.version, projection = r.doc.pdf?.prose;
   const results = new Map();
-  const enabled = () => enabledBooks.has(book);
   let covered = false, syncPane, work, timer, segments = [], shown, batch, requestError, setupError = false;
   let failureMarkup = "";
   const active = () => enabled() && !r.scope.signal.aborted;
@@ -148,7 +156,7 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
       refs(parts, source).map(ref => ({ref, doc: r.doc, size: source.sizes.get(ref.block_id)})));
     if (ahead.length < LOOKAHEAD && pages.complete && pages.rangeNeighbor(1)) {
       let neighbor;
-      try { neighbor = await pages.prepareRange(1); }
+      try { neighbor = await pages.prepareRange(1, {whole: true}); }
       catch (error) { if (error.name !== "AbortError") console.warn("Cannot prepare adjacent translation pages", error); }
       if (neighbor) {
         const next = sourceUnits(neighbor.r.doc);
@@ -186,13 +194,23 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
     } catch (error) {
       if (error.message !== AI_REQUIRED) throw error;
       setupError = true;
+      if (r.ctx.profile) r.ctx.profile.l1_available = false;
+      r.syncModeControls?.();
       if (active()) await configure();
     }
   }
-  const configure = () => openReadingAI(r, {pageTranslationResume() {
-    setupError = false;
-    schedule();
-  }});
+  const aiReady = () => r.ctx.profile?.l1_available !== false;
+  const guideSetup = () => guideAISetup(r, { feature: "整本翻译" });
+  const configure = () => {
+    if (r.compactReading?.()) {
+      guideSetup();
+      return;
+    }
+    return openReadingAI(r, {pageTranslationResume() {
+      setupError = false;
+      schedule();
+    }});
+  };
   async function refresh() {
     const index = r.pages.index, layout = r.pages.layoutEpoch, inputs = source;
     const samePage = () => active() && index === r.pages.index && layout === r.pages.layoutEpoch && source === inputs;
@@ -205,6 +223,20 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
       if (!samePage()) { schedule(); return; }
     }
     if (batch) { schedule(400); return; }
+    if (!aiReady()) {
+      const cached = visibleRefs.some(ref => results.get(key(ref))?.status === "ready");
+      if (!cached) {
+        const wasHidden = pane.hidden;
+        enabledBooks.delete(book);
+        updateToggle();
+        syncPane();
+        if (pane.hidden !== wasHidden)
+          void r.pages.reflow(r.captureView().visibleAnchor || undefined, { reason: "translation-pane" })
+            .catch(error => r.status(error.message, { error: true }));
+        guideSetup();
+      }
+      return;
+    }
     if (setupError) return;
     const eligible = (ref, doc) => !results.has(key(ref)) && authorized(ref, doc);
     if (visibleRefs.some(ref => eligible(ref)) || ahead[0]?.some(part => eligible(part.ref, part.doc))) {
@@ -237,7 +269,7 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
       work = null;
     });
   }
-  r.scope.on(setup, "click", () => { if (active() && !work) run(configure); });
+  r.scope.on(setup, "click", () => { if (active() && !work) run(async () => { await configure(); }); });
   r.scope.on(reload, "click", () => { if (active() && !work) schedule(); });
   r.scope.on(failures, "click", event => {
     const retry = event.target.closest("[data-page-translation-retry]");
@@ -258,9 +290,25 @@ export function installPageTranslation(r, pane, enabledBooks, book) {
     const pair = event.target.closest("[data-page-pair]");
     if (pair) r.paintRanges({}, [segments[+pair.dataset.pagePair]]);
   });
-  r.scope.on(toggle, "click", () => {
+  r.scope.on(toggle, "click", async () => {
     r.pages.finishAnimation();
     const anchor = r.captureView().visibleAnchor || undefined, wasHidden = pane.hidden;
+    if (!enabled() && !aiReady() && r.compactReading?.()) {
+      const current = refs(visible(), source).filter(canTranslate);
+      const fresh = current.filter(ref => results.get(key(ref))?.status !== "ready");
+      if (fresh.length) {
+        try { await post({ blocks: fresh }); }
+        catch (error) {
+          if (!r.scope.signal.aborted) r.status(error.message, { error: true });
+          return;
+        }
+      }
+      if (r.scope.signal.aborted) return;
+      if (!current.some(ref => results.get(key(ref))?.status === "ready")) {
+        guideSetup();
+        return;
+      }
+    }
     if (enabled()) enabledBooks.delete(book); else enabledBooks.set(book, new Map());
     updateToggle();
     syncPane();

@@ -1,34 +1,18 @@
 import { $, toast } from "./core.js";
 import {
-  annotationSpanKey,
-  captureGlossTargets,
+  createGlossDustHooks,
   lastGlossRect,
-  playGlossDust,
 } from "./gloss-dust.js";
 import {
   isFeedbackInFlight,
   submitUsageFeedback,
 } from "./collections-feedback.js";
+import { isCompactSinglePage } from "./mobile-gloss-reflow.js";
 import { childScope } from "./collections-store.js";
 
 const HOVER_LEAVE_MS = 130;
 const BADGE_SIZE = 26;
 const WEB_DOUBLE_CLICK_MS = 500;
-
-function activeKeysFromBlocks(blocks) {
-  const keys = new Set();
-  for (const block of blocks || []) {
-    let offset = 0;
-    for (const fragment of block.fragments || []) {
-      const start = offset;
-      offset += fragment.text.length;
-      if (fragment.type !== "plain") {
-        keys.add(annotationSpanKey(block.id, start, offset));
-      }
-    }
-  }
-  return keys;
-}
 
 export function installGlossQuickDismiss(reader, store, controller, scope) {
   const stage = $("#reading-stage");
@@ -111,25 +95,65 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
     return true;
   };
 
-  const dismiss = async (index) => {
-    if (scope.signal.aborted || !controller.loaded) return false;
-    const item = reader.annotations?.[index];
-    if (!canDismiss(item)) return false;
-    if (!lastGlossRect(article, index)) return false;
+  const dismiss = async (index, { skipDust = false, expectedAnchor = null, onError = null } = {}) => {
+    if (scope.signal.aborted || !controller.loaded) {
+      onError?.();
+      return false;
+    }
+    let item = reader.annotations?.[index];
+    // Anchor-bound identity: if reflow shifted reader.annotations mid-drag, resolve by
+    // the exact source anchor captured at gesture start instead of a stale array index!
+    if (expectedAnchor?.block_id) {
+      const matchesAnchor = (a) =>
+        a?.block?.id === expectedAnchor.block_id &&
+        a.start === expectedAnchor.start &&
+        a.end === expectedAnchor.end;
+      if (!matchesAnchor(item)) {
+        item = (reader.annotations || []).find(matchesAnchor);
+      }
+    }
+    if (!canDismiss(item)) {
+      onError?.();
+      return false;
+    }
+    if (!skipDust && !lastGlossRect(article, index)) {
+      onError?.();
+      return false;
+    }
     const anchor = reader.anchorFor(item.block.id, item.start, item.end);
-    if (!anchor || isFeedbackInFlight(reader.doc.id, anchor)) return false;
+    if (!anchor || isFeedbackInFlight(reader.doc.id, anchor)) {
+      onError?.();
+      return false;
+    }
 
     hide();
-    const beforeTargets = captureGlossTargets(article, reader);
-    const blockOrder = new Map(
-      (reader.doc.blocks || []).map((block, idx) => [block.id, idx]),
-    );
-    let disappeared = [];
+    const compactSinglePage = isCompactSinglePage(reader);
+    const dustHooks = compactSinglePage
+      ? skipDust
+        ? {}
+        : createGlossDustHooks({
+            article,
+            reader,
+            controller,
+            signal: scope.signal,
+            focusReflow: false,
+            playDust: true,
+          })
+      : createGlossDustHooks({
+          article,
+          reader,
+          controller,
+          signal: scope.signal,
+          focusReflow: true,
+          playDust: !skipDust,
+        });
 
     try {
       await reader.learning?.captureFocused(anchor);
       if (scope.signal.aborted) return false;
+      const wordLabel = String(item.target || anchor.quote || "").trim();
       const isPhrase = item.kind === "phrase" || /\s/.test(anchor.quote.trim());
+      const prefix = wordLabel ? `「${wordLabel}」` : "";
       await submitUsageFeedback({
         reader,
         store,
@@ -141,52 +165,17 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
         detail: "",
         target: item.target || anchor.quote,
         message: isPhrase
-          ? "已标为认识；此短语后续不再自动标注"
-          : "已标为认识；后续不再自动标注",
-        beforeDraw: (nextDoc) => {
-          const nextBlocks = controller.applyAnnotations(
-            nextDoc?.blocks || reader.sourceBlocks,
-          );
-          const nextKeys = activeKeysFromBlocks(nextBlocks);
-          disappeared = [...beforeTargets.values()]
-            .filter((snap) => !nextKeys.has(snap.key))
-            .sort(
-              (a, b) =>
-                (blockOrder.get(a.block_id) ?? 0) -
-                  (blockOrder.get(b.block_id) ?? 0) || a.start - b.start,
-            );
-          const units = [...article.querySelectorAll(".page-leaf [data-word]")];
-          const firstSingle = disappeared.find((snap) =>
-            units.some(
-              (unit) =>
-                unit.dataset.sourceBlock === snap.block_id &&
-                +unit.dataset.sourceStart === snap.start &&
-                +unit.dataset.sourceEnd === snap.end,
-            ),
-          );
-          if (firstSingle) {
-            const focusAnchor = reader.anchorFor(
-              firstSingle.block_id,
-              firstSingle.start,
-              firstSingle.end,
-            );
-            if (focusAnchor) {
-              reader.pages?.wordReflow?.focus(focusAnchor);
-              if (reader.pages && !reader.pages.wordReflow?.eligible())
-                reader.pages.pendingRetainedAnchor = focusAnchor;
-            } else reader.pages?.wordReflow?.dispose();
-          } else {
-            reader.pages?.wordReflow?.dispose();
-          }
-        },
-        afterDraw: () => {
-          if (disappeared.length) {
-            playGlossDust(disappeared, { signal: scope.signal });
-          }
-        },
+          ? `${prefix}已标为认识；此短语之后不再自动注释`
+          : `${prefix}已标为认识；之后不再自动注释`,
+        preserveLayout: !compactSinglePage,
+        ...dustHooks,
       });
+      if (!scope.signal.aborted) {
+        reader.emit("annotation-dismissed", { anchor, target: wordLabel });
+      }
       return true;
     } catch (error) {
+      onError?.();
       if (!scope.signal.aborted) toast(error.message, { error: true });
       return false;
     }
@@ -271,6 +260,7 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
     return true;
   };
   reader.quickDismissAnnotation = quickDismissAnnotation;
+  reader.dismissAnnotationNow = (index, opts) => dismiss(index, opts);
 
   scope.cleanup(() => {
     cancelDismiss();
@@ -279,5 +269,6 @@ export function installGlossQuickDismiss(reader, store, controller, scope) {
     if (reader.quickDismissAnnotation === quickDismissAnnotation) {
       delete reader.quickDismissAnnotation;
     }
+    delete reader.dismissAnnotationNow;
   });
 }

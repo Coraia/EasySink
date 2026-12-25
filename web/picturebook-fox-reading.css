@@ -312,7 +312,7 @@ body.fox-story-reading #app { max-width: none; padding: 0; margin: 0; }
 .fs-edition p { max-width: 1000px; margin: 12px 0; }
 .fs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 1100px) and (min-width: 721px) {
-  .fox-story { padding: 12px 20px; }
+  .fox-story { padding: calc(12px + var(--safe-top, var(--host-inset-top, 0px))) 20px calc(12px + var(--safe-bottom, var(--host-inset-bottom, 0px))); }
   .fs-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; }
   .fs-chapters { max-width: 500px; justify-self: center; width: 100%; }
   .fs-paper { padding: 24px 22px 0; }
@@ -326,7 +326,7 @@ body.fox-story-reading #app { max-width: none; padding: 0; margin: 0; }
   .fs-reading-options summary { font-size: 0; gap: 0; width: 44px; justify-content: center; }
 }
 @media (max-width: 720px) {
-  .fox-story { padding: 8px 12px 14px; }
+  .fox-story { padding: calc(8px + var(--safe-top, var(--host-inset-top, 0px))) 12px calc(14px + var(--safe-bottom, var(--host-inset-bottom, 0px))); }
   .fs-header { grid-template-columns: minmax(0, 1fr) auto; gap: 0; margin-bottom: 10px; }
   .fs-brand { font-size: 11px; gap: 6px; }
   .fox-story .fs-original { font-size: 11px; }
@@ -350,7 +350,7 @@ body.fox-story-reading #app { max-width: none; padding: 0; margin: 0; }
   .fs-sentence { font-size: 21px; padding: 10px 8px 10px 6px; gap: 6px; grid-template-columns: 18px minmax(0, 1fr); scroll-margin-top: 16px; }
   .fs-token rt { font-size: 9px; }
   .fs-bottom { gap: 8px; }
-  .fs-listen-dock { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 14px max(12px, env(safe-area-inset-bottom)); gap: 8px; min-height: 96px; background: #f6f8f0fa; box-shadow: 0 -4px 16px #4356380a; }
+  .fs-listen-dock { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 14px max(12px, var(--safe-bottom, env(safe-area-inset-bottom))); gap: 8px; min-height: 96px; background: #f6f8f0fa; box-shadow: 0 -4px 16px #4356380a; }
   #fs-word-label { font-size: 9px; }
   #fs-word-card strong { font-size: 20px; }
   .fs-word-meaning { display: block; margin: 2px 0 0; font-size: 11px; }

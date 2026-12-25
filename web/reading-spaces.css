@@ -18,7 +18,7 @@ body.children-space #app {
 .children-shelf {
   max-width: 1260px;
   margin: 0 auto;
-  padding: 14px 28px 36px;
+  padding: calc(14px + var(--safe-top, var(--host-inset-top, 0px))) 28px calc(36px + var(--safe-bottom, var(--host-inset-bottom, 0px)));
 }
 
 .cs-header {
@@ -419,6 +419,9 @@ body.children-space #app {
 }
 
 @media (max-width: 959px) {
+  .children-shelf {
+    padding: calc(10px + var(--safe-top, var(--host-inset-top, 0px))) 14px calc(28px + var(--safe-bottom, var(--host-inset-bottom, 0px)));
+  }
   .cs-spread {
     grid-template-columns: 1fr;
   }

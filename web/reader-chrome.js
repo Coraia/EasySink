@@ -20,18 +20,15 @@ const icons = {
 };
 export const readerToolLabels = {
   outline: "目录",
-  search: "搜索",
   notes: "笔记",
-  collections: "收藏",
   progress: "进度",
   appearance: "样式",
-  typography: "字体",
   more: "更多",
 };
 export const readerIcon = (id) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${icons[id] || icons.more}</svg>`;
 
-export function readerShell(d, progressEnabled) {
+export function readerShell(d, progressEnabled, returnHref = "#/") {
   const sourceRange = d.pdf ? `来源 PDF 第 ${d.pdf.start_page}–${d.pdf.end_page} 页` : "";
   const caption = d.pdf ? `阅读版 · ${sourceRange}` : d.title;
   let source = "";
@@ -51,7 +48,8 @@ export function readerShell(d, progressEnabled) {
     <button id="show-tools" class="reader-top-zone" aria-label="显示阅读工具" aria-expanded="false"></button>
     <div id="reader-chrome" hidden>
       <button id="chrome-dismiss" class="chrome-backdrop" aria-label="收起阅读工具"></button>
-      <header class="reading-banner"><a href="#/" aria-label="返回书架">←</a><span class="banner-title">${d.pdf ? "阅读版 · " : ""}${e(d.title)}</span><span id="reader-save" role="status">${progressEnabled ? "阅读位置会自动保存" : "续读已关闭"}</span><button id="reader-fullscreen" class="reader-icon" aria-label="进入全屏" title="进入全屏">${readerIcon("fullscreen")}</button></header>
+      <header class="reading-banner"><a href="${e(returnHref)}" aria-label="返回书架">←</a><span class="banner-title">${d.pdf ? "阅读版 · " : ""}${e(d.title)}</span><span id="reader-save" role="status">${progressEnabled ? "阅读位置会自动保存" : "续读已关闭"}</span><button id="reader-fullscreen" class="reader-icon" aria-label="进入全屏" title="进入全屏">${readerIcon("fullscreen")}</button></header>
+      <div id="reader-mode-fabs" class="reader-mode-fabs" aria-label="阅读模式" hidden></div>
       <nav id="reader-actions" class="reader-icon-strip" aria-label="阅读工具"></nav>
     </div>
     <section class="reading-viewport" id="reading-stage">
@@ -63,7 +61,7 @@ export function readerShell(d, progressEnabled) {
       <div class="reader-page-caption" aria-live="off">${d.pdf
         ? `<button type="button" class="caption-title caption-pdf-source" data-pdf-reading-edition title="点击核对 PDF 原版页面">${e(caption)}</button>`
         : `<span class="caption-title">${e(caption)}${source}</span>`
-      }<div class="caption-end"><button id="reading-return" type="button" class="reading-return-pill" hidden>↩ 回到刚才</button><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
+      }<div class="caption-end"><span id="reader-active-modes" class="reader-active-modes" aria-live="off"></span><button id="reading-return" type="button" class="reading-return-pill" hidden>↩ 回到刚才</button><span id="reading-page-total"></span><button id="reading-end" type="button" hidden>结束阅读 →</button></div></div>
     </section>
     <button id="panel-dismiss" class="panel-backdrop" aria-label="关闭阅读面板" hidden></button>
     <aside class="tool-panel" id="tool-panel" hidden></aside>
@@ -104,7 +102,50 @@ export function readerShell(d, progressEnabled) {
 export function installReaderChrome(r) {
   const chrome = $("#reader-chrome"),
     trigger = $("#show-tools"),
-    stage = $("#reading-stage");
+    stage = $("#reading-stage"),
+    modeFabs = $("#reader-mode-fabs"),
+    activeModesEl = $("#reader-active-modes");
+  const modeControls = [];
+  const compactModeSlot = () =>
+    Boolean(
+      window.matchMedia?.("(max-width: 959px)")?.matches ||
+        window.matchMedia?.("(pointer: coarse)")?.matches,
+    );
+  r.compactReading = compactModeSlot;
+  const syncModeSlots = () => {
+    const captionEnd = $(".reader-page-caption .caption-end");
+    const compact = compactModeSlot();
+    const host = compact ? modeFabs : captionEnd;
+    const ordered = [...modeControls].sort((a, b) => (a.id === "page-translation" ? 0 : 1) - (b.id === "page-translation" ? 0 : 1));
+    for (const entry of ordered) {
+      if (host && entry.el.parentElement !== host) {
+        if (compact) host.append(entry.el);
+        else host.prepend(entry.el);
+      }
+      const label = entry.el.matches("button")
+        ? entry.el.querySelector("span:last-of-type")
+        : entry.el.querySelector("[data-grammar-mode-toggle] span:last-of-type");
+      if (label) label.textContent = compact ? entry.label : entry.fullLabel || label.textContent;
+    }
+    if (modeFabs) {
+      modeFabs.hidden = !compact || chrome.hidden || modeFabs.children.length === 0;
+      modeFabs.toggleAttribute("data-ai-locked", r.ctx.profile?.l1_available === false);
+    }
+    if (activeModesEl) activeModesEl.innerHTML = "";
+  };
+  r.mountModeControl = (el, { id = "", label = "", fullLabel = "", isActive = null } = {}) => {
+    if (!el) return;
+    modeControls.push({ id, label, fullLabel: fullLabel || label, el, isActive });
+    syncModeSlots();
+    return { sync: syncModeSlots };
+  };
+  r.syncModeControls = syncModeSlots;
+  for (const query of ["(max-width: 959px)", "(pointer: coarse)"]) {
+    const mq = window.matchMedia?.(query);
+    if (mq?.addEventListener) {
+      mq.addEventListener("change", syncModeSlots, { signal: r.scope.signal });
+    }
+  }
   let pointer = null,
     released = null,
     heldKey = null,
@@ -191,6 +232,7 @@ export function installReaderChrome(r) {
     stage.inert = false;
     trigger.setAttribute("aria-expanded", "false");
     $(".reader").dataset.chrome = "closed";
+    syncModeSlots();
     r.positionSelection?.();
     if (focus) trigger.focus({ preventScroll: true });
   };
@@ -205,6 +247,7 @@ export function installReaderChrome(r) {
     stage.inert = true;
     trigger.setAttribute("aria-expanded", "true");
     $(".reader").dataset.chrome = "open";
+    syncModeSlots();
     r.positionSelection?.();
     $("#reader-fullscreen").focus({ preventScroll: true });
   };
@@ -233,9 +276,11 @@ export function installReaderChrome(r) {
     document,
     "pointerdown",
     (ev) => {
+      r.suppressNextSyntheticClickAt = 0;
       released = null;
       pointer = {
         id: ev.pointerId,
+        touch: ev.pointerType === "touch",
         x: ev.clientX,
         y: ev.clientY,
         moved: false,
@@ -254,7 +299,7 @@ export function installReaderChrome(r) {
     (ev) => {
       if (
         pointer?.id === ev.pointerId &&
-        Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 6
+        Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > (pointer.touch ? 10 : 6)
       )
         pointer.moved = true;
     },
@@ -282,6 +327,15 @@ export function installReaderChrome(r) {
     document,
     "click",
     (ev) => {
+      if (
+        ev.isTrusted &&
+        r.suppressNextSyntheticClickAt &&
+        performance.now() - r.suppressNextSyntheticClickAt < 450
+      ) {
+        r.suppressNextSyntheticClickAt = 0;
+        consume(ev);
+        return;
+      }
       const target =
         ev.target instanceof Element ? ev.target : ev.target.parentElement;
       const gesture = released;
@@ -291,6 +345,10 @@ export function installReaderChrome(r) {
       r.selectionDismissedByPointer = false;
       // Undo belongs above the reader's dismiss surface and toolbar.
       if (target.closest("#toast")) return;
+      if (dismissedSelection && gesture?.touch) {
+        consume(ev);
+        return;
+      }
       if (location.search.includes("acceptance"))
         $(".reader").dataset.lastTap = JSON.stringify({
           x: ev.clientX,
@@ -317,6 +375,7 @@ export function installReaderChrome(r) {
           if (!target.closest("button[data-tool]")) consume(ev);
           return;
         }
+        if (target.closest("#reader-mode-fabs")) return;
         // Panels sit above the transparent dismiss layer and remain editable.
         if (target.closest("#tool-panel")) return;
         if (
@@ -346,6 +405,10 @@ export function installReaderChrome(r) {
       )
         return;
       if (gesture?.dismissedPop || r.popElement) {
+        if (r.popElement && r.activateCardTarget(ev.target, ev.clientX, ev.clientY)) {
+          consume(ev);
+          return;
+        }
         if (r.popElement && r.handleOutsidePopClick?.(ev)) return;
         r.closePop();
         consume(ev);
@@ -515,8 +578,8 @@ export function installReaderChrome(r) {
       r.clearJumpReturn();
       if (!saved?.doc_id || !saved?.anchor) return;
       if (saved.doc_id === r.doc.id) {
-        await r.restore(saved.anchor);
-      } else if (local.set(`jump:${saved.doc_id}`, saved.anchor)) {
+        await r.restore(saved.anchor, { mark: false });
+      } else if (local.set(`jump:${saved.doc_id}`, { ...saved.anchor, resume_position: true })) {
         r.ctx.navigate(`#/read/${saved.doc_id}`);
       }
     });
@@ -658,11 +721,11 @@ export function installCoreReaderTools(r) {
       },
     ),
   );
-  r.tool("appearance", "阅读样式", () =>
+  r.tool("appearance", "阅读样式与字体", () =>
     r.panel(
       "appearance",
-      "阅读样式",
-      `<div><div id="appearance-assistance"></div><div class="chips">${[
+      "样式与字体",
+      `<div class="appearance-group"><div id="appearance-assistance"></div><div class="chips">${[
         ["paper", "自然纸色"],
         ["sepia", "暖色书页"],
         ["night", "夜间阅读"],
@@ -673,7 +736,7 @@ export function installCoreReaderTools(r) {
         )
         .join(
           "",
-        )}</div></div><div><label for="reader-layout">分页方式</label><select id="reader-layout">${[
+        )}</div></div><div class="appearance-group" id="appearance-typography" hidden></div><div class="appearance-group"><label for="reader-layout">分页方式</label><select id="reader-layout">${[
         ["auto", "自动 · 宽屏双页"],
         ["single", "始终单页"],
         ["double", "宽屏双页"],
@@ -684,11 +747,16 @@ export function installCoreReaderTools(r) {
         )
         .join(
           "",
-        )}</select></div><div><label for="reader-motion">翻页效果</label><select id="reader-motion"><option value="curl">仿真卷页</option><option value="off">无动画</option></select><label class="row"><input id="reader-light" type="checkbox">纸页光影</label><p class="save-state">调整后自动保存</p></div>`,
+        )}</select><label for="reader-motion" class="appearance-sub-label">翻页效果</label><select id="reader-motion"><option value="curl">仿真卷页</option><option value="off">无动画</option></select><label class="row"><input id="reader-light" type="checkbox">纸页光影</label><p class="save-state">调整后自动保存</p></div>`,
       (el, scope) => {
         const assistance = $("#reader-density-actions");
         $("#appearance-assistance", el).append(assistance);
         scope.cleanup(() => $("#reader-book-actions").prepend(assistance));
+        const typoHost = $("#appearance-typography", el);
+        if (typeof r.mountTypographySection === "function") {
+          typoHost.hidden = false;
+          r.mountTypographySection(typoHost, scope);
+        }
         $("#reader-motion", el).value = local.get("page-motion", "curl");
         $("#reader-light", el).checked = local.get("page-light", true);
         scope.on($("#reader-light", el), "change", (ev) => {
@@ -746,11 +814,14 @@ export function installCoreReaderTools(r) {
           if (devToolIds.has(tool.dataset.tool)) {
             tool.dataset.devOnly = "";
             tool.hidden = !showDev;
+          } else if (tool.dataset.tool === "collections") {
+            // Collections live inside the unified "笔记 / 收藏" panel when notes is enabled.
+            tool.hidden = Boolean(r.notesController);
           }
           (tool.dataset.tool === "immersive" ? view : reading).append(tool);
         }
         reading.prepend(
-          ...["search", "bookmarks", "tts", "translate", "pdf", "traces", "annotation-learning"]
+          ...["search", "collections", "bookmarks", "tts", "translate", "pdf", "traces", "annotation-learning"]
             .map((id) => $("#tool-" + id, reading))
             .filter(Boolean),
         );
