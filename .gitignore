@@ -38,3 +38,11 @@ android/build/
 android/app/build/
 android/local.properties
 android/app/src/main/assets/data/
+
+ios/.cache/
+ios/Vendor/
+ios/EasySink/BundleResources/
+ios/build/
+ios/DerivedData/
+ios/*.xcworkspace/xcuserdata/
+ios/*.xcodeproj/xcuserdata/
