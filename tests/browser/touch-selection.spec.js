@@ -101,9 +101,11 @@ test("a long press selects the word; lookup is one tap away", async () => {
   await action("lookup").tap();
   await expect(card()).toContainText("river");
   await expect(handles()).toHaveCount(0);
+  await expect(menu()).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(card()).toHaveCount(0);
-  await expect(handles()).toHaveCount(2);
+  await expect(handles()).toHaveCount(0);
+  await expect(menu()).toBeHidden();
 });
 
 test("a glossed word opens its card on a tap and selects only after a longer press", async () => {

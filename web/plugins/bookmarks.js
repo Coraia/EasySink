@@ -96,11 +96,9 @@ export function install(ctx) {
         }
       });
       publish();
-      if (!r.scope.signal.aborted)
-        toast(
-          failed.length ? "书签未能移除，已恢复。" + failed[0].message : "书签已移除",
-          failed.length ? { error: true } : undefined,
-        );
+      if (!r.scope.signal.aborted && failed.length) {
+        toast("书签未能移除，已恢复。" + failed[0].message, { error: true });
+      }
     };
     const toggle = async (anchor = r.selection || r.position()) => {
       if (adding || removing.size) return;
@@ -118,7 +116,6 @@ export function install(ctx) {
         touched.add(bookmark.id);
         known.set(bookmark.id, bookmark);
         publish();
-        if (!r.scope.signal.aborted) toast("已为这段文字添加书签");
       } finally {
         adding = false;
         publish();

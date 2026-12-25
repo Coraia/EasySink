@@ -1,7 +1,7 @@
 // Shared usage-feedback commit, refresh, and atomic undo flow used by both
 // the word card and inline quick-dismiss.
 
-import { api } from "./core.js";
+import { api, toast } from "./core.js";
 import {
   applyMobileInPlaceGlossUpdate,
   isCompactSinglePage,
@@ -102,11 +102,8 @@ export async function submitUsageFeedback({
       if (!reader.scope.signal.aborted) console.error(error);
     }
 
-    if (!reader.scope.signal.aborted && (!updated || message)) {
-      store.undo(result, updated ? message : "已保存，当前页未更新", {
-        error: !updated,
-        afterUndo: () => controller.lastSync,
-      });
+    if (!reader.scope.signal.aborted && !updated) {
+      toast("已保存，当前页未更新", { error: true });
     }
     return result;
   } finally {

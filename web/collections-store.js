@@ -76,7 +76,6 @@ export function createCollectionsStore() {
             run: async () => {
               await write("/undo", { token: result.undo_token });
               await afterUndo?.();
-              toast("已恢复操作前的状态");
             },
           }
         : null,

@@ -346,7 +346,7 @@ test("switching during AI context explanation never blocks or duplicates the pai
   expect(mutations).toEqual(["generate"]);
 });
 
-test("phone card opened from selection closes on outside tap and restores handles", async ({ browser, request }) => {
+test("phone card opened from selection clears selection and closes cleanly on one outside tap", async ({ browser, request }) => {
   const context = await browser.newContext({
     viewport: { width: 393, height: 852 },
     hasTouch: true,
@@ -372,17 +372,15 @@ test("phone card opened from selection closes on outside tap and restores handle
 
     await page.locator('#reading-selection [data-selection-action="lookup"]').tap();
     await expect(card(page)).toBeVisible();
+    await expect(page.locator("#reading-selection")).toBeHidden();
     await expect(page.locator(".selection-handle:not([hidden])")).toHaveCount(0);
 
-    // First outside tap must close the topmost word card and restore the selection handles.
-    await page.touchscreen.tap(24, 240);
-    await expect(card(page)).toHaveCount(0);
-    await expect(page.locator(".selection-handle:not([hidden])")).toHaveCount(2);
-
-    // Second outside tap clears the selection without turning the page.
+    // One outside tap closes the word card directly back to clean reading (no menu/handles pop-back, no page turn).
     const pageBefore = await pageIndex(page);
     await page.touchscreen.tap(24, 240);
+    await expect(card(page)).toHaveCount(0);
     await expect(page.locator("#reading-selection")).toBeHidden();
+    await expect(page.locator(".selection-handle:not([hidden])")).toHaveCount(0);
     expect(await pageIndex(page)).toBe(pageBefore);
     expect(errors).toEqual([]);
   } finally {

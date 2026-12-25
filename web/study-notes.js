@@ -580,7 +580,6 @@ export async function renderStudyNotes(ctx, scope, { initialFilter = "all" } = {
                 await api(undoPath, { method: "POST", body: { token: undoToken } });
                 if (!scope.signal.aborted) {
                   await renderStudyNotes(ctx, scope, { initialFilter: filter });
-                  toast("已恢复");
                 }
               },
             },

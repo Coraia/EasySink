@@ -752,8 +752,10 @@ export function setupReadingInteractions(r) {
       toast("查词请选择同一段中的词或短语；长选区可使用翻译与语法分析。");
       return;
     }
+    const targetAnchor = { ...anchor };
+    r.clearSelection();
     r.suppressWordClick = false;
-    r.lookup(anchor.quote, trigger, anchor);
+    r.lookup(targetAnchor.quote, trigger, targetAnchor);
   });
   r.selectionAction("copy", "复制", async () => {
     if (syncNativeSelection() && document.execCommand("copy")) {

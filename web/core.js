@@ -116,15 +116,6 @@ export const local = {
     window.wiseReaderDesktop?.persistLocal?.(key, null);
   },
 };
-const TOAST_ENABLED_KEY = "toast-enabled";
-export const toastEnabled = () => local.get(TOAST_ENABLED_KEY, true) !== false;
-export function setToastEnabled(enabled) {
-  const next = Boolean(enabled);
-  local.set(TOAST_ENABLED_KEY, next);
-  window.dispatchEvent(
-    new CustomEvent("wr:toast-pref-change", { detail: { enabled: next } }),
-  );
-}
 
 const STUDY_TAB_TURN_KEY = "study-tab-turn";
 export const studyTabTurnEnabled = () => {
@@ -242,7 +233,6 @@ export function toast(message, actionOrOptions) {
   const isError = Boolean(opts.error);
   const isUndo = Boolean(opts.undo) || action?.label === "撤销";
   const isForce = Boolean(opts.force) || isUndo;
-  if (!isError && !isForce && !toastEnabled()) return;
 
   clearTimeout(toastTimer);
   toastTimer = 0;
@@ -278,7 +268,6 @@ export function toast(message, actionOrOptions) {
         if (btn.isConnected) {
           el.dataset.toastKind = "error";
           text.textContent = "操作失败，可重试：" + err.message;
-          el.querySelector("[data-toast-mute]")?.remove();
           el.hidden = false;
           clearTimeout(toastTimer);
           toastTimer = 0;
@@ -289,23 +278,6 @@ export function toast(message, actionOrOptions) {
       }
     };
     el.append(btn);
-  }
-  const showMute = !isError && !isForce && opts.muteButton !== false;
-  if (showMute) {
-    const mute = document.createElement("button");
-    mute.type = "button";
-    mute.className = "toast-mute";
-    mute.dataset.toastMute = "";
-    mute.textContent = "不再提示";
-    mute.onclick = () => {
-      setToastEnabled(false);
-      toast("已关闭底部日常提示，可在「更多」或「设置」中重新开启", {
-        force: true,
-        duration: 2400,
-        muteButton: false,
-      });
-    };
-    el.append(mute);
   }
   el.hidden = false;
   toastPaused = isForce ? false : el.matches(":hover");

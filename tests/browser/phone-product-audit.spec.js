@@ -379,8 +379,7 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
     await page.locator(`[data-word-id="${wUnset.id}"] [data-toggle-word]`).click();
     await expect(page.locator(`[data-word-id="${wUnset.id}"] [data-mastery="yes"]`)).toBeVisible();
 
-    // --- 4. NOTES (笔记) & Real Undo (even with toast pref off!) ---
-    await page.evaluate(() => localStorage.setItem("wr2:toast-enabled", "false"));
+    // --- 4. NOTES (笔记) & Destructive Delete Undo ---
     await page.goto("/#/notes");
     await expect(page.locator(".m-note-card")).toHaveCount(3);
     await waitSettled();
@@ -577,13 +576,15 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
       }
     });
 
+    const beforeAnnCount = await page.locator(".page-leaf [data-annotation]").count();
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: annInfo.x, y: annInfo.y, id: 106 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: annInfo.x, y: annInfo.y - 24, id: 106 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: annInfo.x, y: annInfo.y - 60, id: 106 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    const glossUndo = page.locator("#toast").getByRole("button", { name: "撤销" });
-    await expect(glossUndo).toBeVisible({ timeout: 3000 });
-    expect(feedbackCalls.length).toBeGreaterThan(0);
+    await expect.poll(() => feedbackCalls.length, { timeout: 3000 }).toBeGreaterThan(0);
+    await expect.poll(() => page.locator(".page-leaf [data-annotation]").count(), { timeout: 3000 }).toBeLessThan(beforeAnnCount);
+    // Quiet reading contract: flick-dismissing a gloss MUST NOT pop a distracting bottom Toast!
+    await expect(page.locator("#toast")).toBeHidden();
 
     // Bug 1 Gate A: ZERO leftover .annotation-gloss-space blank hole, ZERO .page-leaf teardown (no flash),
     // ZERO preceding-word shift (<= 0.5px), AND top visible source stays pinned!
@@ -606,12 +607,6 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
     });
     expect(inPlaceCheck.sameLeaf, "Dismiss must mutate live .page-leaf in-place without flash/teardown").toBe(true);
     expect(inPlaceCheck.maxDelta, "Words before dismissed gloss must NEVER move").toBeLessThanOrEqual(0.5);
-    expect(await page.locator(".page-leaf .annotation-gloss-space").count()).toBe(0);
-    expect(await topSourceBlock()).toBe(sourceBeforeDismiss);
-
-    // Click Undo (mandatory, never skipped!) -> restores cleanly & keeps exact same top visible source!
-    await glossUndo.click();
-    await page.waitForTimeout(400);
     expect(await page.locator(".page-leaf .annotation-gloss-space").count()).toBe(0);
     expect(await topSourceBlock()).toBe(sourceBeforeDismiss);
 
@@ -658,6 +653,9 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await page.locator('#reading-selection [data-selection-action="lookup"]').tap();
     await expect(page.locator(".annotation-pop")).toBeVisible({ timeout: 2500 });
+    // Opening word card via 查词 clears the selection immediately so closing the card returns cleanly to prose.
+    await expect(page.locator("#reading-selection")).toBeHidden();
+    expect(await page.locator(".selection-rect").count()).toBe(0);
     // Word card MUST display in-book example sentence with highlighted target word AND translucent frosted glass!
     await expect(page.locator(".annotation-pop .word-example-sentence .word-example-hit")).toBeVisible();
     const popStyle = await page.locator(".annotation-pop").evaluate((el) => {
@@ -712,14 +710,18 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
       obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
       window.__coalesceObs = obs;
     });
+    const annCountBeforeNeed = await page.locator(".page-leaf [data-annotation]").count();
     await page.locator('.annotation-pop [data-usage-action="need"]').tap();
     // Sample rendered frame right after commit to catch any transient blue flash pixels!
     const midGlossPng = await page.screenshot();
     const midPixels = countBlueFlashPixels(midGlossPng);
     expect(midPixels.bluePixels / Math.max(1, midPixels.total), "Zero blue-flash pixel spike when adding gloss").toBeLessThan(0.002);
-    await expect(page.locator("#toast")).toContainText("需注释", { timeout: 3000 });
+    await expect(page.locator(".annotation-pop")).toHaveCount(0, { timeout: 3000 });
+    await expect.poll(() => page.locator(".page-leaf [data-annotation]").count(), { timeout: 3000 }).toBeGreaterThan(annCountBeforeNeed);
+    // Quiet reading contract: adding a gloss succeeds visually in-place without popping a bottom Toast!
+    await expect(page.locator("#toast")).toBeHidden();
     // On mobile, committing "需注释" launches reverse particle coalesce canvas, auto-closes the translucent card,
-    // clears the selection (no #reading-selection / handles / rects flash-back), and NEVER triggers .anchor-flash!
+    // keeps selection cleared (no #reading-selection / handles / rects flash-back), and NEVER triggers .anchor-flash!
     const glossAudit = await page.evaluate(() => {
       window.__coalesceObs?.disconnect();
       return {
@@ -738,7 +740,6 @@ test.describe("L2 Phone Product Quality Audit Gate (360 / 393@3x / 412@3x)", () 
     expect(glossAudit.selectionMenuHidden).toBe(true);
     expect(glossAudit.selectionRectCount).toBe(0);
     expect(glossAudit.selectionHandleVisible).toBe(false);
-    await expect(page.locator(".annotation-pop")).toHaveCount(0, { timeout: 3000 });
     expect(await page.locator(".page-leaf .gloss-coalesce-slot").count()).toBe(0);
     expect(await page.locator(".page-leaf .annotation-gloss-space").count()).toBe(0);
     expect(await topSourceBlock()).toBe(sourceBeforeDismiss);

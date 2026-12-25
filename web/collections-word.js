@@ -386,20 +386,14 @@ export function mountCollectionWord(
                     : "gloss",
               }
             : undefined;
-        const result = saved
-          ? await store.remove(saved)
-          : await store.write("", {
+        await (saved
+          ? store.remove(saved)
+          : store.write("", {
               doc_id: reader.doc.id,
               kind: "word",
               anchor,
               ...(explanation ? { explanation } : {}),
-            });
-        store.undo(
-          result,
-          saved
-            ? "已取消这次词语收藏；独立笔记仍保留"
-            : "已收藏这次词语与原文语境",
-        );
+            }));
         await controller.reload();
       } else {
         let fields, message;
@@ -421,12 +415,11 @@ export function mountCollectionWord(
           };
           message = retained ? "已在这里保留注释" : "已取消这里的显式保留";
         }
-        const result = await store.write("/feedback", {
+        await store.write("/feedback", {
           doc_id: reader.doc.id,
           anchor,
           ...fields,
         });
-        store.undo(result, message);
         await controller.reload();
       }
       if (reader.annotationDrawPromise) await reader.annotationDrawPromise;
@@ -469,12 +462,12 @@ export function mountCollectionWord(
     if (!controller.loaded) throw new Error("阅读记录尚未就绪，请先重新加载记录。");
     if (!record || !sameSelection(record.anchor, anchor)) throw new Error("解释与当前原文位置不一致。");
     const existing = controller.state.items.find(value => value.kind === "word" && sameSelection(value.anchor, anchor));
-    const result = existing ? await store.write(`/${encodeURIComponent(existing.id)}`,
-      { adopt_assist_id: record.id, expected_revision: existing.revision }, "PATCH") :
-      await store.write("/adopt", { doc_id: reader.doc.id, anchor, adopt_assist_id: record.id,
-        expected_collection_revision: 0,
-        expected_feedback_revision: controller.state.feedback.find(value => sameSelection(value.anchor, anchor))?.revision || 0 });
-    store.undo(result, "已用于此处释义；其他位置不变");
+    await (existing
+      ? store.write(`/${encodeURIComponent(existing.id)}`,
+          { adopt_assist_id: record.id, expected_revision: existing.revision }, "PATCH")
+      : store.write("/adopt", { doc_id: reader.doc.id, anchor, adopt_assist_id: record.id,
+          expected_collection_revision: 0,
+          expected_feedback_revision: controller.state.feedback.find(value => sameSelection(value.anchor, anchor))?.revision || 0 }));
     await controller.reload();
   };
   scope.on(controller.events, "state", () => {

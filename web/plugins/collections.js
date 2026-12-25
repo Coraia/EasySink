@@ -514,14 +514,6 @@ export function install(ctx) {
           getSelection()?.removeAllRanges();
           reader.choose(result.item.anchor);
         }
-        store.undo(
-          result,
-          saved
-            ? "已删除整条划线；独立词语收藏和笔记仍保留"
-            : result.merged_ids?.length
-              ? "已合并重叠划线"
-              : "已保存划线",
-        );
       } catch (error) {
         if (!scope.signal.aborted) toast(error.message, { error: true });
       } finally {

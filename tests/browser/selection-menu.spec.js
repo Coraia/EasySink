@@ -235,7 +235,6 @@ for (const way of ["the return link", "the system back key"]) {
     const before = await quote();
     const sent = [];
     page.on("request", (r) => r.url().includes("translate-selection") && sent.push(r.url()));
-    await page.evaluate(() => localStorage.setItem("wr2:toast-enabled", "false"));
     await action("translation").tap();
     await expect(toast()).toContainText("使用「翻译」需要先配置文本 AI");
     await expect(page.locator("dialog[open]")).toHaveCount(0);

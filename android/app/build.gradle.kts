@@ -31,7 +31,7 @@ fun gitRevision(): String {
 
 val repoRoot = rootProject.projectDir.parentFile
 val generatedWebAssetsRoot = layout.buildDirectory.dir("generated/easysinkAssets")
-val appVersionCode = 1553
+val appVersionCode = 1554
 
 val syncSharedWebAssets by tasks.registering(Sync::class) {
     from(File(repoRoot, "web")) {
