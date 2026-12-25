@@ -1,5 +1,5 @@
 // Pointer policy is separate from paper rendering and stable source anchors.
-import { movement, completes } from "./reading-gesture-policy.js";
+import { movement, completes, clampCurlDy } from "./reading-gesture-policy.js";
 export function installReadingEdgeDrag(pages) {
   const scope = pages.r.scope;
   const dragOptions = { allowOpenCard: true };
@@ -21,6 +21,7 @@ export function installReadingEdgeDrag(pages) {
   ]) {
     const el = document.getElementById(id);
     scope.on(el, "pointerdown", (ev) => {
+      if (ev.pointerType === "touch") return;
       if (!ev.isPrimary || ev.button !== 0 || active || !pages.canGrab(false, dragOptions))
         return;
       const cardOpen = Boolean(pages.r.popElement);
@@ -58,7 +59,11 @@ export function installReadingEdgeDrag(pages) {
         0,
         Math.min(0.98, dx / (g.session?.turnDistance || pages.width * 2)),
       );
-      g.session?.update(g.progress, (ev.clientY - g.y) / g.session.height, now);
+      g.session?.update(
+        g.progress,
+        clampCurlDy(ev.clientY - g.y, g.session.width, g.session.height, 0.70),
+        now,
+      );
     });
     scope.on(el, "pointerup", (ev) => {
       const g = active;

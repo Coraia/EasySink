@@ -4,6 +4,7 @@ import { paperVertex } from "./paper-model.js";
 export {
   paperForPointer as foldForPointer,
   paperMesh,
+  singlePageHingeRatio,
 } from "./paper-model.js";
 export const foldVertex = paperVertex
   .replace(
@@ -15,8 +16,8 @@ export const foldVertex = paperVertex
     "v_normal=vec3(0.0,0.0,1.0);v_uv=a_uv;v_bindingDistance=local.x;",
   )
   .replace(
-    "v_distance=source.x-u_curve.z;v_radius=u_curve.y;",
-    "v_distance=source.x-u_curve.z;v_radius=u_curve.y;v_bindingDistance=source.x;",
+    "v_distance=(source.x-u_hinge)-u_curve.z;v_radius=u_curve.y;",
+    "v_distance=(source.x-u_hinge)-u_curve.z;v_radius=u_curve.y;v_bindingDistance=source.x-u_hinge;",
   );
 export const foldFragment = `
 precision mediump float;
@@ -30,6 +31,8 @@ uniform float u_light;
 uniform float u_debug;
 uniform float u_binding_debug;
 uniform float u_grab;
+uniform float u_single_back;
+uniform vec3 u_paper_rgb;
 varying vec2 v_uv;
 varying vec3 v_normal;
 varying float v_distance;
@@ -48,7 +51,18 @@ void main(){
   bool front=u_mirror>0.0?gl_FrontFacing:!gl_FrontFacing;
   vec2 uv=v_uv;
   uv.x=front?(u_mirror>0.0?uv.x:1.0-uv.x):(u_mirror>0.0?1.0-uv.x:uv.x);
-  vec4 paper=front?texture2D(u_front,uv):texture2D(u_back,uv);
+  vec4 paper;
+  if (front) {
+    paper = texture2D(u_front, uv);
+  } else if (u_single_back > 0.5) {
+    // Single-page curl: blank paper underside with subtle mirrored ink bleed-through
+    // from the current page instead of duplicating the next page.
+    vec2 bleedUv = vec2(u_mirror > 0.0 ? v_uv.x : 1.0 - v_uv.x, v_uv.y);
+    vec3 bleed = texture2D(u_front, bleedUv).rgb;
+    paper = vec4(mix(u_paper_rgb, bleed, 0.14), 1.0);
+  } else {
+    paper = texture2D(u_back, uv);
+  }
   vec3 n=normalize(front?v_normal:-v_normal);
   vec3 key=normalize(vec3(-0.45,-0.25,1.0));
   vec3 fill=normalize(vec3(0.7,0.25,0.75));

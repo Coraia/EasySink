@@ -33,9 +33,9 @@ export class ReaderInteraction {
   }
 
   /** Begin a word-lookup request, aborting any previous in-flight lookup. */
-  beginLookup() {
+  beginLookup(contentSignal = null) {
     this.cancelLookup();
-    const { controller, detach } = linkAbort(this.r.scope.signal);
+    const { controller, detach } = linkAbort(this.r.scope.signal, contentSignal);
     this._lookupController = controller;
     this._lookupDetach = detach;
     this.syncPhase();
@@ -141,11 +141,16 @@ export class ReaderInteraction {
 
   /** Return true when pagination, refresh, and annotation work are quiescent. */
   isSettled() {
+    const pages = this.r.pages;
+    return Boolean(pages?.complete && pages.layoutComplete && this.isQuiet());
+  }
+
+  /** Return true when nothing is changing the visible spread. Later pages may still be paginating. */
+  isQuiet() {
     const r = this.r, pages = r.pages, word = pages?.wordReflow;
     return Boolean(
       !r.scope.signal.aborted &&
-      pages?.complete &&
-      pages.layoutComplete &&
+      pages?.pages.length &&
       Number.isInteger(pages.layoutEpoch) &&
       !r.restoring &&
       !pages.displayPending &&
@@ -161,7 +166,7 @@ export class ReaderInteraction {
 
   /** Return true when progress sampling may record the current spread anchor. */
   canRecordPosition() {
-    return !document.hidden && !this.r.popElement && !this.r.pages?.canonicalDirty && this.isSettled();
+    return !document.hidden && !this.r.popElement && !this.r.pages?.canonicalDirty && this.isQuiet();
   }
 
   /** Return true when page turning/grabbing input is allowed. */

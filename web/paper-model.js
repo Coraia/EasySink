@@ -2,6 +2,20 @@
 // Cone generators stay straight; direction and its angular derivative are
 // orthogonal unit vectors, so material lengths are preserved analytically.
 const PI = Math.PI;
+export const MOBILE_SPINE_FLAT_RATIO = 0.32;
+
+// On single-page mobile forward turns, keep the spine-side 32% of the leaf flat
+// throughout interactive dragging (0..0.72), then smoothly release the hinge across
+// the final settle sweep (0.72..0.96) so the whole leaf clears with zero pop at p=1.
+export function singlePageHingeRatio(progress) {
+  const p = Math.max(0, Math.min(1, progress));
+  if (p <= 0.72) return MOBILE_SPINE_FLAT_RATIO;
+  if (p >= 0.96) return 0;
+  const t = (p - 0.72) / 0.24;
+  const smooth = t * t * (3 - 2 * t);
+  return MOBILE_SPINE_FLAT_RATIO * (1 - smooth);
+}
+
 export function paperForPointer(w, h, p, grab, dy) {
   p = Math.max(0, Math.min(1, p));
   const y = (grab - 0.5) * h,
@@ -119,6 +133,7 @@ uniform float u_progress;
 uniform float u_mirror;
 uniform float u_plane;
 uniform float u_grab;
+uniform float u_hinge;
 uniform vec2 u_pin;
 varying vec2 v_uv;
 varying vec3 v_normal;
@@ -154,26 +169,50 @@ vec3 paperPoint(vec2 source,out vec3 normal){
 void main(){
   float w=u_leaf.z,h=u_leaf.w,origin=u_leaf.x;
   if(u_plane>0.5){
-    vec2 p=a_uv*u_view,local=vec2((p.x-origin)*u_mirror,p.y-u_leaf.y-h/2.0);
+    vec2 p=a_uv*u_view,local=vec2((p.x-origin)*u_mirror-u_hinge,p.y-u_leaf.y-h/2.0);
     if(u_model.x<0.5){v_distance=local.x-u_curve.z;v_radius=u_curve.y;}
     else {float d=u_model.z*(local.y-u_model.y);v_distance=local.x*cos(u_curve.x)-d*sin(u_curve.x);v_radius=max(1.0,length(vec2(local.x,d))*u_model.w);}
     v_normal=vec3(0.0,0.0,1.0);v_uv=a_uv;
     gl_Position=vec4(p.x/u_view.x*2.0-1.0,1.0-p.y/u_view.y*2.0,.9,1.0);return;
   }
   vec2 source=vec2(a_uv.x*w,(a_uv.y-.5)*h);
-  vec3 normal,paper=paperPoint(source,normal);
+  vec3 normal=vec3(0.0,0.0,1.0),paper;
+  if(u_hinge>0.001 && source.x<=u_hinge){
+    paper=vec3(source.x,source.y,0.0);
+  }else{
+    vec3 bent=paperPoint(vec2(source.x-u_hinge,source.y),normal);
+    paper=vec3(u_hinge+bent.x,bent.y,bent.z);
+  }
   float z=paper.z;
   vec2 p=vec2(origin+u_mirror*paper.x,u_leaf.y+h/2.0+paper.y);
   vec2 pin=vec2(origin+u_mirror*u_pin.x,u_leaf.y+h/2.0+u_pin.y);
   p=(p-pin)/(1.0-z/(w*6.0))+pin;
   v_uv=a_uv;v_normal=vec3(u_mirror*normal.x,normal.y,normal.z);
-  v_distance=source.x-u_curve.z;v_radius=u_curve.y;
+  v_distance=(source.x-u_hinge)-u_curve.z;v_radius=u_curve.y;
   gl_Position=vec4(p.x/u_view.x*2.0-1.0,1.0-p.y/u_view.y*2.0,-z/w,1.0);
 }`;
 
 // Conform triangles to both joins. A rectangular mesh can span a narrow curl
 // diagonally and leave sawtooth silhouettes even when the surface is isometric.
-export function paperMesh(w, h, model, curve) {
+export function paperMesh(w, h, model, curve, hinge = 0) {
+  const hClamped = Math.max(0, Math.min(w * 0.6, hinge || 0));
+  if (hClamped > 1e-4) {
+    const hU = hClamped / w;
+    const sub = paperMesh(w - hClamped, h, model, curve, 0);
+    const uv = new Float32Array(8 + sub.uv.length);
+    // Flat spine-side strip [0, hU] x [0, 1] matching CW winding order.
+    uv.set([0, 0, 0, 1, hU, 0, hU, 1], 0);
+    for (let i = 0; i < sub.uv.length; i += 2) {
+      uv[8 + i] = hU + sub.uv[i] * (1 - hU);
+      uv[8 + i + 1] = sub.uv[i + 1];
+    }
+    const indices = new Uint16Array(6 + sub.indices.length);
+    indices.set([0, 2, 1, 2, 3, 1], 0);
+    for (let i = 0; i < sub.indices.length; i++) {
+      indices[6 + i] = sub.indices[i] + 4;
+    }
+    return { uv, indices };
+  }
   const uv = [],
     indices = [];
   if (model[0] !== 1) {

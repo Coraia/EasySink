@@ -28,6 +28,7 @@ export function pdfInlineStyles(block) {
             marker: link.marker || block.text.slice(start, end),
             returnBlock: block.id,
             returnStart: start,
+            docId: link.doc_id || "",
           };
         } else if (block.type === "footnote") {
           const back = backRefs.find(item =>
@@ -39,6 +40,7 @@ export function pdfInlineStyles(block) {
               id: back.id,
               start: back.start || 0,
               marker: back.marker || block.text.slice(start, end),
+              docId: back.doc_id || "",
             };
           }
         }
@@ -115,9 +117,9 @@ function renderStyles(text, offset, styles, render) {
     if (span.footnote && a === span.start && z === span.end) {
       const fn = span.footnote;
       if (fn.kind === "ref") {
-        html += `<sup class="pdf-inline-script pdf-footnote-ref" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-marker="${e(fn.marker)}" data-return-block="${e(fn.returnBlock)}" data-return-start="${fn.returnStart}" aria-label="查看脚注 ${e(fn.marker)}" title="跳转到脚注 ${e(fn.marker)}">${e(slice)}</sup>`;
+        html += `<sup class="pdf-inline-script pdf-footnote-ref" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-marker="${e(fn.marker)}" data-return-block="${e(fn.returnBlock)}" data-return-start="${fn.returnStart}"${fn.docId ? ` data-pdf-note-doc="${e(fn.docId)}"` : ""} aria-label="查看脚注 ${e(fn.marker)}" title="跳转到脚注 ${e(fn.marker)}">${e(slice)}</sup>`;
       } else {
-        html += `<sup class="pdf-inline-script pdf-footnote-back" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-back="true" data-pdf-note-marker="${e(fn.marker)}" aria-label="返回注号 ${e(fn.marker)}" title="返回正文注号 ${e(fn.marker)}">${e(slice)}</sup>`;
+        html += `<sup class="pdf-inline-script pdf-footnote-back" role="button" tabindex="0" data-pdf-note-link="${e(fn.id)}" data-start="${fn.start}" data-pdf-note-back="true" data-pdf-note-marker="${e(fn.marker)}"${fn.docId ? ` data-pdf-note-doc="${e(fn.docId)}"` : ""} aria-label="返回注号 ${e(fn.marker)}" title="返回正文注号 ${e(fn.marker)}">${e(slice)}</sup>`;
       }
     } else {
       html += `<${span.kind} class="pdf-inline-script">${render(slice, a)}</${span.kind}>`;

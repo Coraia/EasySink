@@ -1,4 +1,5 @@
 import { $, local, toast } from "./core.js";
+import { aiReadingReturn } from "./ai-setup-guard.js";
 
 const THEME_BAR = {
   paper: { bg: "#FAF8F4", lightIcons: true },
@@ -97,7 +98,7 @@ function openSharedImport(ctx, payload) {
   if (payload.base64 && payload.filename) {
     ctx.importText();
     queueMicrotask(() => {
-      const input = $("#import-file");
+      const input = $("#upload-file") || $("#import-file");
       if (!input) {
         toast("无法打开文件导入入口", { error: true });
         return;
@@ -127,10 +128,6 @@ export function installHostBridge(ctx) {
   document.documentElement.dataset.hostPlatform = platform;
 
   if (platform === "android") {
-    const searchInput = $("#shelf-search");
-    if (searchInput) {
-      searchInput.placeholder = "搜索书房…";
-    }
     try {
       const initial = window.easySinkHost.getInsets?.();
       if (initial) applyInsets(JSON.parse(initial));
@@ -175,6 +172,11 @@ export function installHostBridge(ctx) {
   };
 
   window.__easySinkHandleBack = () => {
+    const gestureSheet = document.getElementById("easysink-gestures-sheet");
+    if (gestureSheet) {
+      gestureSheet.querySelector("[data-rg-close]")?.click();
+      return true;
+    }
     const openModal = document.querySelector("dialog[open]");
     if (openModal) {
       openModal.close();
@@ -192,18 +194,32 @@ export function installHostBridge(ctx) {
       }
       const panel = $("#tool-panel");
       if (panel && !panel.hidden) {
-        const closeBtn = $("#close-tools") || $("#show-tools");
+        const closeBtn = $("#close-tools") || $("#chrome-dismiss");
         closeBtn?.click();
+        return true;
+      }
+      const chrome = $("#reader-chrome");
+      if (chrome && !chrome.hidden) {
+        $("#chrome-dismiss")?.click();
         return true;
       }
       if (reader.focus?.isOpen?.()) {
         reader.focus.close?.();
         return true;
       }
-      ctx.navigate("#/library");
+      const coach = document.getElementById("easysink-coach");
+      if (coach) {
+        coach.querySelector("[data-coach-dismiss]")?.click();
+        return true;
+      }
+      ctx.navigate(ctx.returnToStudyHash || "#/");
       return true;
     }
     const hash = location.hash.replace(/^#\/?/, "");
+    if (hash === "ai" && aiReadingReturn()) {
+      history.back();
+      return true;
+    }
     if (hash && hash !== "history") {
       ctx.navigate("#/");
       return true;

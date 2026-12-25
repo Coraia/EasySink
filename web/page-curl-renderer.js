@@ -5,6 +5,7 @@ import {
   foldFragment,
   foldForPointer,
   paperMesh,
+  singlePageHingeRatio,
 } from "./page-fold.js";
 
 // Software-only animation budget; hardware keeps native Retina resolution.
@@ -160,6 +161,9 @@ export class PageCurlRenderer {
           "light",
           "debug",
           "binding_debug",
+          "single_back",
+          "paper_rgb",
+          "hinge",
         ].map((n) => [n, gl.getUniformLocation(this.program, "u_" + n)]),
       );
       this.attribute = gl.getAttribLocation(this.program, "a_uv");
@@ -253,6 +257,7 @@ export class PageCurlRenderer {
     this.layer.append(this.canvas);
   }
   invalidate({deferTextures = false, preserveSurface = false} = {}) {
+    this.rules = null;
     const retired = [];
     this.epoch++;
     this.warmRun++;
@@ -458,19 +463,38 @@ export class PageCurlRenderer {
         "--reading-size",
         "--reading-line",
         "--reading-width",
+        "--safe-top",
+        "--safe-bottom",
       ]
         .map((k) => `${k}:${root.getPropertyValue(k)};`)
         .join("");
-      // Stylesheet serialization is cached once, not repeated per node or turn.
-      this.rules ??= Array.from(document.styleSheets)
-        .flatMap((sheet) => {
-          try {
-            return Array.from(sheet.cssRules, (r) => r.cssText);
-          } catch {
-            return [];
+      // Flatten CSS rules against live window.matchMedia() so mobile @media (max-width: 650px)
+      // rules still apply inside 2x/3x DPR SVG foreignObjects whose pixel width exceeds 650px.
+      if (!this.rules) {
+        const flattenRules = (list) => {
+          const out = [];
+          for (const r of list) {
+            if (typeof CSSMediaRule !== "undefined" && r instanceof CSSMediaRule) {
+              const cond = r.conditionText || r.media?.mediaText || "";
+              if (!cond || window.matchMedia?.(cond)?.matches) {
+                out.push(...flattenRules(r.cssRules));
+              }
+            } else {
+              out.push(r.cssText);
+            }
           }
-        })
-        .join("\n");
+          return out;
+        };
+        this.rules = Array.from(document.styleSheets)
+          .flatMap((sheet) => {
+            try {
+              return flattenRules(sheet.cssRules);
+            } catch {
+              return [];
+            }
+          })
+          .join("\n");
+      }
       const copy = document.createElement("div");
       copy.innerHTML = source.leafMarkup(index);
       const page = copy.firstElementChild;
@@ -488,11 +512,12 @@ export class PageCurlRenderer {
         margin: "0",
         overflow: "hidden",
       });
+      const liveArticleCss = getComputedStyle($("#article"));
       const xml = (s) =>
         s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
       const w = Math.ceil(rect.width * ratio),
         h = Math.ceil(rect.height * ratio);
-      const markup = `<div xmlns="http://www.w3.org/1999/xhtml" class="paged-reader" style="${xml(vars)}width:${rect.width}px;height:${rect.height}px;color:${root.getPropertyValue("--ink")};background:${root.getPropertyValue("--paper")}"><style>${xml(this.rules)}</style><div id="article" style="width:100%;height:100%;display:block">${new XMLSerializer().serializeToString(page)}</div></div>`;
+      const markup = `<div xmlns="http://www.w3.org/1999/xhtml" class="paged-reader" style="${xml(vars)}width:${rect.width}px;height:${rect.height}px;color:${root.getPropertyValue("--ink")};background:${root.getPropertyValue("--paper")}"><style>${xml(this.rules)}</style><div id="article" style="width:100%;height:100%;display:block;font-size:${xml(liveArticleCss.fontSize)};line-height:${xml(liveArticleCss.lineHeight)}">${new XMLSerializer().serializeToString(page)}</div></div>`;
       // Keep the SVG viewport in pixels and scale inside the HTML subtree.
       // WebKit does not consistently apply a viewBox scale to foreignObject
       // HTML when the SVG is decoded as an image.
@@ -913,6 +938,23 @@ export class PageCurlRenderer {
       leaf.height,
     );
     gl.uniform1f(this.u.gap, gap);
+    gl.uniform1f(this.u.single_back, double ? 0 : 1);
+    const paperRgb = (() => {
+      const probe = document.createElement("canvas");
+      probe.width = probe.height = 1;
+      const ctx2d = probe.getContext("2d");
+      if (!ctx2d) return [0.98, 0.96, 0.93];
+      const bg = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() || "#FAF8F4";
+      ctx2d.fillStyle = bg;
+      ctx2d.fillRect(0, 0, 1, 1);
+      try {
+        const [r, g, b] = ctx2d.getImageData(0, 0, 1, 1).data;
+        return [r / 255, g / 255, b / 255];
+      } catch {
+        return [0.98, 0.96, 0.93];
+      }
+    })();
+    gl.uniform3f(this.u.paper_rgb, paperRgb[0], paperRgb[1], paperRgb[2]);
     this.bindingDebug = new URL(location.href).searchParams.has("debug-spine");
     gl.uniform1f(this.u.binding_debug, 0);
     for (const [i, value] of [front, back].entries()) {
@@ -924,6 +966,7 @@ export class PageCurlRenderer {
     this.scene = {
       rect,
       leaf,
+      double,
       direction,
       gap,
       grab,
@@ -950,10 +993,13 @@ export class PageCurlRenderer {
     if (!this.scene || this.failed) return;
     const gl = this.gl,
       now = performance.now(),
-      { leaf, rect, direction, gap } = this.scene,
+      { leaf, rect, direction, double } = this.scene,
+      hingeRatio = !double && direction > 0 ? singlePageHingeRatio(progress) : 0,
+      hinge = leaf.width * hingeRatio,
+      bendWidth = Math.max(1, leaf.width - hinge),
       solveStart = performance.now(),
-      fold = foldForPointer(leaf.width, leaf.height, progress, grab, dy),
-      mesh = paperMesh(leaf.width, leaf.height, fold.model, fold.curve);
+      fold = foldForPointer(bendWidth, leaf.height, progress, grab, dy),
+      mesh = paperMesh(leaf.width, leaf.height, fold.model, fold.curve, hinge);
     this.solveSamples.push(performance.now() - solveStart);
     this.mesh = this.meshPool[this.meshSlot];
     this.meshSlot = (this.meshSlot + 1) % this.meshPool.length;
@@ -986,8 +1032,9 @@ export class PageCurlRenderer {
         direction,
         width: leaf.width,
         height: leaf.height,
-        requested: fold.requested,
-        effective: { x: fold.x, y: fold.y },
+        hingeRatio,
+        requested: { x: hinge + fold.requested.x, y: fold.requested.y },
+        effective: { x: hinge + fold.x, y: fold.y },
         limited: fold.limited,
         model: fold.model,
         curve: fold.curve,
@@ -1016,9 +1063,11 @@ export class PageCurlRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.scene.back.texture);
     gl.uniform1f(this.u.progress, progress);
     gl.uniform1f(this.u.grab, grab);
+    gl.uniform1f(this.u.hinge, hinge);
     gl.uniform4fv(this.u.model, fold.model);
     gl.uniform4fv(this.u.curve, fold.curve);
-    gl.uniform2f(this.u.pin, fold.x, fold.y);
+    gl.uniform2f(this.u.pin, hinge + fold.x, fold.y);
+    this.layer.dataset.hinge = hingeRatio.toFixed(4);
     const draw = (mesh) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
       gl.vertexAttribPointer(this.attribute, 2, gl.FLOAT, false, 0, 0);
@@ -1056,13 +1105,13 @@ export class PageCurlRenderer {
       x:
         rect.left +
         (direction > 0 ? leaf.x : leaf.x + leaf.width) +
-        direction * fold.x,
+        direction * (hinge + fold.x),
       y: rect.top + leaf.y + leaf.height / 2 + fold.y,
       requested: {
         x:
           rect.left +
           (direction > 0 ? leaf.x : leaf.x + leaf.width) +
-          direction * fold.requested.x,
+          direction * (hinge + fold.requested.x),
         y: rect.top + leaf.y + leaf.height / 2 + fold.requested.y,
       },
       limited: fold.limited,

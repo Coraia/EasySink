@@ -14,6 +14,53 @@
     <link rel="alternate icon" type="image/png" sizes="32x32" href="/static/assets/brand/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/brand/apple-touch-icon.png" />
     <link rel="manifest" href="/static/manifest.webmanifest" />
+    <script>
+      (function () {
+        var h = location.hash || "";
+        if (!h || h === "#" || h === "#/" || h === "#/history") {
+          var q = {};
+          var go = function (p) {
+            return fetch("/api" + p, { credentials: "same-origin" }).then(
+              function (r) { return r.ok ? r.json() : null; },
+              function () { return null; },
+            );
+          };
+          var limit = window.matchMedia && window.matchMedia("(max-width: 959px)").matches ? 8 : 5;
+          var rnPath = "/progress/reading-now?limit=" + limit;
+          var pluginsP = go("/plugins");
+          q["/plugins"] = pluginsP;
+          q["/profile"] = go("/profile");
+          if (limit === 8) {
+            q["/documents"] = go("/documents");
+            q["/library/books"] = go("/library/books");
+          }
+          var rn = pluginsP.then(function (resp) {
+            var list = Array.isArray(resp) ? resp : resp && resp.plugins;
+            var enabled = !Array.isArray(list) || list.some(function (p) {
+              return p && p.id === "progress" && p.enabled !== false;
+            });
+            return enabled ? go(rnPath) : null;
+          });
+          q[rnPath] = rn;
+          rn.then(function (d) {
+            var id = d && d.items && d.items[0] && d.items[0].doc_id;
+            if (id) {
+              var ep = "/documents/" + id + "/progress/excerpt";
+              q[ep] = go(ep);
+            }
+          });
+          window.__wrPrefetch = q;
+        }
+      })();
+    </script>
+    <link rel="modulepreload" href="/static/app.js" />
+    <link rel="modulepreload" href="/static/core.js" />
+    <link rel="modulepreload" href="/static/study-now.js" />
+    <link rel="modulepreload" href="/static/study-book-shell.js" />
+    <link rel="modulepreload" href="/static/study-book-geometry.js" />
+    <link rel="modulepreload" href="/static/study-api.js" />
+    <link rel="modulepreload" href="/static/mini-cover.js" />
+    <link rel="modulepreload" href="/static/study-page-turn.js" />
     <link rel="modulepreload" href="/static/plugin-host.js" />
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/brand.css" />
@@ -39,7 +86,7 @@
             type="search"
             id="shelf-search"
             class="top-search-input"
-            placeholder="搜索书房… ⌘K"
+            placeholder="搜书名、作者或发现好书…"
             aria-label="搜索书房"
           />
         </div>
@@ -79,7 +126,27 @@
         </a>
       </div>
     </header>
-    <main id="app" tabindex="-1"></main>
+    <main id="app" tabindex="-1">
+      <div class="app-boot-skeleton" aria-hidden="true">
+        <div class="boot-skel-leaf">
+          <div class="boot-skel-bar is-kicker"></div>
+          <div class="boot-skel-bar is-title"></div>
+          <div class="boot-skel-bar is-sub"></div>
+          <div class="boot-skel-lines">
+            <div class="boot-skel-bar" style="width:96%"></div>
+            <div class="boot-skel-bar" style="width:91%"></div>
+            <div class="boot-skel-bar" style="width:98%"></div>
+            <div class="boot-skel-bar" style="width:84%"></div>
+            <div class="boot-skel-bar" style="width:62%"></div>
+          </div>
+          <div class="boot-skel-belt">
+            <div class="boot-skel-cover"></div>
+            <div class="boot-skel-cover"></div>
+            <div class="boot-skel-cover"></div>
+          </div>
+        </div>
+      </div>
+    </main>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <dialog id="dialog"></dialog>
     <script type="module" src="/static/app.js"></script>

@@ -26,6 +26,15 @@ import {
 import { offerAISetup } from "./ai-setup-guard.js";
 import { installContextPopup } from "./assist-popup.js";
 
+// Operating these keeps the current selection.
+export const SELECTION_UI = ".selection-handles,#reading-selection,#tool-panel,#reader-chrome,.annotation-pop,#translation-pane,.inline-grammar,#toast,#reading-speech-stop";
+
+// On a phone the eight actions keep their cells; a word swaps only the first and last.
+const PHONE_CELLS = ["collections-highlight", "notes", "translation", "grammar", "speech", "copy", "bookmarks", "extend-next"];
+const PHONE_WORD_CELLS = ["lookup", ...PHONE_CELLS.slice(1, -1), "collections-highlight"];
+const usesPhoneMenu = () =>
+  matchMedia("(max-width: 600px)").matches || $(".reader").dataset.pointer === "touch";
+
 export function setupReadingInteractions(r) {
   r.events ||= new EventTarget();
   r.selectionActions = new Map();
@@ -211,6 +220,20 @@ export function setupReadingInteractions(r) {
         }
       }
     }
+    const phone = menu.classList.contains("is-phone");
+    let top = target?.rect.top, bottom = target?.rect.bottom;
+    if (phone && r.selection.kind !== "image") {
+      const lines = (r.selectedTextRanges || []).flatMap(({ range, block }) => {
+        const page = block.closest(".page-leaf"), leaf = page.getBoundingClientRect();
+        return [...range.getClientRects()]
+          .filter(rect => visible(rect, leaf) && rect.right > 0 && rect.left < innerWidth)
+          .map(rect => ({ rect, leaf, page }));
+      });
+      target = lines.at(-1);
+      const beside = lines.filter(line => line.page === target.page).map(line => line.rect);
+      top = Math.min(...beside.map(rect => rect.top));
+      bottom = Math.max(...beside.map(rect => rect.bottom));
+    }
     if (!target) {
       menu.hidden = true;
       return;
@@ -220,16 +243,20 @@ export function setupReadingInteractions(r) {
     const box = menu.getBoundingClientRect();
     const lower = Math.min(innerHeight - 12, leaf.bottom - 8);
     const gap = 20; // Leave the endpoint knob accessible beside the menu.
-    const above = rect.bottom + gap + box.height > lower;
-    const left = Math.max(12, leaf.left + 12);
-    const right = Math.min(innerWidth - 12, leaf.right - 12);
+    const margin = phone ? 14 : 12;
+    const above = bottom + gap + box.height > lower;
+    // A selection filling the page leaves no free side: cover its last lines,
+    // never the endpoint being held.
+    const upper = phone && top - gap - box.height < margin ? rect.top : top;
+    const left = Math.max(margin, leaf.left + margin);
+    const right = Math.min(innerWidth - margin, leaf.right - margin);
     const fitsLeaf = box.width <= right - left;
     menu.style.left =
       Math.max(
-        fitsLeaf ? left : 12,
+        fitsLeaf ? left : margin,
         Math.min(
           rect.left + rect.width / 2 - box.width / 2,
-          (fitsLeaf ? right : innerWidth - 12) - box.width,
+          (fitsLeaf ? right : innerWidth - margin) - box.width,
         ),
       ) + "px";
     menu.style.top =
@@ -237,10 +264,11 @@ export function setupReadingInteractions(r) {
         12,
         Math.min(
           lower - box.height,
-          above ? rect.top - box.height - gap : rect.bottom + gap,
+          above ? upper - box.height - gap : bottom + gap,
         ),
       ) + "px";
     menu.dataset.placement = above ? "above" : "below";
+    menu.toggleAttribute("data-near-bottom", phone && menu.getBoundingClientRect().bottom > innerHeight - 140);
   };
   r.renderSelection = ({ resetScroll = false } = {}) => {
     r.paintSelection();
@@ -255,11 +283,13 @@ export function setupReadingInteractions(r) {
         quoteText.length > 90 ||
         quoteText.split(/\s+/).filter(Boolean).length > 12 ||
         /[.!?]\s+\S/.test(quoteText);
+      const phone = usesPhoneMenu();
+      const aiOff = r.ctx.profile?.l1_available === false;
       const canExtend = !image && Boolean(r.pages && r.pages.nextSpreadIndex(1) !== null && hasSelectableTextAfter(r, r.selection));
       const actions = [...r.selectionActions].filter(([id]) => {
         if (image) return ["notes", "bookmarks", "pdf-source"].includes(id);
         if (id === "lookup" && longSelection) return false;
-        if (id === "extend-next" && !canExtend) return false;
+        if (id === "extend-next" && !canExtend && !phone) return false;
         return true;
       });
       const primaryIds = ["lookup", "copy", "collections-highlight", "notes", "translation", "speech", "grammar", "extend-next"];
@@ -267,18 +297,30 @@ export function setupReadingInteractions(r) {
         ...primaryIds.flatMap(id => actions.filter(([key]) => key === id)),
         ...actions.filter(([id]) => !primaryIds.includes(id)),
       ];
+      const cells = longSelection ? PHONE_CELLS : PHONE_WORD_CELLS;
+      const regenerate = id => `<button type="button" data-selection-regenerate="${e(id)}" title="将再次请求文本 AI，可能再次计费">重新生成${id === "translation" ? "译文" : "语法分析"}</button>`;
       const button = ([id, { label }]) => {
         const name = { lookup: "查词", notes: "笔记", translation: "翻译", speech: "朗读", grammar: "语法", "collections-highlight": "划线", bookmarks: "书签", "pdf-source": "原版", "extend-next": "延展" }[id] || label;
         const glyph = { lookup: "lookup", "collections-highlight": "highlight", speech: "sound", bookmarks: "bookmark", "pdf-source": "source", "extend-next": "extend" }[id] || id;
         const pending = r.pending.has(id);
-        return `<button type="button" data-selection-action="${e(id)}" aria-label="${e(pending ? "取消" + label : label)}" title="${e(label)}">${actionIcon(pending ? "stop" : glyph)}<span class="reading-action-label">${e(pending ? "取消" : name)}</span></button>` +
-          (!pending && regenerateActions.has(id)
-            ? `<button type="button" data-selection-regenerate="${e(id)}" title="将再次请求文本 AI，可能再次计费">重新生成${id === "translation" ? "译文" : "语法分析"}</button>`
-            : "");
+        // Still pressable without a provider: saved results open, and only the
+        // server's refusal leads to the setup guide.
+        const needsAI = aiOff && !pending && (id === "translation" || id === "grammar");
+        return `<button type="button" data-selection-action="${e(id)}" aria-label="${e(pending ? "取消" + label : label)}" title="${e(needsAI ? label + "（需要先配置文本 AI）" : label)}"${needsAI ? " data-needs-ai" : ""}${id === "extend-next" && !canExtend ? " disabled" : ""}>${actionIcon(pending ? "stop" : glyph)}<span class="reading-action-label">${e(pending ? "取消" : name)}</span></button>` +
+          (!phone && !pending && regenerateActions.has(id) ? regenerate(id) : "");
       };
+      const phoneActions = () => {
+        const extra = [
+          ...[...regenerateActions].filter(id => !r.pending.has(id)).map(regenerate),
+          ...actions.filter(([id]) => !PHONE_CELLS.includes(id) && id !== "lookup").map(button),
+        ];
+        return cells.flatMap(id => actions.filter(([key]) => key === id)).map(button).join("") +
+          (extra.length ? `<div class="selection-extra">${extra.join("")}</div>` : "");
+      };
+      el.classList.toggle("is-phone", phone);
       el.innerHTML = `<div class="selection-quote">${image ? "已选原图" : "已选原文"} · ${e(r.selection.quote.length > 110 ? r.selection.quote.slice(0, 110) + "…" : r.selection.quote)}</div>
-        <div class="selection-actions" role="toolbar" aria-label="所选原文操作">${ordered.map(button).join("")}
-          <button type="button" data-selection-clear aria-label="取消选择" title="取消选择">${actionIcon("close")}<span class="reading-action-label">收起</span></button></div>
+        <div class="selection-actions" role="toolbar" aria-label="所选原文操作">${phone ? phoneActions() : `${ordered.map(button).join("")}
+          <button type="button" data-selection-clear aria-label="取消选择" title="取消选择">${actionIcon("close")}<span class="reading-action-label">收起</span></button>`}</div>
         ${!image && r.ctx.enabled("grammar") ? '<div class="selection-scope">语法分析按完整句子处理；翻译、朗读和笔记仍按当前选区。</div>' : ""}`;
       $(".selection-actions", el).scrollLeft = scroll;
     }
@@ -287,6 +329,8 @@ export function setupReadingInteractions(r) {
   };
   const syncNativeSelection = () => {
     if (!r.selection || r.selection.kind === "image") return false;
+    // A native selection would bring the phone's own toolbar over this one.
+    if ($(".reader").dataset.pointer === "touch") return false;
     const parts = anchorSegments(r.selection);
     const firstPart = parts[0], lastPart = parts.at(-1);
     const firstIdx = r.doc.blocks.findIndex(b => b.id === firstPart.block_id);
@@ -518,11 +562,15 @@ export function setupReadingInteractions(r) {
   };
   r.scope.on(document, "pointerdown", (ev) => {
     r.selectionDismissedByPointer = false;
+    const touch = ev.pointerType === "touch" || ev.pointerType === "pen";
+    $(".reader").dataset.pointer = touch ? "touch" : "mouse";
     if (r.aiSetupOpen) return;
     if (ev.button !== 0 || !r.selection) return;
     // Keep the anchor while operating its menu/panels. A new source gesture or
     // an outside click owns a fresh selection, including after native collapse.
-    if (ev.target.closest(".selection-handles,#reading-selection,#tool-panel,#reader-chrome,#show-tools,.annotation-pop,#translation-pane,.inline-grammar,#toast,.reading-edge-grip,#reading-speech-stop")) return;
+    if (ev.target.closest(SELECTION_UI) || (!touch && ev.target.closest(".reading-edge-grip,#show-tools"))) return;
+    // On the page the touch gesture cancels, so the same touch cannot also turn.
+    if (touch && ev.target.closest("#reading-stage") && !r.focus.isOpen()) return;
     r.selectionDismissedByPointer = true;
     r.clearSelection();
   }, { capture: true });
@@ -548,8 +596,7 @@ export function setupReadingInteractions(r) {
     if (lp && edgeDirectionAt(lp.x, lp.y) === dir) {
       cs.landedInEdge = true;
       point = spreadBoundaryPoint(r, dir, { skipNonBody: cs.skipNonBody });
-      if (r.pages.nextSpreadIndex(dir) !== null && !gesture.controller.signal.aborted)
-        gesture.turnTimer = setTimeout(() => liveAutoTurn(gesture, dir), 550);
+      // Stay on this page until the pointer leaves the edge and comes back.
     } else if (lp) {
       cs.landedInEdge = false;
       gesture.edgeDirection = 0;
@@ -569,6 +616,10 @@ export function setupReadingInteractions(r) {
     }
   };
   r.scope.on($("#article"), "pointerdown", (ev) => {
+    if (ev.pointerType === "touch") {
+      r.suppressWordClick = false;
+      return;
+    }
     if (ev.button !== 0 || (ev.target.closest("button,a,input,textarea,select") && !ev.target.closest(".source-unit"))) return;
     r.suppressWordClick = false;
     r.interaction.cancelLookup();
@@ -602,7 +653,7 @@ export function setupReadingInteractions(r) {
       if (g.edgeDirection !== dir && !g.turning && !g.controller.signal.aborted) {
         clearTimeout(g.turnTimer);
         g.edgeDirection = dir;
-        g.turnTimer = setTimeout(() => liveAutoTurn(g, dir), g.crossSpread ? 550 : 360);
+        g.turnTimer = setTimeout(() => liveAutoTurn(g, dir), 220);
       }
     } else {
       clearTimeout(g.turnTimer);

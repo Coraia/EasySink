@@ -146,13 +146,62 @@ export function sourcePointAt(x, y, { skipNonBody = false, reader = null } = {})
   return { block_id: block.dataset.block, offset: +block.dataset.start + contents.textContent.length };
 }
 
+// Han and kana have no spaces, so each character is its own word.
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{M}\p{N}])+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
+
+/** The word around an offset. Past its last letter, its closing punctuation too. */
+export function wordSpan(text, offset) {
+  let at = offset;
+  if (!/\S/.test(text[at] || "")) while (at > 0 && /\s/.test(text[at - 1])) at--;
+  let start = at, end = at;
+  while (start > 0 && /\S/.test(text[start - 1])) start--;
+  while (end < text.length && /\S/.test(text[end])) end++;
+  if (start === end) return null;
+  const words = [...text.slice(start, end).matchAll(WORD)]
+    .map((m) => ({ start: start + m.index, end: start + m.index + m[0].length }));
+  const inside = words.find((w) => w.start <= at && at < w.end) || words.find((w) => w.end === at);
+  if (inside) return inside;
+  const before = words.findLast((w) => w.end < at), after = words.find((w) => w.start > at);
+  if (before) return { start: before.start, end: after?.start ?? end };
+  return { start, end: after?.end ?? end };
+}
+
+export function wordRangeAt(x, y, { skipNonBody = false, reader }) {
+  const units = document.elementFromPoint(x, y)?.closest("#article .gloss")
+    ?.closest("[data-annotation]").querySelectorAll(".source-unit");
+  if (units?.length)
+    return {
+      block_id: units[0].dataset.sourceBlock,
+      start: +units[0].dataset.sourceStart,
+      end: +[...units].at(-1).dataset.sourceEnd,
+    };
+  const point = sourcePointAt(x, y, { skipNonBody, reader });
+  const span = point && wordSpan(blockById(reader, point.block_id).text, point.offset);
+  return span && { block_id: point.block_id, ...span };
+}
+
+/** The word a finger rests on; null over margins, line ends and other blank paper. */
+export function pressedWordAt(x, y, reader) {
+  const over = (el) => [...el.getClientRects()].some((r) => x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4);
+  const gloss = document.elementFromPoint(x, y)?.closest("#article .gloss");
+  if (!gloss) {
+    const caret = sourceCaretAt(x, y);
+    if (caret?.node.nodeType !== Node.TEXT_NODE) return null;
+    const letters = document.createRange();
+    letters.setStart(caret.node, Math.max(0, caret.offset - 1));
+    letters.setEnd(caret.node, Math.min(caret.node.length, caret.offset + 1));
+    if (!over(letters)) return null;
+  }
+  return wordRangeAt(x, y, { reader });
+}
+
 export function edgeDirectionAt(x, y) {
   const leaves = [...document.querySelectorAll("#article > .page-leaf")];
   if (!leaves.length) return 0;
   const first = leaves[0].getBoundingClientRect();
   const last = leaves.at(-1).getBoundingClientRect();
-  if (x >= last.right - 14 || (y >= last.bottom - 10 && x >= last.left)) return 1;
-  if (x <= first.left + 14 || (y <= first.top + 10 && x <= first.right)) return -1;
+  if (x >= last.right - 28 || (y >= last.bottom - 32 && x >= last.left)) return 1;
+  if (x <= first.left + 28 || (y <= first.top + 32 && x <= first.right)) return -1;
   return 0;
 }
 

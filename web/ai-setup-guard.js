@@ -1,4 +1,4 @@
-import { local, Scope, e } from "./core.js";
+import { local, Scope, e, toast } from "./core.js";
 
 const RETURN_KEY = "ai-reading-return";
 
@@ -9,9 +9,29 @@ export function aiReadingReturn() {
     : null;
 }
 
-export function returnFromAI(ctx, value) {
+export function forgetAIReadingReturn() {
   local.remove(RETURN_KEY);
-  ctx.jump(value.doc_id, value.anchor);
+}
+
+// The one route to configuration from reading: the page, and the selection the
+// reader was working on, are waiting on the way back. Nothing is sent again.
+export function guideAISetup(reader, { feature, anchor = null }) {
+  toast(`使用「${feature}」需要先配置文本 AI`, {
+    force: true,
+    wide: true,
+    duration: 6000,
+    action: {
+      label: "去配置 →",
+      run() {
+        if (!reader.scope.signal.aborted) {
+          const doc_id = reader.doc.id;
+          local.set(`jump:${doc_id}`, { ...reader.position(), resume_position: true });
+          local.set(RETURN_KEY, { doc_id, anchor });
+        }
+        reader.ctx.navigate("#/ai");
+      },
+    },
+  });
 }
 
 // Configuration belongs to the current reader. Closing this modeless dialog
@@ -22,7 +42,7 @@ export async function openReadingAI(reader, request = {}) {
   reader.focus.close();
   reader.closePop();
   getSelection()?.removeAllRanges();
-  const title = { grammar: "语法分析", translation: "翻译所选文字", context: "查看词卡" };
+  const title = { grammar: "语法分析" };
   let view = reader.readingAI;
   if (view?.failed) { view.scope.dispose(); view.dialog.remove(); view = reader.readingAI = null; }
   if (!view) {
@@ -45,7 +65,7 @@ export async function openReadingAI(reader, request = {}) {
     view.close = () => {
       dialog.close();
       reader.aiSetupOpen = false;
-      reader.positionSelection();
+      reader.renderSelection();
       document.querySelector("#article")?.focus({preventScroll: true});
     };
     scope.on(dialog, "click", event => {
@@ -69,17 +89,6 @@ export async function openReadingAI(reader, request = {}) {
       const pageTranslationResume = view.request.pageTranslationResume;
       view.close();
       if (pageTranslationResume) { pageTranslationResume(); return; }
-      if (anchor && kind === "context") {
-        reader.restore(anchor, {automatic: true, mark: false}).then(() => {
-          if (reader.scope.signal.aborted) return;
-          const source = [...document.querySelectorAll("#article .source-unit")].find(node =>
-            node.dataset.sourceBlock === anchor.block_id &&
-            +node.dataset.sourceStart < anchor.end && +node.dataset.sourceEnd > anchor.start);
-          if (source) reader.lookup(anchor.quote, source, anchor);
-          else reader.choose(anchor);
-        }).catch(error => reader.status(error.message, {error: true}));
-        return;
-      }
       if (!anchor || !reader.selectionActions.has(kind)) return;
       reader.choose(anchor);
       Promise.resolve(reader.selectionActions.get(kind).fn(anchor)).catch(error => reader.status(error.message, {error: true}));
@@ -121,14 +130,15 @@ export async function openReadingAI(reader, request = {}) {
   view.open(request);
 }
 
-// Only the server's explicit setup error opens the small editor. Existing
-// cached results stay usable without a provider, and no paid request is retried.
+const FEATURES = { translation: "翻译", grammar: "语法", context: "语境解释" };
+
+// Only the server's explicit setup error leads to the guide. Existing cached
+// results stay usable without a provider, and no paid request is retried.
 export function offerAISetup(reader, anchor, error, kind) {
   if (error.status !== 400 ||
       error.message !== "请先在 AI 与语音中配置并启用文本 AI" ||
       reader.scope.signal.aborted) return false;
-  const toast = document.querySelector("#toast");
-  if (toast) toast.hidden = true;
-  openReadingAI(reader, {anchor: structuredClone(anchor), kind}).catch(err => reader.status(err.message, {error: true}));
+  if (reader.ctx.profile) reader.ctx.profile.l1_available = false;
+  guideAISetup(reader, { feature: FEATURES[kind], anchor: structuredClone(anchor) });
   return true;
 }

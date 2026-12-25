@@ -9,6 +9,24 @@ const PRESENTATION_HISTORY_LIMIT = 4;
 import { PageCurlRenderer } from "./page-curl-renderer.js";
 
 import { installReadingEdgeDrag } from "./reading-edge-drag.js";
+import { installReadingTouch } from "./reading-touch.js";
+
+const RANGE_TIMEOUT_MS = 15000;
+const RANGE_NOTICE_MS = 4000;
+// How long a turn that is already waiting holds out for the neighbouring
+// chapter's highlights and feedback before it opens without them.
+const RANGE_RECORDS_GRACE_MS = 300;
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const rangeSuperseded = () => new DOMException("Neighbouring pages superseded", "AbortError");
+function abortable(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, {once: true});
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 function overlapsPlainSource(ranges, start, end) {
   return ranges?.some(range => range.start < end && start < range.end);
@@ -34,13 +52,19 @@ export class ReadingPages {
     this.waiters = [];
     this.complete = true;
     this.ranges = new Map();
+    this.origin = reader.handoff?.origin || null;
     this.edge = installReadingEdgeDrag(this);
+    this.touch = installReadingTouch(this);
     this.measure = document.createElement("article");
     this.measure.className = "reading-prose reading-page-measure";
     this.measure.setAttribute("aria-hidden", "true");
     document.querySelector(".reader").append(this.measure);
     const scope = reader.scope;
     scope.on($("#article"), "pointerdown", (event) => {
+      // Touch interactions (rapid edge taps, rapid consecutive swipes, flick-up gloss)
+      // are owned by reading-touch.js; cancelling an in-flight turn on every touch
+      // pointerdown would revert previous turns back to the starting page.
+      if (event.pointerType === "touch") return;
       if (event.button !== 0 || !event.target.closest(".source-fragment,[data-word],[data-annotation]")) return;
       this.interruptForSourceIntent();
     }, {capture: true});
@@ -59,7 +83,7 @@ export class ReadingPages {
     });
     scope.cleanup(() => {
       this.finishAnimation("route-leave");
-      this.clearRanges();
+      this.clearRanges({content: false});
       ++this.generation;
       ++this.navigation;
       this.invalidateLayout();
@@ -154,6 +178,10 @@ export class ReadingPages {
       this.r.scope.signal.addEventListener("abort", abort, {once: true});
       if (signal?.aborted || this.r.scope.signal.aborted || epoch !== this.layoutEpoch) finish(false);
     });
+  }
+  /** Resolve once nothing is moving or paginating, or as soon as `signal` aborts. */
+  async whenAtRest(signal) {
+    while (!signal.aborted && !this.r.scope.signal.aborted && !(await this.whenStable({signal})));
   }
   currentLayoutLanding() {
     const landed=this.layoutLanding;
@@ -315,7 +343,7 @@ export class ReadingPages {
     this.wake();
   }
   presentationIdentity() {
-    const css=getComputedStyle($("#article .reading-prose") || $("#article"));
+    const css=getComputedStyle($("#article .reading-prose") || this.measure || $("#article"));
     return JSON.stringify([this.r.doc.id,this.r.doc.version,this.generation,this.layoutEpoch,
       this.width,this.height,this.count,this.measure.style.width,css.font,css.lineHeight,css.letterSpacing,
       $("#translation-pane").hidden,this.activeAnnotations.map(a=>[a.block.id,a.start,a.end,a.note,a.kind,a.source])]);
@@ -458,10 +486,7 @@ export class ReadingPages {
         if(!forward)packet.pages.reverse();
         if(!packet.pages.length)return null;
         while(packet.pages.length<this.count)packet.pages.push([]);
-        const snapshots=packet.pages.map((fragments,i)=>{
-          const holder=document.createElement('div');holder.innerHTML=packet.leafMarkup(i);
-          return{fragments,leaf:holder.firstElementChild};
-        });
+        const snapshots=packet.snapshotPages();
         const points=this.presentationPoints(snapshots);
         if(!points.start || !points.end)return null;
         const opening=points.start.block_id===this.r.doc.blocks[0].id && points.start.start===0;
@@ -507,6 +532,12 @@ export class ReadingPages {
       sources.push(source);
     }
     return {identity,sources,windows:sources.map(source=>source.view?.textureGeneration||source.generation)};
+  }
+  snapshotPages() {
+    return this.pages.map((fragments,i)=>{
+      const holder=document.createElement('div');holder.innerHTML=this.leafMarkup(i);
+      return{fragments,leaf:holder.firstElementChild};
+    });
   }
   presentationPacket(view, intent) {
     const packet=Object.create(ReadingPages.prototype);
@@ -619,11 +650,29 @@ export class ReadingPages {
     }
     if(page.length)yield page;
   }
+  fastCommitActiveTurn() {
+    const preview = this.preview;
+    if (!preview || preview.finalized || typeof preview.finalize !== "function") return false;
+    // Boundary chapter handoffs swap the entire Reader asynchronously; let them finish cleanly.
+    // A page that is still being laid out cannot be committed either.
+    if (preview.boundary || preview.awaiting) return false;
+    const complete = preview.release
+      ? Boolean(preview.release.complete)
+      : preview.progress >= 0.25;
+    preview.finalize(complete, complete ? "interrupted-commit" : "interrupted-cancel");
+    return true;
+  }
   async adjacent(direction, reason = "tap", { allowOpenCard = false } = {}) {
     if (!allowOpenCard && this.r.popElement) return;
     if (allowOpenCard && this.r.popElement) this.r.closePop();
+    // Rapid consecutive edge-taps fast-commit the in-flight turn immediately so
+    // every tap advances a real page instead of getting silently dropped.
+    while (this.preview?.awaiting) await this.preview.awaiting;
+    if (this.animating && this.preview && !this.preview.boundary) {
+      this.fastCommitActiveTurn();
+    }
     const intent=this.navigation;
-    if (this.wordReflow.pendingLayout || this.wordReflow.flushing) await this.wordReflow.flush();
+    await this.awaitUnownedReflow();
     if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement) || intent !== this.navigation) return;
     if (this.r.focus.isOpen() || this.animating || this.displayPending) return;
     const presentationOutside=this.presentationOutside(direction);
@@ -637,14 +686,20 @@ export class ReadingPages {
         const session = this.beginTurn(direction, rect.top + rect.height * 0.68, true, { allowOpenCard });
         if (reason.startsWith("keyboard-")) session?.prefetchNext();
         if (session) session.release(true, reason);
-        else if (!next && !this.rangeRefresh)
-          this.r.status(direction > 0 ? "已到全书末尾" : "已到全书开头", {notice: true});
-      } else this.r.status(this.r.doc.chapter
-        ? direction > 0 ? "已到全书末尾" : "已到全书开头"
-        : direction > 0 ? "已到本篇末尾" : "已到本篇开头", {notice: true});
+        else if (!next && !this.rangeRefresh) this.edgeNotice(direction);
+      } else this.edgeNotice(direction);
       return;
     }
-    return this.turn(Math.max(0, target), true, reason, { allowOpenCard });
+    return this.turn(presentationOutside !== null ? target : Math.max(0, target), true, reason, { allowOpenCard });
+  }
+  // A spread kept on screen across an annotation change can turn right away: the
+  // turn uses that spread, and the repagination behind it resumes afterwards.
+  async awaitUnownedReflow() {
+    if (this.annotationLayout || this.presentedView) return;
+    if (this.wordReflow.pendingLayout || this.wordReflow.flushing) await this.wordReflow.flush();
+  }
+  edgeNotice(direction) {
+    this.r.status(`已到${this.r.doc.chapter || this.r.doc.pdf ? "全书" : "本篇"}${direction > 0 ? "末尾" : "开头"}`, {notice: true});
   }
   accelerateTurn(direction, reason = "keyboard-held") {
     if(this.r.popElement)return false;
@@ -724,22 +779,41 @@ export class ReadingPages {
       this.rangeRetrying = false;
     }
   }
-  clearRanges() {
+  // `content: false` keeps the chapter the reader just came from: only the
+  // geometry changed, so its text and records are still right.
+  clearRanges({content = true} = {}) {
     clearTimeout(this.rangeWarmTimer);
-    for (const entry of this.ranges.values()) entry.controller.abort();
+    for (const entry of this.ranges.values()) entry.controller.abort(rangeSuperseded());
     this.ranges.clear();
+    if (content) this.origin = null;
+  }
+  // Start a neighbour's requests without laying it out.
+  fetchRange(direction) {
+    const next = this.rangeNeighbor(direction);
+    if (next && this.origin?.doc.id !== next.doc_id && !this.ranges.has(next.doc_id))
+      this.r.ctx.readingSource(next.doc_id, this.r.doc.density).fetch();
   }
   warmRanges() {
     clearTimeout(this.rangeWarmTimer);
     if (!this.r.doc.chapter || !this.complete || this.displayPending) return;
+    // Prioritize forward (+1) chapter prefetch over backward (-1) and start
+    // several pages ahead (0ms on 1-2 page chapters) so short/title chapters
+    // have the next chapter silently ready before the user turns.
     const directions = [];
+    if (this.index + this.count * (this.r.doc.pdf ? 3 : 6) >= this.pages.length) directions.push(1);
     if (this.index < this.count * 2) directions.push(-1);
-    if (this.index + this.count * 2 >= this.pages.length) directions.push(1);
+    if (!directions.length) return;
+    const delay = this.pages.length <= this.count * 2 ? 0 : 80;
     this.rangeWarmTimer = setTimeout(async () => {
+      if (this.r.scope.signal.aborted || this.animating) return;
+      for (const direction of directions) this.fetchRange(direction);
       for (const direction of directions) {
         if (this.r.scope.signal.aborted || this.animating) return;
         if (this.rangeNeighbor(direction)) {
           try {
+            // Going back lands on the last page, which is exact only once the
+            // whole chapter is laid out.
+            if (direction < 0) await this.prepareRange(direction, {whole: true});
             const source = await this.prepareRange(direction);
             // Six leaves cover the current and both adjacent spreads. Only a
             // boundary spread needs raster faces from another source range;
@@ -757,74 +831,152 @@ export class ReadingPages {
           } catch { /* Retry on the actual turn. */ }
         }
       }
-    }, 160);
+    }, delay);
   }
-  prepareRange(direction) {
+  // Resolves as soon as the spread a turn lands on exists; `whole` waits for the
+  // exact layout of the entire neighbour. `turning` means a reader is waiting.
+  prepareRange(direction, {whole = false, turning = false} = {}) {
     const next = this.rangeNeighbor(direction);
     if (!next) return Promise.reject(new Error("相邻阅读内容尚未准备"));
-    if (this.ranges.has(next.doc_id)) return this.ranges.get(next.doc_id).promise;
-    const controller = new AbortController(), generation = this.generation;
+    let entry = this.ranges.get(next.doc_id);
+    if (!entry) this.ranges.set(next.doc_id, entry = this.openRange(next, direction));
+    if (turning) entry.stopWaitingForRecords();
+    return whole ? entry.whole : entry.landing.then(() => entry.packet);
+  }
+  openRange(next, direction) {
+    const controller = new AbortController(), {signal} = controller;
     const entry = {controller, packet: null};
-    this.ranges.set(next.doc_id, entry);
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    entry.promise = (async () => {
-      let measure;
-      try {
-        const doc = await api(`/documents/${next.doc_id}?compact=true&density=${this.r.doc.density}`, {signal: controller.signal});
-        if (this.r.doc.pdf ? (!doc.pdf || doc.pdf.book_id !== this.r.doc.pdf.book_id ||
-            doc.pdf.source_sha256 !== this.r.doc.pdf.source_sha256 ||
-            (direction > 0 ? doc.pdf.start_page !== this.r.doc.pdf.end_page + 1
-              : doc.pdf.end_page !== this.r.doc.pdf.start_page - 1))
-            : (!doc.chapter || doc.pdf || doc.chapter.book_id !== this.r.doc.chapter.book_id ||
-              doc.chapter.idx !== this.r.doc.chapter.idx + direction || doc.id !== next.doc_id))
-          throw new Error("相邻阅读内容已更新，请从目录重新核对阅读位置");
-        // A bounded neighboring range, not a second mounted reader or a whole book.
-        const reader = Object.create(Object.getPrototypeOf(this.r));
-        Object.assign(reader, {ctx: this.r.ctx, scope: {signal: controller.signal}, doc, sourceBlocks: doc.blocks, search: ""});
-        await reader.ctx.run("prepare-reading", reader);
-        controller.signal.throwIfAborted();
-        doc.blocks = reader.collectionsController?.applyAnnotations(reader.sourceBlocks) || reader.sourceBlocks;
-        const pages = Object.create(ReadingPages.prototype);
-        measure = this.measure.cloneNode(false);
-        this.measure.parentElement.append(measure);
-        Object.assign(pages, {r: reader, measure, pages: [], index: 0, complete: false,
-          width: this.width, height: this.height, count: this.count, generation});
-        reader.pages = pages;
-        pages.indexSource();
-        const builder = pages.buildPages();
-        let done = false;
-        while (!done) {
-          controller.signal.throwIfAborted();
-          if (this.r.scope.signal.aborted || generation !== this.generation)
-            throw new DOMException("Reading layout changed", "AbortError");
-          // Measurement must not compete with an already moving paper sheet.
-          if (this.preview?.ready) {
-            await new Promise(resolve => setTimeout(resolve, 30));
-            continue;
-          }
-          const deadline = performance.now() + 4;
-          do {
-            const part = builder.next();
-            done = part.done;
-            if (!done && part.value === null) break;
-            if (!done) pages.pages.push(part.value);
-          } while (!done && performance.now() < deadline);
-          if (!done) await new Promise(resolve => setTimeout(resolve, 0));
+    let landed, graceTimer;
+    const landing = new Promise(resolve => { landed = resolve; });
+    const recordsLate = new Promise(resolve => {
+      entry.stopWaitingForRecords = () => {
+        graceTimer ??= setTimeout(() => resolve({late: true}), RANGE_RECORDS_GRACE_MS);
+      };
+    });
+    const timeout = setTimeout(() => {
+      controller.abort(new DOMException("Neighbouring chapter timed out", "TimeoutError"));
+      this.r.ctx.invalidateReadingPrefetch(next.doc_id);
+    }, RANGE_TIMEOUT_MS);
+    entry.whole = this.layoutRange(next, direction, {signal, recordsLate, land: packet => {
+      entry.packet = packet;
+      clearTimeout(timeout);
+      landed();
+    }}).catch(error => {
+      if (this.ranges.get(next.doc_id) === entry) this.ranges.delete(next.doc_id);
+      throw signal.aborted ? signal.reason : error;
+    }).finally(() => {
+      clearTimeout(timeout);
+      clearTimeout(graceTimer);
+    });
+    entry.landing = Promise.race([landing, entry.whole]);
+    entry.whole.catch(() => {});
+    entry.landing.catch(() => {});
+    return entry;
+  }
+  async layoutRange(next, direction, {signal, recordsLate, land}) {
+    const generation = this.generation, {ctx} = this.r;
+    const origin = this.origin?.doc.id === next.doc_id && this.origin.doc.density === this.r.doc.density
+      ? this.origin : null;
+    const source = ctx.readingSource(next.doc_id, this.r.doc.density);
+    const records = origin?.seed ? null : source.records();
+    const fetched = origin?.doc || await abortable(source.article(), signal);
+    if (this.r.doc.pdf ? (!fetched.pdf || fetched.pdf.book_id !== this.r.doc.pdf.book_id ||
+        fetched.pdf.source_sha256 !== this.r.doc.pdf.source_sha256 ||
+        (direction > 0 ? fetched.pdf.start_page !== this.r.doc.pdf.end_page + 1
+          : fetched.pdf.end_page !== this.r.doc.pdf.start_page - 1))
+        : (!fetched.chapter || fetched.pdf || fetched.chapter.book_id !== this.r.doc.chapter.book_id ||
+          fetched.chapter.idx !== this.r.doc.chapter.idx + direction || fetched.id !== next.doc_id))
+      throw new Error("相邻阅读内容已更新，请从目录重新核对阅读位置");
+    // The fetched payload is shared through the cache, and a mounted reader
+    // reassigns these fields on its own document.
+    const doc = {...fetched, ...(fetched.pdf ? {pdf: {...fetched.pdf}} : {})};
+    // A bounded neighboring range, not a second mounted reader or a whole book.
+    const reader = Object.create(Object.getPrototypeOf(this.r));
+    Object.assign(reader, {ctx, scope: {signal}, doc, sourceBlocks: doc.blocks, search: ""});
+    if (origin?.seed) reader.collectionsSeed = origin.seed;
+    else if (records) reader.preparation = {collectionsPrefetch: {
+      docId: doc.id, scope: {dispose() {}}, isCurrent: () => true,
+      result: Promise.race([records.then(payload => ({payload}), error => ({error})), recordsLate]),
+    }};
+    await abortable(ctx.run("prepare-reading", reader), signal);
+    doc.blocks = reader.collectionsController?.applyAnnotations(reader.sourceBlocks) || reader.sourceBlocks;
+    const pages = Object.create(ReadingPages.prototype), measure = this.measure.cloneNode(false);
+    this.measure.parentElement.append(measure);
+    Object.assign(pages, {r: reader, measure, pages: [], index: 0, complete: false,
+      width: this.width, height: this.height, count: this.count, generation});
+    reader.pages = pages;
+    const fill = async (builder, into, enough = Infinity) => {
+      while (into.length < enough) {
+        signal.throwIfAborted();
+        if (this.r.scope.signal.aborted || generation !== this.generation) throw rangeSuperseded();
+        // Measurement must not compete with an already moving paper sheet.
+        if (this.preview?.ready) {
+          await pause(30);
+          continue;
         }
+        const deadline = performance.now() + 4;
+        do {
+          const part = builder.next();
+          if (part.done) return true;
+          if (part.value === null) break;
+          into.push(part.value);
+        } while (into.length < enough && performance.now() < deadline);
+        if (into.length < enough) await pause(0);
+      }
+      return false;
+    };
+    try {
+      pages.indexSource();
+      const sameLeaf = origin?.metrics === this.leafMetricsSignature();
+      if (sameLeaf && origin.pages) {
+        pages.pages = origin.pages;
+        pages.complete = true;
+      }
+      // Coming back to a chapter shows the very page that was left.
+      const left = sameLeaf && origin.count === this.count && origin.view;
+      const returning = left && (direction < 0 ? left.atEnd : left.atStart);
+      if (returning) land(this.excerpt(pages, left.pages));
+      else if (direction < 0 && !pages.complete) {
+        const last = doc.blocks.at(-1), tail = [];
+        const wholeChapter = await fill(pages.reversePages({block_id: last.id, start: last.text.length,
+          afterObject: pages.visualBlock(last)}), tail, this.count);
+        const first = tail.at(-1)?.[0];
+        const opening = first?.id === doc.blocks[0].id && first.start === 0;
+        if (!wholeChapter && !opening) land(this.excerpt(pages, tail.reverse()));
+      }
+      if (!pages.complete) {
+        const builder = pages.buildPages();
+        if (direction > 0 && !returning && !await fill(builder, pages.pages, this.count)) land(pages);
+        await fill(builder, pages.pages);
         if (!pages.pages.length) throw new Error("相邻范围暂时没有可读内容");
         pages.complete = true;
-        pages.index = direction > 0 ? 0 : Math.floor((pages.pages.length - 1) / pages.count) * pages.count;
-        entry.packet = pages;
-        return pages;
-      } finally {
-        clearTimeout(timeout);
-        measure?.remove();
       }
-    })().catch(error => {
-      if (this.ranges.get(next.doc_id) === entry) this.ranges.delete(next.doc_id);
-      throw error;
-    });
-    return entry.promise;
+      pages.index = direction > 0 ? 0 : Math.floor((pages.pages.length - 1) / pages.count) * pages.count;
+      if (!returning) land(pages);
+      return pages;
+    } finally { measure.remove(); }
+  }
+  // Pages that stand on their own instead of belonging to `pages`' numbering.
+  excerpt(pages, spread) {
+    const packet = Object.create(pages);
+    return Object.assign(packet, {canonical: pages, pages: spread, index: 0, complete: true,
+      generation: `${pages.generation}:excerpt`});
+  }
+  // What the next chapter needs in order to turn back to this one.
+  departure() {
+    const view = this.annotationLayout || this.presentedView ? this.currentPresentation() : null;
+    const whole = this.complete && !this.canonicalDirty && this.canonicalAnnotationIdentity === this.annotationIdentity;
+    const seed = this.r.collectionsSeed;
+    return {
+      doc: {...this.r.doc, blocks: this.r.sourceBlocks},
+      seed: seed?.collectionsPending || seed?.collectionsUnavailable ? null : seed,
+      metrics: this.leafMetricsSignature(), count: this.count,
+      pages: whole ? this.pages : null,
+      view: view && !view.incomingCarry.length && !view.outgoingCarry.length ? {
+        pages: view.snapshots.map(page => page.fragments),
+        atStart: this.presentationOutside(-1), atEnd: this.presentationOutside(1),
+      } : null,
+    };
   }
   recordBoundary(preview, completed, reason) {
     if (preview.recorded) return;
@@ -855,16 +1007,59 @@ export class ReadingPages {
         Math.abs(this.height - pages.height) > 1) {
       return this.reflow(fragment ? this.r.anchorFor(fragment.id, fragment.start, fragment.start) : null);
     }
-    this.generation = pages.generation;
-    this.pages = pages.pages;
-    this.complete = true;
-    this.index = pages.index;
-    this.anchor = this.firstAnchor();
+    // An excerpt is shown on its own while the exact numbering is worked out.
+    const canonical = pages.canonical || pages, excerpt = canonical !== pages;
+    this.generation = canonical.generation;
+    this.pages = canonical.pages.slice();
+    this.complete = false;
     this.geometryIdentity = this.geometrySignature();
-    this.layoutComplete = true;
-    $(".reader").dataset.paginationReady = "true";
-    this.render();
+    this.leafMetricsIdentity = this.leafMetricsSignature();
+    this.flowStarted = performance.now();
+    this.flowReady = new Promise(resolve => { this.resolveFlow = resolve; });
+    if (excerpt) this.openProvisional(this.excerptView(pages));
+    else {
+      this.index = pages.index;
+      this.anchor = this.firstAnchor();
+    }
+    if (canonical.complete) {
+      this.layoutComplete = true;
+      this.sealPages();
+      if (excerpt) this.navigationUI();
+      else this.render();
+      return Promise.resolve();
+    }
+    $(".reader").dataset.paginationReady = "false";
+    if (!excerpt) this.render();
+    this.settleLayout(this.layoutEpoch, this.generation, Promise.resolve(true));
+    this.runFlow(this.generation, {from: this.builtEnd(), deferred: true});
     return Promise.resolve();
+  }
+  excerptView(packet) {
+    const snapshots = Object.assign(Object.create(this),
+      {pages: packet.pages, index: 0, annotationLayout: null}).snapshotPages();
+    return {snapshots, ...this.presentationPoints(snapshots), identity: this.presentationIdentity(),
+      boundaryIdentity: this.presentationBoundaryIdentity(), textureGeneration: packet.generation,
+      incomingCarry: [], outgoingCarry: []};
+  }
+  // Show one spread at an exact source position before its page number is known.
+  openProvisional(view) {
+    this.clearPresentation();
+    this.provisionalPresentation = true;
+    this.presentedView = view;
+    this.annotationLayout = view.snapshots;
+    this.viewTrail = [view];
+    this.viewTrailIndex = 0;
+    this.viewIdentity = view.identity;
+    this.displayPending = false;
+    const offset = (this.offsets.get(view.start.block_id) || 0) + view.start.start;
+    const estimatedTotal = this.cachedPageCount() || Math.max(2, Math.ceil((this.length || 0) / 900));
+    const estimate = Math.floor((offset / Math.max(1, this.length || 1)) * estimatedTotal);
+    this.index = Math.max(1, Math.floor(estimate / this.count)) * this.count;
+    view.canonicalIndex = this.index;
+    this.anchor = this.r.anchorFor(view.start.block_id, view.start.start, view.start.start);
+    this.render();
+    view.identity = this.presentationIdentity();
+    this.viewIdentity = view.identity;
   }
   async seek(ratio) {
     this.r.emit("before-navigation");
@@ -1232,68 +1427,86 @@ export class ReadingPages {
       });
       return landing;
     }
-    // Keep the currently visible source during font/density/column changes.
-    // Replacing it with page one while seeking a late anchor causes a visible jump.
-    this.displayPending = Boolean(
-      this.validAnchor(anchor) && $("#article").children.length,
+    // Convert ratio-only resume anchors into exact source block anchors using
+    // already-indexed character offsets so initial paint never waits for 100% of the chapter.
+    if (!this.validAnchor(anchor) && typeof anchor?.ratio === "number" && anchor.ratio > 0) {
+      anchor = this.resolveRatioAnchor(anchor) || anchor;
+    }
+    const validTarget = this.validAnchor(anchor);
+    // Keep the currently visible source during font/density/column changes,
+    // AND avoid painting a fake Page 1 while seeking a saved resume anchor on open.
+    const hasInitialTarget = Boolean(
+      validTarget || (typeof anchor?.ratio === "number" && anchor.ratio > 0),
     );
+    this.displayPending = hasInitialTarget;
     this.pages = [];
     if (!keepDOM) this.index = 0;
     this.complete = false;
 
     $(".reader").dataset.paginationReady = "false";
     this.flowStarted = performance.now();
-    const builder = this.buildPages();
-    const advance = () => {
-      if (generation !== this.generation || this.r.scope.signal.aborted) return;
-      if (this.animating) {
-        this.timer = setTimeout(advance, 30);
-        return;
-      }
-      const deadline = performance.now() + 5;
-      do {
-        const next = builder.next();
-        if (next.done) {
-          this.complete = true;
-          if (!this.pages.length) this.pages = [[]];
-          if (keepDOM && retainedNavigation === this.navigation) {
-            this.anchor = this.validAnchor(anchor) || this.firstAnchor();
-          }
-          this.canonicalDirty = false;
-          this.canonicalSourceIdentity=this.sourceIdentity;
-          this.canonicalAnnotationIdentity=this.annotationIdentity;
-          this.canonicalRevision=this.annotationRevision;
-          this.wordReflow.acknowledge(this.canonicalRevision);
-          this.measure.replaceChildren();
-          $(".reader").dataset.paginationReady = "true";
-          $(".reader").dataset.paginationMs = (
-            performance.now() - this.flowStarted
-          ).toFixed(1);
-          if (!keepDOM) { this.painter.warm(); this.warmRanges(); }
-          this.resolveFlow?.(true);
-          break;
-        }
-        if (next.value === null) break;
-        this.pages.push(next.value);
-      } while (performance.now() < deadline);
-      if ((this.pages.length >= this.count || (this.complete && this.pages.length)) &&
-          !keepDOM && !this.displayPending && this.painted !== generation) {
-        this.painted = generation;
-        this.anchor = this.firstAnchor();
-        this.render();
-      } else this.navigationUI();
-      this.wake();
-      if (!this.complete) this.timer = setTimeout(advance, 0);
-    };
-    advance();
+    this.runFlow(generation, {retained: keepDOM ? {anchor, navigation: retainedNavigation} : null});
     if (keepDOM) {
       this.displayPending = false;
       if (retainedNavigation === this.navigation) this.anchor = anchor;
       landing = Promise.resolve(true);
     } else {
-      landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':alignment, keepVisible, signal});
+      const targetOffset = validTarget
+        ? (this.offsets?.get(validTarget.block_id) || 0) + (validTarget.start || 0)
+        : 0;
+      const targetAlreadyBuilt =
+        validTarget &&
+        this.pages.some((p) =>
+          p.some(
+            (f) =>
+              f.id === validTarget.block_id &&
+              (validTarget.start || 0) >= f.start &&
+              ((validTarget.start || 0) < f.end ||
+                f.end === this.blocks.get(f.id)?.text.length),
+          ),
+        );
+      // Fast direct-from-anchor opening: if resuming deep in a long chapter on single-page
+      // mobile and the first 110ms pass hasn't reached the anchor yet, immediately flow
+      // JUST the 1 visible target page (~15ms) while canonical pagination finishes silently.
+      if (
+        !this.complete &&
+        !targetAlreadyBuilt &&
+        !alignment &&
+        !keepVisible &&
+        this.count === 1 &&
+        validTarget &&
+        targetOffset > 1600
+      ) {
+        landing = (async () => {
+          const packet = await this.preparePresentation(1, { from: validTarget });
+          if (
+            !packet ||
+            generation !== this.generation ||
+            retainedNavigation !== this.navigation ||
+            signal?.aborted ||
+            this.r.scope.signal.aborted
+          ) {
+            return this.restore(anchor, false, {
+              reflow: true,
+              alignment: geometryIntent ? "source" : alignment,
+              keepVisible,
+              signal,
+            });
+          }
+          this.openProvisional(packet.view);
+          this.anchor = validTarget;
+          this.r.emit("position");
+          return true;
+        })();
+      } else {
+        landing = this.restore(anchor, false, {reflow: true, alignment:geometryIntent?'source':alignment, keepVisible, signal});
+      }
       if(geometryIntent && this.geometryRestore===geometryIntent) geometryIntent.navigation=this.navigation;
     }
+    this.settleLayout(epoch, generation, landing, geometryIntent);
+    return landing;
+  }
+  settleLayout(epoch, generation, landing, geometryIntent = null) {
     Promise.all([this.flowReady, landing]).then(([complete, landed]) => {
       if (epoch !== this.layoutEpoch || generation !== this.generation) return;
       this.layoutComplete = Boolean(complete && (landed || this.currentLayoutLanding()));
@@ -1304,22 +1517,97 @@ export class ReadingPages {
       if (epoch === this.layoutEpoch)
         for (const finish of [...(this.stableWaiters || [])]) finish(false);
     });
-    return landing;
   }
-  *flowSegments() {
-    const blocks=this.r.doc.blocks,from=this.viewStart?blocks.findIndex(b=>b.id===this.viewStart.block_id):0;
+  // Paginate in short slices from `from` (default: the start) to the end.
+  // `retained` keeps the visible spread in charge while its numbering is redone.
+  runFlow(generation, {from, retained = null, deferred = false} = {}) {
+    const builder = this.buildPages(from);
+    const advance = () => {
+      if (generation !== this.generation || this.r.scope.signal.aborted) return;
+      // A moving sheet has priority, unless it is waiting for this very page.
+      if (this.animating && !this.preview?.awaiting) {
+        this.timer = setTimeout(advance, 30);
+        return;
+      }
+      // Give the very first pass before initial paint a generous 110ms budget so
+      // typical chapters paginate completely before first paint (zero ticking page counts).
+      const sliceBudget = !retained && this.painted !== generation ? 110 : 8;
+      const deadline = performance.now() + sliceBudget;
+      do {
+        const next = builder.next();
+        if (next.done) {
+          this.sealPages({retained});
+          break;
+        }
+        if (next.value === null) break;
+        this.pages.push(next.value);
+      } while (performance.now() < deadline);
+      if ((this.pages.length >= this.count || (this.complete && this.pages.length)) &&
+          !retained && !this.displayPending && this.painted !== generation) {
+        this.painted = generation;
+        this.anchor = this.firstAnchor();
+        this.render();
+      } else this.navigationUI();
+      this.wake();
+      if (!this.complete) this.timer = setTimeout(advance, 0);
+    };
+    if (deferred) this.timer = setTimeout(advance, 0);
+    else advance();
+  }
+  builtEnd() {
+    const last = this.pages.at(-1)?.at(-1);
+    return last ? {block_id: last.id, start: last.end, afterObject: Boolean(last.object)} : undefined;
+  }
+  sealPages({retained = null} = {}) {
+    this.complete = true;
+    if (!this.pages.length) this.pages = [[]];
+    this.rememberPageCount(this.pages.length);
+    if (retained && retained.navigation === this.navigation)
+      this.anchor = this.validAnchor(retained.anchor) || this.firstAnchor();
+    // Reconcile retained presentation views ONLY when they were opened from a provisional
+    // deep-resume estimate before canonical pages existed (never clobber monotonic indices
+    // of an annotation-mutated spread during keepDOM reconciliation!).
+    if (this.provisionalPresentation) {
+      this.provisionalPresentation = false;
+      this.presentationPrefetch = new Map();
+      for (const view of this.viewTrail || [])
+        if (view?.start) view.canonicalIndex = this.viewIndex(view);
+      if (this.presentedView?.start)
+        this.index = this.presentedView.canonicalIndex = this.viewIndex(this.presentedView);
+    }
+    this.canonicalDirty = false;
+    this.canonicalSourceIdentity = this.sourceIdentity;
+    this.canonicalAnnotationIdentity = this.annotationIdentity;
+    this.canonicalRevision = this.annotationRevision;
+    this.wordReflow.acknowledge(this.canonicalRevision);
+    this.measure.replaceChildren();
+    $(".reader").dataset.paginationReady = "true";
+    $(".reader").dataset.paginationMs = (performance.now() - this.flowStarted).toFixed(1);
+    if (!this.r.doc.pdf) this.fetchRange(1);
+    if (!retained) { this.painter.warm(); this.warmRanges(); }
+    this.resolveFlow?.(true);
+  }
+  // A spread that shows the document's last words is its last spread, even when
+  // the exact numbering breaks the final pages elsewhere.
+  viewIndex(view) {
+    const last = this.r.doc.blocks.at(-1);
+    return view.end?.block_id === last.id && view.end.start === last.text.length
+      ? Math.floor((this.pages.length - 1) / this.count) * this.count : this.spreadFor(view.start);
+  }
+  *flowSegments(start=this.viewStart) {
+    const blocks=this.r.doc.blocks,from=start?blocks.findIndex(b=>b.id===start.block_id):0;
     if(from<0)return;
     for(let i=from;i<blocks.length;i++) {
-      const block=blocks[i],start=i===from&&this.viewStart?this.viewStart.start:0;
-      if(i===from&&this.viewStart?.afterObject)continue;
-      if(start===block.text.length && !this.visualBlock(block)) {
-        if(i===from&&this.incomingCarry?.length)yield{block,start,end:start,carryOnly:true};
+      const block=blocks[i],at=i===from&&start?start.start:0;
+      if(i===from&&start?.afterObject)continue;
+      if(at===block.text.length && !this.visualBlock(block)) {
+        if(i===from&&this.incomingCarry?.length)yield{block,start:at,end:at,carryOnly:true};
         continue;
       }
-      yield{block,start,end:block.text.length};
+      yield{block,start:at,end:block.text.length};
     }
   }
-  *buildPages() {
+  *buildPages(from) {
     const height = this.height;
     let page = [],
       used = 0;
@@ -1335,7 +1623,7 @@ export class ReadingPages {
       }
       return measured;
     }.bind(this);
-    for (const segment of this.flowSegments()) {
+    for (const segment of this.flowSegments(from)) {
       if (segment.pages) {
         if (page.length) yield page;
         yield* segment.pages;
@@ -1433,6 +1721,27 @@ export class ReadingPages {
     }
     if (page.length) yield page;
   }
+  resolveRatioAnchor(anchor) {
+    if (!anchor || typeof anchor.ratio !== "number" || !(anchor.ratio > 0) || !(this.length > 0)) {
+      return null;
+    }
+    const blocks = this.r.doc?.blocks || [];
+    if (!blocks.length) return null;
+    const target = Math.min(this.length - 1, Math.floor(anchor.ratio * this.length));
+    let chosen = blocks[0];
+    for (const block of blocks) {
+      const base = this.offsets?.get(block.id) ?? 0;
+      if (base <= target) chosen = block;
+      else break;
+    }
+    const base = this.offsets?.get(chosen.id) ?? 0;
+    let start = Math.max(0, Math.min(Math.max(0, chosen.text.length - 1), target - base));
+    if (start > 0 && chosen.text.length > start) {
+      const ws = chosen.text.lastIndexOf(" ", start);
+      start = ws >= 0 ? ws + 1 : 0;
+    }
+    return this.r.anchorFor(chosen.id, start, start);
+  }
   validAnchor(anchor) {
     if (this.r.doc.pdf && anchor?.pdf_source) {
       const block = this.r.pdfAnchorBlock(anchor);
@@ -1529,17 +1838,45 @@ export class ReadingPages {
       progress,
     };
   }
+  pageCountCacheKey() {
+    return `${this.r.doc.id}:${this.r.doc.version}:${this.annotationRevision}:${this.geometryIdentity || ""}`;
+  }
+  cachedPageCount() {
+    const map = local.get("wr-page-counts", null);
+    const val = map?.[this.pageCountCacheKey()];
+    return Number.isInteger(val) && val > 0 ? val : null;
+  }
+  rememberPageCount(count) {
+    if (!Number.isInteger(count) || count <= 0 || !this.geometryIdentity) return;
+    const map = { ...(local.get("wr-page-counts", {}) || {}) };
+    const key = this.pageCountCacheKey();
+    delete map[key];
+    map[key] = count;
+    const keys = Object.keys(map);
+    if (keys.length > 40) {
+      for (const old of keys.slice(0, keys.length - 40)) delete map[old];
+    }
+    local.set("wr-page-counts", map);
+  }
   navigationUI({geometry = true} = {}) {
     const total = this.pages.length,
       last = Math.min(total, this.index + this.count);
     const pos = this.position();
     const pdfNav = this.pdfNavigation(total, last, pos);
+    const prefix = this.r.doc.chapter && !this.r.doc.pdf ? "本章 " : "";
+    const pageSpan = `${this.index + 1}${last > this.index + 1 ? "–" + last : ""}`;
+    const cachedTotal = !this.complete ? this.cachedPageCount() : null;
     $("#reading-page-total").textContent = pdfNav
       ? pdfNav.label
-      : `${this.r.doc.chapter && !this.r.doc.pdf ? "本章 " : ""}${this.index + 1}${last > this.index + 1 ? "–" + last : ""} / ${total}${this.complete ? "" : "+"}`;
+      : this.complete
+        ? `${prefix}${pageSpan} / ${total}`
+        : cachedTotal && cachedTotal >= last
+          ? `${prefix}${pageSpan} / ${cachedTotal}`
+          : `${prefix}第 ${pageSpan} 页`;
     const end = $("#reading-end");
     const pdf = this.r.doc.pdf;
-    const atWholeEnd = !pdf || pdf.end_page >= pdf.page_count;
+    const hasNextChapter = Boolean(this.neighbor?.(1));
+    const atWholeEnd = (!pdf || pdf.end_page >= pdf.page_count) && !hasNextChapter;
     end.hidden = !this.atDocumentEnd() || !atWholeEnd;
     end.textContent = "结束阅读 →";
     const root = $(".reader");
@@ -1625,14 +1962,23 @@ export class ReadingPages {
     return true;
   }
   beginTurn(direction, clientY, force = false, { allowOpenCard = false } = {}) {
-    if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement)) return null;
-    // A canonical reflow that already owns the document must finish first.
-    // Pending (not-yet-started) work is safe: this turn freezes the current
-    // presentation and either disposes it on commit or resumes it on cancel.
-    if(this.wordReflow.flushing)return null;
-    const setup = this.painter.collectPerformance ? { enteredAt: performance.now(), inputEvents: [] } : null;
-    if ((!force && !this.canGrab(false, { allowOpenCard })) || this.animating || this.displayPending || this.painter.scene)
+    this.lastBeginTurnReason = "";
+    if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement)) {
+      this.lastBeginTurnReason = "blocked";
       return null;
+    }
+    // Repagination behind a retained spread is safe: this turn freezes the
+    // current presentation and the flow pauses until it ends. Without one, the
+    // page numbers this turn relies on are the ones being redone.
+    if(this.wordReflow.flushing && !this.annotationLayout && !this.presentedView) {
+      this.lastBeginTurnReason = "busy";
+      return null;
+    }
+    const setup = this.painter.collectPerformance ? { enteredAt: performance.now(), inputEvents: [] } : null;
+    if ((!force && !this.canGrab(false, { allowOpenCard })) || this.animating || this.displayPending || this.painter.scene) {
+      this.lastBeginTurnReason = "busy";
+      return null;
+    }
     // A preview is reversible. Assistance expires only when a new view commits.
     const presented=this.presentationOutside(direction);
     const currentView=presented===null?null:this.currentPresentation();
@@ -1642,11 +1988,14 @@ export class ReadingPages {
     const target = presented!==null ? this.index+direction*this.count : this.index > 0
       ? Math.max(0, this.index + direction * this.count)
       : this.index + direction * this.count;
-    if (presented===null && !this.complete && target + this.count > this.pages.length) return null;
     const outside=presented===null
-      ? target < 0 || target >= this.pages.length : presented;
-    const boundary = outside && this.complete ? this.rangeNeighbor(direction) : null;
+      ? target < 0 || (this.complete && target >= this.pages.length) : presented;
+    // The page exists but is still being laid out: the turn starts now and
+    // follows once it is ready.
+    const awaiting=presented===null && !this.complete && target >= 0 && target + this.count > this.pages.length;
+    let boundary = outside ? this.rangeNeighbor(direction) : null;
     if (outside && !boundary) {
+      this.lastBeginTurnReason = "boundary";
       if (this.r.doc.pdf && this.complete && !this.rangeRetrying)
         void this.retryBoundaryTurn(direction, clientY, force, allowOpenCard);
       return null;
@@ -1704,7 +2053,10 @@ export class ReadingPages {
       preview.finalized=true;
       complete=complete && valid() && this.isCurrent(turnTxn.ticket);
       this.painter.record(complete, reason, preview.requested, preview.settle, preview.setup);
+      cancelAnimationFrame(preview.raf);
+      preview.raf = 0;
       clearTimeout(preview.timeout);
+      clearTimeout(preview.confirmTimer);
       clearTimeout(preview.loadingTimer);
       if (boundary) this.recordBoundary(preview, complete, reason);
       clearTimeout(preview.settleTimer);
@@ -1780,7 +2132,7 @@ export class ReadingPages {
       if (!valid()) return;
       if (setup && setup.inputEvents.length < 128)
         setup.inputEvents.push({ kind: "release", handledAt: performance.now(), complete, reason });
-      if (boundary && !complete && !preview.ready) {
+      if ((boundary || preview.awaiting) && !complete && !preview.ready) {
         done(false, reason);
         return;
       }
@@ -1889,6 +2241,7 @@ export class ReadingPages {
           ? elements[1].getBoundingClientRect().left -
             elements[0].getBoundingClientRect().right
           : 0),
+      width: leaf.width,
       height: leaf.height,
       update: (p, dy, inputAt, catchUp = false) => {
         if (!valid() || preview.release) return;
@@ -1946,7 +2299,7 @@ export class ReadingPages {
     preview.session = session;
     const motionOff = local.get("page-motion", "curl") === "off" ||
       matchMedia("(prefers-reduced-motion: reduce)").matches || this.painter.failed;
-    if (!boundary && motionOff && presented===null) { preview.ready = true; return session; }
+    if (!boundary && !awaiting && motionOff && presented===null) { preview.ready = true; return session; }
     const leaves = elements.map(el => {
       const box = el.getBoundingClientRect();
       return { x: box.left - rect.left, y: 0, width: box.width, height: box.height };
@@ -1982,7 +2335,8 @@ export class ReadingPages {
       if (!canAttach()) return;
       if (setup) setup.incomingStartedAt = performance.now();
       const frontIndex = currentSource.index + (direction > 0 ? this.count - 1 : 0),
-        backIndex = index + (direction < 0 ? this.count - 1 : 0);
+        backSource = this.count === 1 ? currentSource : source,
+        backIndex = this.count === 1 ? frontIndex : index + (direction < 0 ? this.count - 1 : 0);
       const faces = this.count === 1
         ? [{ source, index, x: leaves[0].x }]
         : direction > 0
@@ -1993,7 +2347,7 @@ export class ReadingPages {
       if (setup) setup.incomingReadyAt = performance.now();
       if (motionOff) { ready(null, null); return; }
       this.painter.pendingTextures = [...new Set([
-        this.painter.key(frontIndex,currentSource), this.painter.key(backIndex, source),
+        this.painter.key(frontIndex,currentSource), this.painter.key(backIndex, backSource),
         ...faces.map(face => this.painter.key(face.index, face.source)),
       ])];
       this.painter.wasWarm = this.painter.pendingTextures.every(key => this.painter.cache.has(key));
@@ -2002,34 +2356,61 @@ export class ReadingPages {
         ready(null, null);
       }, 1200);
       const [front, back, ...staticTextures] = await Promise.all([
-        this.painter.prepare(frontIndex,currentSource), this.painter.prepare(backIndex, source),
+        this.painter.prepare(frontIndex,currentSource), this.painter.prepare(backIndex, backSource),
         ...faces.map(face => this.painter.prepare(face.index, face.source)),
       ]);
       if (setup) setup.texturesReadyAt = performance.now();
       if (!canAttach()) return;
-      if (boundary && (!front || !back || staticTextures.some(texture => !texture)) && !this.painter.failed)
-        throw new Error("相邻页面图像尚未准备");
       ready(front, back, faces.map((face, i) => ({ x: face.x, texture: staticTextures[i] })));
     };
-    if (boundary) {
+    const noticeWhenSlow = text => {
       preview.loadingTimer = setTimeout(() => {
-        if (valid() && !preview.ready) this.r.status("正在准备相邻页面，当前阅读位置保留…", {notice: true});
-      }, 700);
+        if (valid() && !preview.ready) this.r.status(text, {notice: true});
+      }, RANGE_NOTICE_MS);
+    };
+    const openBoundary = async () => {
+      const place = this.r.doc.pdf ? "相邻页面" : direction > 0 ? "下一章" : "上一章";
+      noticeWhenSlow(`正在打开${place}…`);
       preview.timeout = setTimeout(() => {
         if (!valid()) return;
         done(false, "range-timeout");
-        this.r.status("相邻页面暂未准备好，当前页面已保留。再次翻页可重试。", {error: true});
-      }, 15000);
-      this.prepareRange(direction).then(source => {
+        this.r.status(`${place}还没准备好，请再翻一次`, {error: true});
+      }, RANGE_TIMEOUT_MS);
+      while (valid()) {
+        try {
+          const source = await this.prepareRange(direction, {turning: true});
+          if (!valid()) return;
+          preview.destination = source;
+          preview.preparedAt = performance.now();
+          return await prepare(source, source.index);
+        } catch (error) {
+          if (!valid()) return;
+          // The preparation this turn joined was replaced, or had been hanging
+          // since before the turn. The turn keeps its own deadline.
+          if (error.name === "AbortError" || error.name === "TimeoutError") continue;
+          console.warn("Cannot open the neighbouring chapter", error);
+          preview.failure = error.message;
+          done(false, "range-error");
+          this.r.status("相邻页面未能加载，当前页面已保留；再次翻页可重试。", {error: true});
+        }
+      }
+    };
+    if (boundary) void openBoundary();
+    else if (awaiting) {
+      noticeWhenSlow("正在排版下一页…");
+      preview.awaiting = (async () => {
+        while (valid() && !this.complete && target + this.count > this.pages.length)
+          await new Promise(resolve => this.waiters.push(resolve));
+        preview.awaiting = null;
+      })();
+      void preview.awaiting.then(() => {
         if (!valid()) return;
-        preview.destination = source;
-        preview.preparedAt = performance.now();
-        return prepare(source, source.index);
-      }).catch(error => {
-        if (!valid()) return;
-        preview.failure = error.name === "AbortError" ? "请求已中止或超时" : error.message;
-        done(false, "range-error");
-        this.r.status(`相邻页面未能加载，当前页面已保留；再次翻页可重试。${error.name === "AbortError" ? "" : " " + error.message}`, {error: true});
+        if (target < this.pages.length) return prepare(this, target);
+        boundary = preview.boundary = this.rangeNeighbor(direction);
+        if (boundary) return openBoundary();
+        done(false, "document-end");
+        if (this.r.doc.pdf) void this.retryBoundaryTurn(direction, clientY, force, allowOpenCard);
+        else this.edgeNotice(direction);
       });
     } else if(presented!==null) {
       (async()=>{
@@ -2064,7 +2445,7 @@ export class ReadingPages {
     if (!allowOpenCard && this.r.popElement) return false;
     if (allowOpenCard && this.r.popElement) this.r.closePop();
     const intent=this.navigation;
-    if (this.wordReflow.pendingLayout || this.wordReflow.flushing) await this.wordReflow.flush();
+    await this.awaitUnownedReflow();
     if (this.r.scope.signal.aborted || (!allowOpenCard && this.r.popElement) || intent !== this.navigation) return false;
     if (
       this.displayPending ||
@@ -2075,7 +2456,9 @@ export class ReadingPages {
       return false;
     const navigation = ++this.navigation,
       generation = this.generation;
-    while (!this.complete && index + this.count > this.pages.length) {
+    const step = animate && Math.abs(index - this.index) === this.count && $("#translation-pane").hidden;
+    // An animated step waits inside the turn itself, where it can be cancelled.
+    while (!step && !this.complete && !this.annotationLayout && !this.presentedView && index + this.count > this.pages.length) {
       await new Promise((resolve) => this.waiters.push(resolve));
       if (
         navigation !== this.navigation ||
@@ -2085,12 +2468,10 @@ export class ReadingPages {
       )
         return false;
     }
-    if ((index >= this.pages.length && !this.annotationLayout && !this.presentedView) || (!allowOpenCard && this.r.popElement) || this.r.scope.signal.aborted) return false;
-    if (
-      animate &&
-      Math.abs(index - this.index) === this.count &&
-      $("#translation-pane").hidden
-    ) {
+    if (animate && this.complete && index >= this.pages.length && index > this.index &&
+        !this.annotationLayout && !this.presentedView) return this.adjacent(1, reason, { allowOpenCard });
+    if ((!step && index >= this.pages.length && !this.annotationLayout && !this.presentedView) || (!allowOpenCard && this.r.popElement) || this.r.scope.signal.aborted) return false;
+    if (step) {
       const rect = $("#article").getBoundingClientRect(),
         session = this.beginTurn(
           Math.sign(index - this.index),

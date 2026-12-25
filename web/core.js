@@ -1,6 +1,7 @@
 export const $ = (q, root = document) => root.querySelector(q);
 export const $$ = (q, root = document) => [...root.querySelectorAll(q)];
-export const storagePlace = () => window.wiseReaderDesktop?.nativeTrackpad ? "本机" : "此浏览器";
+export const storagePlace = () =>
+  window.easySinkHost ? "手机" : window.wiseReaderDesktop?.nativeTrackpad ? "本机" : "此浏览器";
 export const e = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -19,6 +20,14 @@ export async function api(
   { method = "GET", body, signal, keepalive = false, cache } = {},
 ) {
   const observer = evidenceObserver;
+  if (method === "GET" && body === undefined && !observer && window.__wrPrefetch && Object.hasOwn(window.__wrPrefetch, path)) {
+    const prefetched = window.__wrPrefetch[path];
+    delete window.__wrPrefetch[path];
+    try {
+      const hit = await prefetched;
+      if (hit !== null && !signal?.aborted) return hit;
+    } catch { /* fall through to live fetch */ }
+  }
   let capture = null;
   try { capture = observer?.begin(path, method, body); } catch { /* optional */ }
   const options = { method, signal, credentials: "same-origin", keepalive, ...(cache ? { cache } : {}) };
@@ -117,6 +126,20 @@ export function setToastEnabled(enabled) {
   );
 }
 
+const STUDY_TAB_TURN_KEY = "study-tab-turn";
+export const studyTabTurnEnabled = () => {
+  const saved = local.get(STUDY_TAB_TURN_KEY, null);
+  if (typeof saved === "boolean") return saved;
+  return !(window.matchMedia?.("(max-width: 959px)")?.matches ?? false);
+};
+export function setStudyTabTurnEnabled(enabled) {
+  const next = Boolean(enabled);
+  local.set(STUDY_TAB_TURN_KEY, next);
+  window.dispatchEvent(
+    new CustomEvent("wr:tab-turn-pref-change", { detail: { enabled: next } }),
+  );
+}
+
 const DEV_TOOLS_KEY = "dev-tools";
 export const devToolsEnabled = () => local.get(DEV_TOOLS_KEY, false) === true;
 export function syncDevTools() {
@@ -197,6 +220,12 @@ function bindToastHover(el) {
   });
 }
 
+export function haptic(kind = "tick") {
+  if (typeof window.easySinkHost?.haptic === "function") {
+    window.easySinkHost.haptic(kind);
+  }
+}
+
 export function toast(message, actionOrOptions) {
   const el = $("#toast");
   if (!el) return;
@@ -211,14 +240,22 @@ export function toast(message, actionOrOptions) {
       ? opts
       : null);
   const isError = Boolean(opts.error);
-  const isForce = Boolean(opts.force);
+  const isUndo = Boolean(opts.undo) || action?.label === "撤销";
+  const isForce = Boolean(opts.force) || isUndo;
   if (!isError && !isForce && !toastEnabled()) return;
 
   clearTimeout(toastTimer);
   toastTimer = 0;
   const duration =
-    typeof opts.duration === "number" ? opts.duration : action ? 3500 : 2000;
+    typeof opts.duration === "number"
+      ? opts.duration
+      : isUndo
+        ? 4500
+        : action
+          ? 3500
+          : 2000;
   el.dataset.toastKind = isError ? "error" : "info";
+  el.classList.toggle("is-wide", Boolean(opts.wide));
   const text = document.createElement("span");
   text.className = "toast-message";
   text.textContent = message;
