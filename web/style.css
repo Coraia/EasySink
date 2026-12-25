@@ -1229,12 +1229,25 @@ body.reading #app {
   position: fixed;
   z-index: 70;
   width: min(340px, calc(100vw - 28px));
-  background: var(--paper);
+  background: rgba(255, 254, 250, var(--word-card-alpha, 0.94));
+  -webkit-backdrop-filter: blur(var(--word-card-blur, 5px));
+  backdrop-filter: blur(var(--word-card-blur, 5px));
   color: var(--ink);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 22px;
   box-shadow: 0 14px 50px #0002;
+}
+:root[data-theme="sepia"] .annotation-pop {
+  background: rgba(248, 238, 219, var(--word-card-alpha, 0.94));
+}
+:root[data-theme="night"] .annotation-pop {
+  background: rgba(35, 43, 39, var(--word-card-alpha, 0.94));
+}
+@media (min-width: 960px) and (pointer: fine) {
+  .mobile-only-setting {
+    display: none;
+  }
 }
 .annotation-pop h3 {
   font-family: Georgia, serif;
@@ -4291,17 +4304,17 @@ dialog.reader-ending {
 }
 @media (max-width: 650px) {
 }
-html[data-host-platform="android"] .study-header {
+html[data-mobile-host="true"] .study-header {
   padding-top: var(--safe-top);
 }
-html[data-host-platform="android"] .top {
+html[data-mobile-host="true"] .top {
   height: calc(58px + var(--safe-top));
   padding-top: var(--safe-top);
 }
-html[data-host-platform="android"] .study-shell {
+html[data-mobile-host="true"] .study-shell {
   padding-bottom: calc(14px + var(--safe-bottom));
 }
-html[data-host-platform="android"] .annotation-pop {
+html[data-mobile-host="true"] .annotation-pop {
   position: fixed !important;
   left: 10px !important;
   right: 10px !important;
@@ -4318,10 +4331,10 @@ html[data-host-platform="android"] .annotation-pop {
   backdrop-filter: blur(var(--word-card-blur, 5px));
   box-shadow: 0 12px 36px rgba(24, 20, 14, 0.2);
 }
-html[data-host-platform="android"][data-theme="sepia"] .annotation-pop {
+html[data-mobile-host="true"][data-theme="sepia"] .annotation-pop {
   background: rgba(248, 238, 219, var(--word-card-alpha, 0.74));
 }
-html[data-host-platform="android"][data-theme="night"] .annotation-pop {
+html[data-mobile-host="true"][data-theme="night"] .annotation-pop {
   background: rgba(35, 43, 39, var(--word-card-alpha, 0.76));
   border-color: rgba(187, 216, 173, 0.2);
 }
@@ -4401,7 +4414,7 @@ html[data-host-platform="android"][data-theme="night"] .annotation-pop {
     border-color: rgba(187, 216, 173, 0.2);
   }
 }
-html[data-host-platform="android"] .annotation-pop button {
+html[data-mobile-host="true"] .annotation-pop button {
   min-height: 38px;
 }
 
@@ -4493,7 +4506,7 @@ html[data-host-platform="android"] .annotation-pop button {
 }
 
 /* ---- Dialogs become bottom sheets on the phone ---- */
-html[data-host-platform="android"] dialog {
+html[data-mobile-host="true"] dialog {
   position: fixed;
   inset: auto 0 0 0;
   margin: 0;
@@ -4505,24 +4518,24 @@ html[data-host-platform="android"] dialog {
   border-bottom: 0;
   padding: 22px 18px calc(18px + var(--safe-bottom));
 }
-html[data-host-platform="android"] dialog.import-dialog {
+html[data-mobile-host="true"] dialog.import-dialog {
   width: 100%;
 }
-html[data-host-platform="android"] dialog .import-actions,
-html[data-host-platform="android"] dialog .row {
+html[data-mobile-host="true"] dialog .import-actions,
+html[data-mobile-host="true"] dialog .row {
   min-width: 0;
 }
-html[data-host-platform="android"] .import-actions {
+html[data-mobile-host="true"] .import-actions {
   flex-wrap: wrap;
 }
-html[data-host-platform="android"] .import-actions .save-state {
+html[data-mobile-host="true"] .import-actions .save-state {
   flex: 1 1 100%;
   order: 3;
   text-align: center;
   margin-top: 6px;
   font-size: 12px;
 }
-html[data-host-platform="android"] .import-entry textarea {
+html[data-mobile-host="true"] .import-entry textarea {
   min-height: 96px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -5254,7 +5267,7 @@ html[data-host-platform="android"] .import-entry textarea {
 .selection-handles.is-touching .selection-handle { pointer-events: none; }
 /* Touch selection belongs to the app; native handles and toolbar stay away. */
 .reader[data-pointer="touch"] #article :is([data-block], [data-block] *),
-html[data-host-platform="android"] #article :is([data-block], [data-block] *) {
+html[data-mobile-host="true"] #article :is([data-block], [data-block] *) {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;

@@ -23,11 +23,11 @@ from launch_policy import PROFILES
 
 ROOT = Path(__file__).resolve().parents[2]
 ICON = ROOT / "desktop/Assets/EasySink.icns"
-VERSION = "1.3.0"
-BUILD = "40"
+VERSION = "1.5.3"
+BUILD = "54"
 RELEASE_STATUS = (
-    "Whole-book search, buffered book translation, grammar analysis, continued reading across PDF ranges, "
-    "and improved pagination and annotation reflow."
+    "Public-domain book sources, EPUB footnotes, instant chapter handoff, unified anchored cards, "
+    "5-icon symmetric reader bar, quiet reading feedback, and translucent word cards."
 )
 PDFJS_ROOT = ROOT / "web/vendor/pdfjs-6.4.299"
 PDFJS_MANIFEST = PDFJS_ROOT / "SOURCE.json"
@@ -112,6 +112,11 @@ def source_files():
     bible_data = ROOT / "src/wise_reader/bible_data"
     for pattern in ("*.sqlite3", "*.txt"):
         yield from sorted(bible_data.glob(pattern))
+    package_data = ROOT / "src/wise_reader/data"
+    if package_data.is_dir():
+        for source in sorted(package_data.rglob("*")):
+            if source.is_file() and not source.name.startswith("."):
+                yield source
     for source in sorted((ROOT / "web").rglob("*")):
         relative = source.relative_to(ROOT / "web")
         if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):

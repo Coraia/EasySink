@@ -12,9 +12,17 @@ let activeSpeech = null;
 let themeObserver = null;
 
 export function getHostPlatform() {
-  if (window.easySinkHost) return "android";
+  if (window.easySinkHost) {
+    return window.easySinkHost.platform === "ios" ? "ios" : "android";
+  }
+  if (window.webkit?.messageHandlers?.easySinkHost) return "ios";
   if (window.wiseReaderDesktop) return "macos";
   return "web";
+}
+
+export function isMobileHost() {
+  const platform = getHostPlatform();
+  return platform === "android" || platform === "ios";
 }
 
 export function hasHostSpeech() {
@@ -125,9 +133,11 @@ function openSharedImport(ctx, payload) {
 
 export function installHostBridge(ctx) {
   const platform = getHostPlatform();
+  const mobile = platform === "android" || platform === "ios";
   document.documentElement.dataset.hostPlatform = platform;
+  document.documentElement.dataset.mobileHost = mobile ? "true" : "false";
 
-  if (platform === "android") {
+  if (mobile && window.easySinkHost) {
     try {
       const initial = window.easySinkHost.getInsets?.();
       if (initial) applyInsets(JSON.parse(initial));
@@ -229,7 +239,7 @@ export function installHostBridge(ctx) {
 
   window.__easySinkReceiveShare = (payload) => openSharedImport(ctx, payload);
 
-  if (platform === "android" && typeof window.easySinkHost.consumePendingShare === "function") {
+  if (mobile && typeof window.easySinkHost?.consumePendingShare === "function") {
     queueMicrotask(() => {
       try {
         const raw = window.easySinkHost.consumePendingShare();

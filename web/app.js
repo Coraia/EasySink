@@ -19,7 +19,7 @@ import {
 } from "./core.js";
 import { PluginHost } from "./plugin-host.js";
 import { installReadingSpaces } from "./reading-spaces.js";
-import { getHostPlatform, installHostBridge, syncHostImmersive } from "./host-bridge.js";
+import { getHostPlatform, isMobileHost, installHostBridge, syncHostImmersive } from "./host-bridge.js";
 import { aiReadingReturn, forgetAIReadingReturn } from "./ai-setup-guard.js";
 import { renderStudyNow } from "./study-now.js";
 import { mountSettingsBook } from "./study-book-shell.js";
@@ -58,7 +58,7 @@ const loadReader = async () => {
 };
 let trackpadInstalled = false;
 const ensureTrackpad = async () => {
-  if (trackpadInstalled || getHostPlatform() === "android") return;
+  if (trackpadInstalled || isMobileHost()) return;
   trackpadInstalled = true;
   const { installReadingTrackpad } = await import("./reading-trackpad.js");
   installReadingTrackpad(ctx);
@@ -547,7 +547,7 @@ function importText(initial = null) {
     : saved;
   const d = openDialog(
     "把内容放进来",
-    `<form id="paste-form" class="stack unified-import"><div id="book-source-search-slot"></div><div class="import-or-divider" id="import-or-divider" hidden><span>或导入本地文件 · 网页链接 · 粘贴英文</span></div><div id="import-entry" class="import-entry"><textarea id="paste-text" rows="${getHostPlatform() === "android" ? 4 : 7}" required aria-label="粘贴网页链接或文字" placeholder="${getHostPlatform() === "android" ? "粘贴网页链接或文字，或点下方选择文件" : "粘贴网页链接或文字，也可以把文件拖到这里"}">${e(draft.text)}</textarea><div class="import-entry-footer"><span id="import-supported">粘贴英文文字</span><span id="import-file-slot"></span></div></div><div id="import-detected" class="import-detected" role="status" aria-live="polite"><strong id="import-detected-title">等待内容</strong><span id="import-detected-copy">系统会自动识别链接、文字或文件；只有需要选择时才会继续询问。</span></div><div id="import-extension"></div><div id="import-text-options" hidden><label for="paste-title">标题（可选）</label><input id="paste-title" placeholder="给这篇阅读起个名字" value="${e(draft.title)}"></div><div class="import-actions"><button id="import-clear" type="button">清除</button><span class="save-state" id="paste-state">草稿保留在${storagePlace()}</span><button id="import-continue" class="primary" type="submit" disabled>继续</button></div></form>`,
+    `<form id="paste-form" class="stack unified-import"><div id="book-source-search-slot"></div><div class="import-or-divider" id="import-or-divider" hidden><span>或导入本地文件 · 网页链接 · 粘贴英文</span></div><div id="import-entry" class="import-entry"><textarea id="paste-text" rows="${isMobileHost() ? 4 : 7}" required aria-label="粘贴网页链接或文字" placeholder="${isMobileHost() ? "粘贴网页链接或文字，或点下方选择文件" : "粘贴网页链接或文字，也可以把文件拖到这里"}">${e(draft.text)}</textarea><div class="import-entry-footer"><span id="import-supported">粘贴英文文字</span><span id="import-file-slot"></span></div></div><div id="import-detected" class="import-detected" role="status" aria-live="polite"><strong id="import-detected-title">等待内容</strong><span id="import-detected-copy">系统会自动识别链接、文字或文件；只有需要选择时才会继续询问。</span></div><div id="import-extension"></div><div id="import-text-options" hidden><label for="paste-title">标题（可选）</label><input id="paste-title" placeholder="给这篇阅读起个名字" value="${e(draft.title)}"></div><div class="import-actions"><button id="import-clear" type="button">清除</button><span class="save-state" id="paste-state">草稿保留在${storagePlace()}</span><button id="import-continue" class="primary" type="submit" disabled>继续</button></div></form>`,
   );
   d.classList.add("import-dialog");
   if (initial?.searchQuery) d.dataset.searchQuery = String(initial.searchQuery);
@@ -718,7 +718,7 @@ async function renderProfile(scope, container = ctx.root, { openSources = false 
     )
     .join(
       "",
-    )}${![0, 2, 4, 8].includes(p.density) ? `<option selected value="${p.density}">${p.density} 处</option>` : ""}</select></div><div class="setting-row setting-row-range"><div><strong>词卡背景透明度</strong><p>调节阅读时词卡的通透程度，方便看清背后正文与词注动画。</p></div><div class="setting-range-wrap"><div class="setting-range-meta"><span>通透</span><strong id="word-card-opacity-val">${wordCardOpacity()}%</strong><span>实色</span></div><input type="range" id="word-card-opacity" min="50" max="100" step="2" value="${wordCardOpacity()}" aria-label="词卡背景透明度"></div></div><div class="setting-row"><div><strong>重复解释</strong><p>同一个词在一篇文章中再次出现时，仍显示解释。</p></div><input class="switch" type="checkbox" id="repeat" aria-label="重复解释" ${p.repeat ? "checked" : ""}></div><div class="setting-row"><div><strong>表达与文化注释</strong><p>${p.l1_available ? "已连接 AI，在阅读时主动请求上下文解释与语法分析。" : "常用表达可离线解释；上下文解释与语法分析需配置 AI 后主动请求。"}</p></div><input class="switch" type="checkbox" id="l1-enabled" aria-label="表达与文化注释" ${p.l1_enabled ? "checked" : ""}></div><div class="setting-row"><div><strong>阅读新手指引</strong><p>在阅读页面中按场景轻提示翻页、菜单、上滑消散词注与长按选字；关闭后不再弹出，重新打开可从头体验。</p></div><input class="switch" type="checkbox" id="reader-guides-enabled" data-reader-guides-toggle aria-label="阅读新手指引" ${!p.guides_v2_completed ? "checked" : ""}></div><div class="setting-row"><div><strong>切换栏目翻页动效</strong><p>切换底部或侧边书房栏目时播放纸页翻动动画；关闭则立即直切。</p></div><input class="switch" type="checkbox" id="study-tab-turn-enabled" data-tab-turn-toggle aria-label="切换栏目翻页动效" ${studyTabTurnEnabled() ? "checked" : ""}></div></section><section class="card"><div class="row between"><h2>需要加强的领域</h2><button class="text-button" id="clear-focus-domains" ${focusDomains.size ? "" : "disabled"}>清空选择</button></div><p class="muted">选择你希望加强理解的领域，在当前辅助密度内优先显示相关解释。未选择时使用默认辅助；取消或清空即可恢复。</p><div class="chips" id="domains">${Object.entries(
+    )}${![0, 2, 4, 8].includes(p.density) ? `<option selected value="${p.density}">${p.density} 处</option>` : ""}</select></div><div class="setting-row setting-row-range"><div><strong>词卡背景透明度</strong><p>调节阅读时词卡的通透程度，方便看清背后正文与词注动画。</p></div><div class="setting-range-wrap"><div class="setting-range-meta"><span>通透</span><strong id="word-card-opacity-val">${wordCardOpacity()}%</strong><span>实色</span></div><input type="range" id="word-card-opacity" min="50" max="100" step="2" value="${wordCardOpacity()}" aria-label="词卡背景透明度"></div></div><div class="setting-row"><div><strong>重复解释</strong><p>同一个词在一篇文章中再次出现时，仍显示解释。</p></div><input class="switch" type="checkbox" id="repeat" aria-label="重复解释" ${p.repeat ? "checked" : ""}></div><div class="setting-row"><div><strong>表达与文化注释</strong><p>${p.l1_available ? "已连接 AI，在阅读时主动请求上下文解释与语法分析。" : "常用表达可离线解释；上下文解释与语法分析需配置 AI 后主动请求。"}</p></div><input class="switch" type="checkbox" id="l1-enabled" aria-label="表达与文化注释" ${p.l1_enabled ? "checked" : ""}></div><div class="setting-row mobile-only-setting"><div><strong>阅读新手指引</strong><p>在阅读页面中按场景轻提示翻页、菜单、上滑消散词注与长按选字；关闭后不再弹出，重新打开可从头体验。</p></div><input class="switch" type="checkbox" id="reader-guides-enabled" data-reader-guides-toggle aria-label="阅读新手指引" ${!p.guides_v2_completed ? "checked" : ""}></div><div class="setting-row"><div><strong>切换栏目翻页动效</strong><p>切换底部或侧边书房栏目时播放纸页翻动动画；关闭则立即直切。</p></div><input class="switch" type="checkbox" id="study-tab-turn-enabled" data-tab-turn-toggle aria-label="切换栏目翻页动效" ${studyTabTurnEnabled() ? "checked" : ""}></div></section><section class="card"><div class="row between"><h2>需要加强的领域</h2><button class="text-button" id="clear-focus-domains" ${focusDomains.size ? "" : "disabled"}>清空选择</button></div><p class="muted">选择你希望加强理解的领域，在当前辅助密度内优先显示相关解释。未选择时使用默认辅助；取消或清空即可恢复。</p><div class="chips" id="domains">${Object.entries(
     p.domain_catalog,
   )
     .map(
@@ -1041,7 +1041,7 @@ function isCompactViewport() {
 function syncTopSearchForRoute(routeId) {
   const searchInput = $("#shelf-search");
   if (!searchInput) return;
-  const compact = isCompactViewport() || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) || getHostPlatform() === "android";
+  const compact = isCompactViewport() || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) || isMobileHost();
   const placeholders = compact
     ? {
         now: "搜书名、作者或发现好书…",

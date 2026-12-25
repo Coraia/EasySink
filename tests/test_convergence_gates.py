@@ -485,7 +485,7 @@ def test_anti_blue_flash_static_enforcers():
     # 1) Global CSS suppresses WebView tap highlight, native focus ring on touch, and native article/card selection.
     assert "-webkit-tap-highlight-color: transparent !important;" in style_css
     assert ":focus:not(:focus-visible)" in style_css
-    assert 'html[data-host-platform="android"] #article :is([data-block], [data-block] *)' in style_css
+    assert 'html[data-mobile-host="true"] #article :is([data-block], [data-block] *)' in style_css
     assert ".annotation-pop," in style_css
 
     # 2) Android Theme.EasySink overrides ALL system highlight attributes so MIUI/HyperOS/AppCompat blue never leaks.
