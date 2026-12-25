@@ -4629,6 +4629,7 @@ body:has(.study-stage) {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.3;
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 .m-shelf-badge.is-reading {
@@ -5388,6 +5389,7 @@ body:has(.study-stage) {
   inset: 0;
   z-index: 260;
   background: rgba(24, 20, 15, 0.48);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;

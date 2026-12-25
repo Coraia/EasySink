@@ -1,6 +1,7 @@
 import AVFoundation
 import Security
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 private struct BootSpec: Decodable {
@@ -8,22 +9,30 @@ private struct BootSpec: Decodable {
     let port: Int
     let cookie_name: String
     let python: String
+    let restarted: Bool?
 }
 
 final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, AVSpeechSynthesizerDelegate {
     private static let prefsThemeKey = "easysink_ios_theme"
     private static let bridgeHandlerName = "easySinkHost"
+    private static let snapshotFilename = "home_snapshot.png"
+    private static let maxHostLogs = 120
 
     private let bootStart = CACurrentMediaTime()
     private var webView: WKWebView!
     private var splashView: UIView!
-    private var splashStatusLabel: UILabel!
+    private var splashStatusLabel: UILabel?
     private var splashDismissed = false
 
     private var backendOrigin: String?
     private var sessionToken: String = ""
+    private var pageReady = false
     private var currentStatusBarStyle: UIStatusBarStyle = .darkContent
     private var immersiveActive = false
+    private var pendingShareJSON: String?
+
+    private let hostLogLock = NSLock()
+    private var hostLogs: [String] = []
 
     private let synthesizer = AVSpeechSynthesizer()
     private var activeSpeechId: String?
@@ -40,9 +49,14 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         immersiveActive
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         synthesizer.delegate = self
+        configureAudioSession()
 
         let savedTheme = UserDefaults.standard.string(forKey: Self.prefsThemeKey) ?? "paper"
         applyThemePalette(theme: savedTheme)
@@ -50,11 +64,47 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         setupWebView()
         setupSplashOverlay(theme: savedTheme)
         startEmbeddedBackend()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         pushInsetsToWeb()
+    }
+
+    private func recordHostLog(_ level: String, _ message: String) {
+        let ts = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(ts)] [\(level)] \(message)"
+        NSLog("[EasySink-iOS] %@", line)
+        hostLogLock.lock()
+        hostLogs.append(line)
+        if hostLogs.count > Self.maxHostLogs {
+            hostLogs.removeFirst(hostLogs.count - Self.maxHostLogs)
+        }
+        let joined = hostLogs.joined(separator: "\n")
+        hostLogLock.unlock()
+
+        if pageReady, let encoded = try? JSONEncoder().encode(joined), let jsStr = String(data: encoded, encoding: .utf8) {
+            DispatchQueue.main.async { [weak self] in
+                self?.webView?.evaluateJavaScript("window.__easySinkSetHostLogs?.(\(jsStr));", completionHandler: nil)
+            }
+        }
+    }
+
+    private func configureAudioSession() {
+        // Ensure word pronunciation & TTS play reliably even when the iPhone mute switch is engaged.
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        } catch {
+            recordHostLog("WARN", "AVAudioSession category failed: \(error.localizedDescription)")
+        }
     }
 
     private func themeHex(_ theme: String) -> String {
@@ -75,11 +125,16 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         setNeedsStatusBarAppearanceUpdate()
     }
 
+    private func snapshotFileURL() -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        return caches.appendingPathComponent(Self.snapshotFilename)
+    }
+
     private func setupWebView() {
         let contentController = WKUserContentController()
         contentController.add(self, name: Self.bridgeHandlerName)
 
-        // Inject window.easySinkHost at document start so web/host-bridge.js sees identical API to Android.
+        // Inject window.easySinkHost at document start with full Android/iOS parity.
         let bridgeScriptSource = """
         (function() {
           const post = (method, args) => {
@@ -88,7 +143,11 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
             } catch (_) {}
           };
           let cachedInsets = { top: 0, bottom: 0, left: 0, right: 0 };
+          let cachedHostLogs = "";
+          let pendingShare = "";
           window.__easySinkSetCachedInsets = (obj) => { cachedInsets = obj || cachedInsets; };
+          window.__easySinkSetHostLogs = (txt) => { cachedHostLogs = String(txt || ""); };
+          window.__easySinkQueueShare = (jsonStr) => { pendingShare = String(jsonStr || ""); };
           window.easySinkHost = {
             platform: "ios",
             getInsets() { return JSON.stringify(cachedInsets); },
@@ -98,8 +157,12 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
             speak(id, text, lang, rate) { post("speak", { id: String(id), text: String(text), lang: String(lang || "en-US"), rate: Number(rate || 1) }); },
             stopSpeech() { post("stopSpeech", {}); },
             notifyFirstPaintReady() { post("notifyFirstPaintReady", {}); },
-            saveHomeSnapshot(theme, docId) { post("saveHomeSnapshot", { theme: String(theme || "paper"), docId: String(docId || "") }); },
-            consumePendingShare() { return ""; }
+            captureHomeSnapshot(docId, theme) { post("captureHomeSnapshot", { docId: String(docId || ""), theme: String(theme || "paper") }); },
+            invalidateHomeSnapshot() { post("invalidateHomeSnapshot", {}); },
+            copyTextToClipboard(label, text) { post("copyTextToClipboard", { label: String(label || ""), text: String(text || "") }); return true; },
+            shareDiagnosticLog(filename, text) { post("shareDiagnosticLog", { filename: String(filename || "easysink-diag.json"), text: String(text || "") }); return true; },
+            getDiagnosticLogs() { return cachedHostLogs; },
+            consumePendingShare() { const v = pendingShare; pendingShare = ""; return v; }
           };
         })();
         """
@@ -118,6 +181,7 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.allowsBackForwardNavigationGestures = false
+        wv.allowsLinkPreview = false
         wv.isOpaque = true
         wv.backgroundColor = view.backgroundColor
         wv.scrollView.backgroundColor = view.backgroundColor
@@ -138,39 +202,49 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.backgroundColor = UIColor(hex: themeHex(theme)) ?? .systemBackground
 
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        // Prefer instant last-home visual snapshot on launch #2+ (0ms warm paper).
+        if let snapData = try? Data(contentsOf: snapshotFileURL()),
+           let image = UIImage(data: snapData) {
+            let iv = UIImageView(image: image)
+            iv.frame = overlay.bounds
+            iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            iv.contentMode = .scaleAspectFill
+            overlay.addSubview(iv)
+        } else {
+            let stack = UIStackView()
+            stack.axis = .vertical
+            stack.alignment = .center
+            stack.spacing = 12
+            stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = UILabel()
-        title.text = "EasySink"
-        title.font = UIFont(name: "Georgia", size: 28) ?? UIFont.systemFont(ofSize: 28, weight: .medium)
-        title.textColor = (theme == "night") ? UIColor(hex: "#E7EADF") : UIColor(hex: "#282F2A")
+            let title = UILabel()
+            title.text = "EasySink"
+            title.font = UIFont(name: "Georgia", size: 28) ?? UIFont.systemFont(ofSize: 28, weight: .medium)
+            title.textColor = (theme == "night") ? UIColor(hex: "#E7EADF") : UIColor(hex: "#282F2A")
 
-        let status = UILabel()
-        status.text = "正在打开本地书房…"
-        status.font = UIFont.systemFont(ofSize: 13)
-        status.textColor = (theme == "night") ? UIColor(hex: "#ACB7AC") : UIColor(hex: "#687168")
+            let status = UILabel()
+            status.text = "正在打开本地书房…"
+            status.font = UIFont.systemFont(ofSize: 13)
+            status.textColor = (theme == "night") ? UIColor(hex: "#ACB7AC") : UIColor(hex: "#687168")
 
-        stack.addArrangedSubview(title)
-        stack.addArrangedSubview(status)
-        overlay.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
-        ])
+            stack.addArrangedSubview(title)
+            stack.addArrangedSubview(status)
+            overlay.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            ])
+            self.splashStatusLabel = status
+        }
 
         view.addSubview(overlay)
         self.splashView = overlay
-        self.splashStatusLabel = status
     }
 
     private func dismissSplash() {
         guard !splashDismissed else { return }
         splashDismissed = true
-        UIView.animate(withDuration: 0.18, animations: {
+        UIView.animate(withDuration: 0.16, animations: {
             self.splashView.alpha = 0
         }, completion: { _ in
             self.splashView.isHidden = true
@@ -209,24 +283,38 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
                 }
                 let spec = try JSONDecoder().decode(BootSpec.self, from: data)
                 let elapsedMs = Int((CACurrentMediaTime() - self.bootStart) * 1000)
-                NSLog("[EasySink-iOS] EASYSINK_BACKEND_READY url=%@ python=%@ elapsed_ms=%d", spec.url, spec.python, elapsedMs)
+                self.recordHostLog("INFO", "EASYSINK_BACKEND_READY url=\(spec.url) python=\(spec.python) elapsed_ms=\(elapsedMs)")
                 DispatchQueue.main.async {
-                    self.loadBackend(spec: spec, token: token)
+                    self.loadBackend(spec: spec, token: token, preservingHash: nil)
                 }
             } catch {
-                NSLog("[EasySink-iOS] Backend startup failed: %@", error.localizedDescription)
+                self.recordHostLog("ERROR", "Backend startup failed: \(error.localizedDescription)")
                 DispatchQueue.main.async {
-                    self.splashStatusLabel.text = "启动失败：\(error.localizedDescription)"
-                    self.splashStatusLabel.numberOfLines = 0
-                    self.splashStatusLabel.textAlignment = .center
+                    if self.splashStatusLabel == nil {
+                        let lbl = UILabel()
+                        lbl.translatesAutoresizingMaskIntoConstraints = false
+                        lbl.font = UIFont.systemFont(ofSize: 13)
+                        lbl.textColor = .label
+                        lbl.numberOfLines = 0
+                        lbl.textAlignment = .center
+                        self.splashView.addSubview(lbl)
+                        NSLayoutConstraint.activate([
+                            lbl.leadingAnchor.constraint(equalTo: self.splashView.leadingAnchor, constant: 24),
+                            lbl.trailingAnchor.constraint(equalTo: self.splashView.trailingAnchor, constant: -24),
+                            lbl.centerYAnchor.constraint(equalTo: self.splashView.centerYAnchor),
+                        ])
+                        self.splashStatusLabel = lbl
+                    }
+                    self.splashStatusLabel?.text = "启动失败：\(error.localizedDescription)"
                 }
             }
         }
     }
 
-    private func loadBackend(spec: BootSpec, token: String) {
+    private func loadBackend(spec: BootSpec, token: String, preservingHash: String?) {
         self.backendOrigin = spec.url
-        guard let url = URL(string: spec.url) else { return }
+        let suffix = (preservingHash?.isEmpty == false) ? preservingHash! : ""
+        guard let url = URL(string: spec.url + "/" + suffix) else { return }
 
         let cookieProps: [HTTPCookiePropertyKey: Any] = [
             .domain: "127.0.0.1",
@@ -246,6 +334,62 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         }
     }
 
+    @objc private func handleWillEnterForeground() {
+        guard backendOrigin != nil else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let raw = try EasySinkPythonBridge.ensureBackendAlive()
+                guard let data = raw.data(using: .utf8),
+                      let spec = try? JSONDecoder().decode(BootSpec.self, from: data) else { return }
+                if spec.restarted == true {
+                    self.recordHostLog("INFO", "Recovered loopback server on \(spec.url)")
+                    DispatchQueue.main.async {
+                        self.webView.evaluateJavaScript("location.hash || ''") { result, _ in
+                            let hash = result as? String
+                            self.loadBackend(spec: spec, token: self.sessionToken, preservingHash: hash)
+                        }
+                    }
+                }
+            } catch {
+                self.recordHostLog("WARN", "Foreground health check failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - Incoming File Import (Files / AirDrop / Share Sheet)
+
+    func handleIncomingFileURL(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        guard let bytes = try? Data(contentsOf: url), !bytes.isEmpty else {
+            recordHostLog("WARN", "Unable to read shared file: \(url.lastPathComponent)")
+            return
+        }
+        let filename = url.lastPathComponent
+        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let payload: [String: String] = [
+            "filename": filename,
+            "mimeType": mimeType,
+            "base64": bytes.base64EncodedString(),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: data, encoding: .utf8) else { return }
+
+        pendingShareJSON = jsonStr
+        recordHostLog("INFO", "Queued incoming file share: \(filename) (\(bytes.count) bytes)")
+        flushPendingShareIfReady()
+    }
+
+    private func flushPendingShareIfReady() {
+        guard pageReady, let raw = pendingShareJSON else { return }
+        pendingShareJSON = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript("window.__easySinkReceiveShare?.(\(raw));", completionHandler: nil)
+        }
+    }
+
     private func pushInsetsToWeb() {
         guard webView != nil else { return }
         let insets = view.safeAreaInsets
@@ -257,12 +401,28 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageReady = true
         pushInsetsToWeb()
+        hostLogLock.lock()
+        let joined = hostLogs.joined(separator: "\n")
+        hostLogLock.unlock()
+        if let encoded = try? JSONEncoder().encode(joined), let jsStr = String(data: encoded, encoding: .utf8) {
+            webView.evaluateJavaScript("window.__easySinkSetHostLogs?.(\(jsStr));", completionHandler: nil)
+        }
+        flushPendingShareIfReady()
+
         let elapsedMs = Int((CACurrentMediaTime() - bootStart) * 1000)
-        NSLog("[EasySink-iOS] EASYSINK_PAGE_READY elapsed_ms=%d", elapsedMs)
+        recordHostLog("INFO", "EASYSINK_PAGE_READY elapsed_ms=\(elapsedMs)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             self?.dismissSplash()
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        recordHostLog("WARN", "WKWebView WebContent process terminated; recovering")
+        pageReady = false
+        handleWillEnterForeground()
+        webView.reload()
     }
 
     func webView(
@@ -315,11 +475,24 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
             setNeedsStatusBarAppearanceUpdate()
             setNeedsUpdateOfHomeIndicatorAutoHidden()
 
-        case "saveHomeSnapshot":
-            if let theme = args["theme"] as? String, !theme.isEmpty {
-                UserDefaults.standard.set(theme, forKey: Self.prefsThemeKey)
-                applyThemePalette(theme: theme)
+        case "captureHomeSnapshot":
+            let theme = (args["theme"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "paper"
+            UserDefaults.standard.set(theme, forKey: Self.prefsThemeKey)
+            applyThemePalette(theme: theme)
+            captureInstantSnapshot()
+
+        case "invalidateHomeSnapshot":
+            try? FileManager.default.removeItem(at: snapshotFileURL())
+
+        case "copyTextToClipboard":
+            if let text = args["text"] as? String {
+                UIPasteboard.general.string = text
             }
+
+        case "shareDiagnosticLog":
+            let filename = (args["filename"] as? String) ?? "easysink-diagnostics.json"
+            let text = (args["text"] as? String) ?? ""
+            presentDiagnosticShareSheet(filename: filename, text: text)
 
         case "haptic":
             let kind = args["kind"] as? String ?? "light"
@@ -347,10 +520,39 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         }
     }
 
+    private func captureInstantSnapshot() {
+        let cfg = WKSnapshotConfiguration()
+        cfg.afterScreenUpdates = false
+        webView.takeSnapshot(with: cfg) { [weak self] image, _ in
+            guard let self, let image, let png = image.pngData() else { return }
+            let target = self.snapshotFileURL()
+            DispatchQueue.global(qos: .utility).async {
+                try? png.write(to: target, options: .atomic)
+            }
+        }
+    }
+
+    private func presentDiagnosticShareSheet(filename: String, text: String) {
+        let safeName = filename.replacingOccurrences(of: "/", with: "_")
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+        do {
+            try text.write(to: tmpURL, atomically: true, encoding: .utf8)
+            let vc = UIActivityViewController(activityItems: [tmpURL], applicationActivities: nil)
+            if let popover = vc.popoverPresentationController {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1)
+            }
+            present(vc, animated: true)
+        } catch {
+            recordHostLog("WARN", "Failed to share diagnostic log: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Native AVSpeechSynthesizer TTS
 
     private func startSpeech(id: String, text: String, lang: String, rate: Double) {
         stopSpeech()
+        try? AVAudioSession.sharedInstance().setActive(true)
         activeSpeechId = id
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: lang) ?? AVSpeechSynthesisVoice(language: "en-US")
@@ -386,7 +588,7 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechSynthesizer) {
         if let id = activeSpeechId {
             activeSpeechId = nil
             emitSpeechEvent(id: id, state: "cancelled")

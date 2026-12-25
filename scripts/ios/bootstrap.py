@@ -170,6 +170,7 @@ def generate_xcodeproj() -> Path:
 		AA0000030000000000000001 /* PythonBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* PythonBridge.m */; };
 		AA0000040000000000000001 /* Python.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Python.xcframework */; };
 		AA0000050000000000000001 /* Python.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Python.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AA0000060000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -195,6 +196,7 @@ def generate_xcodeproj() -> Path:
 		BB0000060000000000000001 /* Python.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Python.xcframework; path = Vendor/Python.xcframework; sourceTree = "<group>"; };
 		BB0000070000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000080000000000000001 /* ios_backend.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = Python/ios_backend.py; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000990000000000000001 /* EasySink.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EasySink.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -228,6 +230,7 @@ def generate_xcodeproj() -> Path:
 				BB0000030000000000000001 /* PythonBridge.m */,
 				BB0000050000000000000001 /* EasySink-Bridging-Header.h */,
 				BB0000070000000000000001 /* Info.plist */,
+				BB0000090000000000000001 /* Assets.xcassets */,
 				BB0000080000000000000001 /* ios_backend.py */,
 			);
 			path = EasySink;
@@ -310,6 +313,7 @@ def generate_xcodeproj() -> Path:
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA0000060000000000000001 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -388,6 +392,7 @@ def generate_xcodeproj() -> Path:
 		FF0000210000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1554;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -412,6 +417,7 @@ def generate_xcodeproj() -> Path:
 		FF0000220000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1554;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;

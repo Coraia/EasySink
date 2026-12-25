@@ -1563,6 +1563,7 @@ dialog {
 }
 dialog::backdrop {
   background: #18281f60;
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 .import-dialog {
@@ -3726,6 +3727,7 @@ dialog.reader-ending {
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 .reader-mode-fabs .reader-mode-toggle[aria-pressed="true"] {
@@ -4537,6 +4539,12 @@ html[data-mobile-host="true"] .import-actions .save-state {
 }
 html[data-mobile-host="true"] .import-entry textarea {
   min-height: 96px;
+}
+html[data-host-platform="ios"] {
+  -webkit-text-size-adjust: 100%;
+}
+html[data-host-platform="ios"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
+  font-size: max(16px, 1em) !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .page-leaf .paragraph-actions {

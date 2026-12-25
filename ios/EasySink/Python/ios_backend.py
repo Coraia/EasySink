@@ -70,20 +70,95 @@ class _SessionGuard:
         await self.app(scope, receive, protected_send)
 
 
-def _bind_loopback_socket() -> tuple[socket.socket, int]:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(64)
-    sock.setblocking(False)
-    return sock, int(sock.getsockname()[1])
+def _bind_loopback_socket(preferred_port: int = 0) -> tuple[socket.socket, int]:
+    for port_try in ([preferred_port, 0] if preferred_port else [0]):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port_try))
+            sock.listen(64)
+            sock.setblocking(False)
+            return sock, int(sock.getsockname()[1])
+        except OSError:
+            sock.close()
+    raise OSError("Failed to bind loopback socket on 127.0.0.1")
+
+
+def _probe_port(port: int, timeout: float = 0.6) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _launch_uvicorn(preferred_port: int = 0) -> dict[str, object]:
+    data_path = Path(str(_STATE["user_data_dir"])).resolve()
+    token = str(_STATE["token"])
+
+    import uvicorn
+    from wise_reader.app import create_app
+    from wise_reader.settings import Settings
+
+    sock, port = _bind_loopback_socket(preferred_port)
+    authority = f"127.0.0.1:{port}"
+    cookie_name = f"wr_ios_{port}"
+    asgi_app = _SessionGuard(create_app(Settings.desktop(data_path)), authority, token, cookie_name)
+
+    config = uvicorn.Config(
+        asgi_app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        access_log=False,
+        lifespan="on",
+        http="h11",
+        ws="none",
+    )
+    server = uvicorn.Server(config)
+    server.install_signal_handlers = lambda: None
+
+    error_box: list[BaseException] = []
+
+    def _serve() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(server.serve(sockets=[sock]))
+        except BaseException as exc:
+            error_box.append(exc)
+        finally:
+            loop.close()
+
+    thread = threading.Thread(target=_serve, name="easysink-ios-uvicorn", daemon=True)
+    thread.start()
+
+    deadline = monotonic() + 15.0
+    while not server.started and not error_box and monotonic() < deadline:
+        threading.Event().wait(0.03)
+
+    if error_box:
+        raise error_box[0]
+    if not server.started:
+        raise RuntimeError("Embedded iOS backend failed to start within 15s")
+
+    info = {
+        "url": f"http://{authority}",
+        "port": port,
+        "cookie_name": cookie_name,
+        "python": sys.version.split()[0],
+    }
+    _STATE["server"] = server
+    _STATE["thread"] = thread
+    _STATE["info"] = info
+    return info
 
 
 def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str) -> str:
     """Start the embedded uvicorn/FastAPI server once and return boot metadata as JSON."""
     with _LOCK:
         existing = _STATE.get("info")
-        if existing is not None:
+        if existing is not None and _probe_port(int(existing["port"])):
             return json.dumps(existing)
 
         root_path = Path(app_root).resolve()
@@ -111,59 +186,32 @@ def start_backend(app_root: str, user_data_dir: str, dict_dir: str, token: str) 
             pass
         tempfile.tempdir = str(data_path / "tmp")
 
-        import uvicorn
-        from wise_reader.app import create_app
-        from wise_reader.settings import Settings
+        _STATE["app_root"] = str(root_path)
+        _STATE["user_data_dir"] = str(data_path)
+        _STATE["dict_dir"] = str(lexicon_path)
+        _STATE["token"] = token
 
-        sock, port = _bind_loopback_socket()
-        authority = f"127.0.0.1:{port}"
-        cookie_name = f"wr_ios_{port}"
-        asgi_app = _SessionGuard(create_app(Settings.desktop(data_path)), authority, token, cookie_name)
-
-        config = uvicorn.Config(
-            asgi_app,
-            host="127.0.0.1",
-            port=port,
-            log_level="warning",
-            access_log=False,
-            lifespan="on",
-            http="h11",
-            ws="none",
-        )
-        server = uvicorn.Server(config)
-        server.install_signal_handlers = lambda: None
-
-        error_box: list[BaseException] = []
-
-        def _serve() -> None:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                loop.run_until_complete(server.serve(sockets=[sock]))
-            except BaseException as exc:
-                error_box.append(exc)
-            finally:
-                loop.close()
-
-        thread = threading.Thread(target=_serve, name="easysink-ios-uvicorn", daemon=True)
-        thread.start()
-
-        deadline = monotonic() + 15.0
-        while not server.started and not error_box and monotonic() < deadline:
-            threading.Event().wait(0.03)
-
-        if error_box:
-            raise error_box[0]
-        if not server.started:
-            raise RuntimeError("Embedded iOS backend failed to start within 15s")
-
-        info = {
-            "url": f"http://{authority}",
-            "port": port,
-            "cookie_name": cookie_name,
-            "python": sys.version.split()[0],
-        }
-        _STATE["server"] = server
-        _STATE["thread"] = thread
-        _STATE["info"] = info
+        info = _launch_uvicorn(preferred_port=0)
         return json.dumps(info)
+
+
+def ensure_backend_alive() -> str:
+    """Verify the loopback server survived iOS background suspension; restart cleanly if needed."""
+    with _LOCK:
+        existing = _STATE.get("info")
+        if existing is None:
+            raise RuntimeError("Backend not started yet")
+        prev_port = int(existing["port"])
+        thread = _STATE.get("thread")
+        if isinstance(thread, threading.Thread) and thread.is_alive() and _probe_port(prev_port):
+            return json.dumps({**existing, "restarted": False})
+
+        old_server = _STATE.get("server")
+        if old_server is not None:
+            try:
+                old_server.should_exit = True
+            except Exception:
+                pass
+        print(f"[easysink-ios] Recovering suspended loopback server (prev_port={prev_port})", flush=True)
+        info = _launch_uvicorn(preferred_port=prev_port)
+        return json.dumps({**info, "restarted": True})

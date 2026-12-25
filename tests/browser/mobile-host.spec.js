@@ -91,3 +91,52 @@ test("Android HostBridge handles safe-area insets, volume turns, back stack, sha
   // Back #3 on home returns false (exit prompt)
   expect(await page.evaluate(() => window.__easySinkHandleBack())).toBe(false);
 });
+
+test("iOS HostBridge activates data-mobile-host, safe-area insets, non-zooming inputs, and share import", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => {
+    const calls = { theme: [], speech: [], snapshot: 0 };
+    window.__iosCalls = calls;
+    window.easySinkHost = {
+      platform: "ios",
+      getInsets: () => JSON.stringify({ top: 59, bottom: 34, left: 0, right: 0 }),
+      setThemeColor: (bg, light) => calls.theme.push({ bg, light }),
+      setImmersive: () => {},
+      haptic: () => {},
+      speak: (id, text, lang, rate) => {
+        calls.speech.push({ id, text, lang, rate });
+        setTimeout(() => window.__easySinkSpeechEvent?.(id, "done", ""), 20);
+      },
+      stopSpeech: () => {},
+      notifyFirstPaintReady: () => {},
+      captureHomeSnapshot: () => { calls.snapshot += 1; },
+      invalidateHomeSnapshot: () => {},
+      copyTextToClipboard: () => true,
+      shareDiagnosticLog: () => true,
+      getDiagnosticLogs: () => "[INFO] ios-ready",
+      consumePendingShare: () => "",
+    };
+  });
+
+  await page.goto("/#/");
+  await expect(page.locator("html")).toHaveAttribute("data-host-platform", "ios");
+  await expect(page.locator("html")).toHaveAttribute("data-mobile-host", "true");
+  const insets = await page.evaluate(() => ({
+    top: getComputedStyle(document.documentElement).getPropertyValue("--host-inset-top").trim(),
+    bottom: getComputedStyle(document.documentElement).getPropertyValue("--host-inset-bottom").trim(),
+    searchFontPx: parseFloat(getComputedStyle(document.querySelector("#shelf-search")).fontSize),
+  }));
+  expect(insets.top).toBe("59px");
+  expect(insets.bottom).toBe("34px");
+  expect(insets.searchFontPx, "iOS inputs must be >=16px to prevent WKWebView auto-zoom").toBeGreaterThanOrEqual(16);
+
+  // Incoming iOS Share Sheet file payload opens unified import dialog cleanly.
+  await page.evaluate(() => {
+    window.__easySinkReceiveShare({
+      title: "iOS Shared Note",
+      text: "Perseverance turns obstacles into stepping stones.",
+    });
+  });
+  await expect(page.locator("dialog.import-dialog[open]")).toBeVisible();
+  await expect(page.locator("#paste-text")).toHaveValue("Perseverance turns obstacles into stepping stones.");
+});

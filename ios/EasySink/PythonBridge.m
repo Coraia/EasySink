@@ -175,4 +175,50 @@ static NSString *FetchPythonExceptionString(void) {
     }
 }
 
++ (nullable NSString *)ensureBackendAliveWithError:(NSError * _Nullable * _Nullable)error {
+    @synchronized(self) {
+        if (!gPythonInitialized) {
+            if (error) {
+                *error = EasySinkPythonError(@"Python runtime not initialized");
+            }
+            return nil;
+        }
+
+        PyGILState_STATE gil = PyGILState_Ensure();
+        NSString *jsonResult = nil;
+        NSError *callError = nil;
+
+        PyObject *mod = PyImport_ImportModule("ios_backend");
+        if (!mod) {
+            callError = EasySinkPythonError(FetchPythonExceptionString());
+        } else {
+            PyObject *fn = PyObject_GetAttrString(mod, "ensure_backend_alive");
+            if (!fn || !PyCallable_Check(fn)) {
+                callError = EasySinkPythonError(@"ios_backend.ensure_backend_alive not callable");
+            } else {
+                PyObject *ret = PyObject_CallNoArgs(fn);
+                if (!ret) {
+                    callError = EasySinkPythonError(FetchPythonExceptionString());
+                } else {
+                    const char *utf8 = PyUnicode_AsUTF8(ret);
+                    if (utf8) {
+                        jsonResult = [NSString stringWithUTF8String:utf8];
+                    } else {
+                        callError = EasySinkPythonError(@"ensure_backend_alive returned non-string");
+                    }
+                    Py_DECREF(ret);
+                }
+            }
+            Py_XDECREF(fn);
+            Py_DECREF(mod);
+        }
+
+        PyGILState_Release(gil);
+        if (callError && error) {
+            *error = callError;
+        }
+        return jsonResult;
+    }
+}
+
 @end

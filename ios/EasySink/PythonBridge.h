@@ -12,6 +12,10 @@ NS_ASSUME_NONNULL_BEGIN
                                         token:(NSString *)token
                                         error:(NSError * _Nullable * _Nullable)error;
 
+/// Verifies the local loopback backend is still reachable after iOS background suspension,
+/// restarting it transparently if iOS reclaimed the listening socket.
++ (nullable NSString *)ensureBackendAliveWithError:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END
