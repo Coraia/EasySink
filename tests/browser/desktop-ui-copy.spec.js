@@ -30,7 +30,6 @@ for (const desktop of [false, true]) {
     await read(page, doc.id);
     await tools(page, "appearance");
     await expect(page.locator("[data-density]")).toHaveText(labels);
-    await tools(page, "typography");
     await expect(page.locator("#type-state")).toHaveText(
       `调整后自动保存到${desktop ? "本机" : "此浏览器"}`,
     );

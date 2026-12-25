@@ -159,10 +159,10 @@ test("search, typography and tool toggle preserve original source and typed inpu
   await expect(page.locator(".search-hit").first()).toBeVisible();
   await page.locator("#find-text").press("f");
   await expect(page.locator("#find-text")).toHaveValue("attentionf");
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.locator("#type-size").fill("26");
   await expect(page.locator("#type-state")).toContainText("保存");
-  await page.locator("#tool-typography").click();
+  await page.locator("#tool-appearance").click();
   await expect(page.locator("#tool-panel")).toBeHidden();
   await expect(page.locator("#reader-chrome")).toBeVisible();
   await focus(page);
@@ -242,9 +242,8 @@ test("missing AI is explicit, legacy translations remain stored, exports downloa
   );
   await page.locator("[data-selection-action=translation]").click();
   expect((await result).status()).toBe(400);
-  await expect(page.getByRole("dialog", { name: "阅读中的文本 AI 设置" })).toBeVisible();
-  await expect(page.locator("#ai-text-status")).toContainText("未启用");
-  await page.getByRole("button", { name: "收起 AI 设置" }).click();
+  await expect(page.locator("#toast")).toContainText("使用「翻译」需要先配置文本 AI");
+  await expect(page.locator("#toast").getByRole("button", { name: "去配置 →" })).toBeVisible();
   await expect(page.locator("#translation-pane")).toBeHidden();
   await page.reload();
   expect(

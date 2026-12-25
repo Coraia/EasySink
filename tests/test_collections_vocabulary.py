@@ -90,29 +90,34 @@ def test_resurface_cadence_counts_available_items_and_keeps_manual_choice():
     with TestClient(create_app()) as c:
         url = "/api/collections/resurface"
         store = c.app.state.store
-        for n in range(1, 16):
+        for n in range(1, 6):
             doc = c.post("/api/documents", json={"title": str(n), "text": f"Hello world {n}."}).json()
             c.post("/api/collections", json={
                 "doc_id": doc["id"], "kind": "word", "anchor": _anchor(doc, 0, 0, 5),
             }).raise_for_status()
-            if n not in (1, 4, 5, 14, 15):
+            if n not in (1, 2, 5):
                 continue
-            interval = {1: 7, 4: 7, 5: 3, 14: 3, 15: 1}[n]
             pick = c.get(url).json()
-            assert pick["interval_days"] == interval
+            assert pick["interval_days"] == 1
+            assert pick["item"] is not None
             assert pick["item"] == c.get(url).json()["item"]
             if n == 1:
                 assert c.post(url, json={"action": "next"}).json()["item"] is None
                 assert c.get(url).json()["item"] == pick["item"]
-            for elapsed in (interval - 1, interval):
+            # Cross-day (Day 1 -> Day 2 -> Day 3): Home resurface must NEVER disappear into a 7-day blackout
+            prev_id = pick["item"]["id"]
+            for elapsed in (1, 2):
                 day = (date.today() - timedelta(days=elapsed)).isoformat()
                 store.execute("UPDATE wr_collection_resurface SET day=?", (day,))
-                store.execute("UPDATE wr_collection_seen SET last_day=? WHERE item_id=?", (day, pick["item"]["id"]))
+                store.execute("UPDATE wr_collection_seen SET last_day=? WHERE item_id=?", (day, prev_id))
                 result = c.get(url).json()
-                assert (result["item"] is not None) == (elapsed in (0, interval))
+                assert result["item"] is not None
+                if n > 1:
+                    assert result["item"]["id"] != prev_id
+                prev_id = result["item"]["id"]
         assert not c.post(url, json={"action": "hide"}).json()["enabled"]
         shown = c.post(url, json={"action": "show"}).json()
         other = c.post(url, json={"action": "next"}).json()
         assert other["item"] != shown["item"]
         assert c.get(url).json()["item"] == other["item"]
-        assert c.post(url, json={"action": "snooze"}).json()["interval_days"] == 3
+        assert c.post(url, json={"action": "snooze"}).json()["interval_days"] == 1

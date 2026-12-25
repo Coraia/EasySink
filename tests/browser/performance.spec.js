@@ -128,7 +128,7 @@ test("large EPUB opens before complete pagination; background work leaves select
   expect(result.complete).toBeGreaterThan(result.firstSource);
   // Reflow near the beginning while thousands of later fragments remain.
   // A late background batch must never reset the newly restored page.
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.locator("#type-size").fill("26");
   await page.getByRole("button", { name: "关闭侧栏" }).click();
   await goPage(page, (await pageIndex(page)) + 1);
@@ -214,7 +214,7 @@ test("late source restore survives reflow, bookmarks and reopen; leaving cancels
       childList: true,
     });
   });
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.locator("#type-size").fill("28");
   await page.getByRole("button", { name: "关闭侧栏" }).click();
   await expect(page.locator("#article")).toContainText("Destination marker 1", {

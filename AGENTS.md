@@ -42,6 +42,8 @@ When the same mistake happens twice (or the user corrects a pattern), do not mer
 | Core reading loop & backend invariants pass before merging | `npm run test:regression` (`scripts/regression.py`) |
 | No unnecessary defensive code or swallowed exceptions | Review + `.agents/skills/deslop`, `.agents/skills/code-quality-review` (promote recurring patterns to lint/tests) |
 | Frontend async paging/reflow uses one state machine + `AbortController` | Planned Step 4 refactor + Playwright core specs |
+| 手机界面不出现数据库字段或工程术语 | `tests/browser/phone-product-audit.spec.js` + `web/ui-labels.js` |
+| 移动端触控与词卡操作不出现系统蓝闪、选区回弹或整段背景闪屏 | `web/style.css` + `android/.../styles.xml` + `tests/test_convergence_gates.py` + `tests/browser/phone-product-audit.spec.js` |
 
 ## Data & Product Safety Invariants
 

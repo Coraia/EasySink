@@ -28,7 +28,7 @@ test("reading settings stay in a shallow bottom drawer and apply live", async ({
   await read(page, doc.id);
   const panel = page.locator("#tool-panel");
   await expect(panel).toBeHidden();
-  for (const id of ["appearance", "typography", "more"]) {
+  for (const id of ["appearance", "more"]) {
     await tools(page, id);
     await expect(panel).toHaveClass(/reading-drawer/);
     await panel.evaluate((el) =>
@@ -45,9 +45,6 @@ test("reading settings stay in a shallow bottom drawer and apply live", async ({
     if (id === "appearance") {
       await page.locator('[data-reader-theme="sepia"]').click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "sepia");
-      await expect(panel).toBeVisible();
-    }
-    if (id === "typography") {
       await page.locator("#type-size").fill("28");
       await page.locator("#type-size").dispatchEvent("input");
       await expect(page.locator("#type-state")).toHaveText("已自动保存 ✓");
@@ -62,10 +59,8 @@ test("reading settings stay in a shallow bottom drawer and apply live", async ({
       await expect(page.locator("#reader-actions button")).toHaveText([
         "目录",
         "笔记",
-        "收藏",
         "进度",
         "样式",
-        "字体",
         "更多",
       ]);
       await expect(
@@ -85,12 +80,18 @@ test("reading settings stay in a shallow bottom drawer and apply live", async ({
       ).toBeVisible();
     }
   }
+  // Unified "笔记 / 收藏" panel switches seamlessly between Notes and Collections tabs.
+  await tools(page, "notes");
+  await expect(panel.locator('[data-notes-tab="notes"]')).toHaveAttribute("aria-selected", "true");
+  await panel.locator('[data-notes-tab="collections"]').click();
+  await expect(panel.locator('[data-notes-tab="collections"]')).toHaveAttribute("aria-selected", "true");
+  await expect(panel.locator("#notes-collections-content")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await tools(page, "more");
   await page.locator("#chrome-dismiss").click({ position: { x: 20, y: 100 } });
   await expect(panel).toBeHidden();
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.getByRole("button", { name: "关闭侧栏", exact: true }).click();
   await expect(panel).toBeHidden();
   await tools(page, "outline");

@@ -167,7 +167,7 @@ test("pagination reconstructs long source exactly; source anchors survive layout
   await expect(
     page.locator(`[data-block="${d.blocks.at(-1).id}"]`),
   ).toBeVisible();
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.locator("#type-size").fill("28");
   await page.getByRole("button", { name: "关闭侧栏" }).click();
   await expect
@@ -484,7 +484,7 @@ test("late-page note and bookmark keep source offsets after density, font, viewp
   expect(marks[0].anchor.start).toBe(chosen.start);
   await density(page, 8);
   await expect(page.locator("#reader-save")).toHaveText("辅助偏好已自动保存");
-  await tools(page, "typography");
+  await tools(page, "appearance");
   await page.locator("#type-size").fill("28");
   await page.getByRole("button", { name: "关闭侧栏" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -513,19 +513,19 @@ test("late-page note and bookmark keep source offsets after density, font, viewp
   });
 });
 
-for (const { name, width, height, layout, columns } of [
+for (const { name, width, height, layout, grid } of [
   { name: "two-page", width: 1440, height: 900, layout: "double" },
   { name: "single-page", width: 1024, height: 800, layout: "single" },
-  { name: "phone", width: 390, height: 844, layout: "single", columns: 5 },
+  { name: "phone", width: 390, height: 844, layout: "single", grid: true },
   {
     name: "small phone",
     width: 320,
     height: 640,
     layout: "single",
-    columns: 4,
+    grid: true,
   },
 ]) {
-  test(`selection toolbar stays on one line in ${name}`, async ({
+  test(`selection toolbar shows every action at once in ${name}`, async ({
     page,
     request,
   }) => {
@@ -551,7 +551,7 @@ for (const { name, width, height, layout, columns } of [
 
     const toolbar = menu.getByRole("toolbar");
     const buttons = toolbar.getByRole("button");
-    await expect(buttons).toHaveCount(10);
+    await expect(buttons).toHaveCount(grid ? 8 : 10);
     const metrics = await toolbar.evaluate((el) => {
       const end = el.getBoundingClientRect().right;
       const boxes = Array.from(el.querySelectorAll("button"), (button) =>
@@ -565,23 +565,15 @@ for (const { name, width, height, layout, columns } of [
         ),
       };
     });
-    expect(metrics.rowCount).toBe(1);
-    expect(metrics.visibleCount).toBe(columns || 10);
+    expect(metrics.rowCount).toBe(grid ? 2 : 1);
+    expect(metrics.visibleCount).toBe(grid ? 8 : 10);
     const box = await menu.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(12);
     expect(box.x + box.width).toBeLessThanOrEqual(width - 12);
-    if (columns) {
-      expect(box.width).toBe(width - 24);
+    if (grid) {
+      expect(box.width).toBe(width - 28);
       expect(metrics.smallestTarget).toBeGreaterThanOrEqual(44);
-      await toolbar.hover();
-      await page.mouse.wheel(600, 0);
-      const close = toolbar.getByRole("button", { name: "取消选择" });
-      await expect(close).toBeInViewport();
-      await expect
-        .poll(() => toolbar.evaluate((el) => el.scrollLeft))
-        .toBeGreaterThan(0);
-      await page.mouse.wheel(-600, 0);
-      await expect.poll(() => toolbar.evaluate((el) => el.scrollLeft)).toBe(0);
+      expect(await toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     }
   });
 }

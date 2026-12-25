@@ -22,6 +22,8 @@ test("Android HostBridge handles safe-area insets, volume turns, back stack, sha
         calls.stopSpeech += 1;
       },
       consumePendingShare: () => "",
+      isOnboardingDone: () => true,
+      setOnboardingDone: () => {},
     };
   });
 
@@ -38,7 +40,7 @@ test("Android HostBridge handles safe-area insets, volume turns, back stack, sha
 
   await page.goto("/#/");
   await expect(page.locator("html")).toHaveAttribute("data-host-platform", "android");
-  await expect(page.locator("#shelf-search")).toHaveAttribute("placeholder", "搜索书房…");
+  await expect(page.locator("#shelf-search")).toHaveAttribute("placeholder", "搜书名、作者或发现好书…");
   const insetTop = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--host-inset-top").trim());
   expect(insetTop).toBe("32px");
 
@@ -81,13 +83,11 @@ test("Android HostBridge handles safe-area insets, volume turns, back stack, sha
   expect(await page.evaluate(() => window.__easySinkHandleBack())).toBe(true);
   await expect(page.locator(".annotation-pop")).toHaveCount(0);
 
-  // Back #2 exits reader back to bookshelf and clears immersive mode
-  expect(await page.evaluate(() => window.__easySinkHandleBack())).toBe(true);
-  await expect.poll(async () => page.evaluate(() => location.hash)).toBe("#/library");
-  await expect.poll(async () => page.evaluate(() => window.__mockHostCalls.immersive.at(-1))).toBe(false);
-
-  // Back #3 returns to study home; Back #4 returns false (exit prompt)
+  // Back #2 exits reader back to origin (#/) and clears immersive mode
   expect(await page.evaluate(() => window.__easySinkHandleBack())).toBe(true);
   await expect.poll(async () => page.evaluate(() => location.hash)).toBe("#/");
+  await expect.poll(async () => page.evaluate(() => window.__mockHostCalls.immersive.at(-1))).toBe(false);
+
+  // Back #3 on home returns false (exit prompt)
   expect(await page.evaluate(() => window.__easySinkHandleBack())).toBe(false);
 });

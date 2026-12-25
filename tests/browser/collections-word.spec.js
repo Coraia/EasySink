@@ -112,14 +112,19 @@ test("PDF usage feedback updates glosses without reloading the reader", async ({
     await mark("unaided");
     await intercepted;
     await close.click();
-    await goPage(page, start);
-    await expect(word("unaided")).toHaveCount(0);
+    await expect(page.locator(".annotation-pop")).toBeVisible();
+    await expect(page.locator(".collections-status")).toContainText("正在保存，完成后才能关闭或切换卡片");
   } finally {
     release();
   }
   const offPageResponse = await offPageSave;
   expect(offPageResponse.ok()).toBeTruthy();
   const {state: offPage} = await offPageResponse.json();
+  await expect(need).toHaveAttribute("aria-pressed", "true");
+  await close.click();
+  await expect(page.locator(".annotation-pop")).toHaveCount(0);
+  await goPage(page, start);
+  await expect(word("unaided")).toHaveCount(0);
   await goPage(page, end);
   await expect.poll(() => gloss("unaided")).toBe(offPage.preference_note);
 });

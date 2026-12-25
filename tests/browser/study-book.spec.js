@@ -81,7 +81,11 @@ test.describe("Book-within-a-Book Phase 1 Shell & A1-A6", () => {
     await expect(tabs).toHaveCount(6);
     const tabInfo = await tabs.evaluateAll((els) =>
       els.map((el) => ({
-        text: el.textContent.trim(),
+        // The handset-only label span is hidden on desktop; read the
+        // visible label only.
+        text: [
+          ...el.querySelectorAll(".study-tab-label"),
+        ].filter((l) => getComputedStyle(l).display !== "none")[0]?.textContent.trim() ?? "",
         href: el.getAttribute("href"),
         writingMode: getComputedStyle(el).writingMode,
       })),

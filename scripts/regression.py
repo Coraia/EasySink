@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 CORE_E2E_SPECS = [
     "tests/browser/word-popover.spec.js",
+    "tests/browser/card-switching.spec.js",
     "tests/browser/collections-word.spec.js",
     "tests/browser/importer.spec.js",
     "tests/browser/reader.spec.js",
@@ -23,6 +24,7 @@ CORE_E2E_SPECS = [
     "tests/browser/immersive-v3.spec.js",
     "tests/browser/feedback.spec.js",
     "tests/browser/reader-trackpad.spec.js",
+    "tests/browser/phone-product-audit.spec.js",
 ]
 
 
