@@ -45,3 +45,7 @@ export EXPANDED_CODE_SIGN_IDENTITY_NAME="${EXPANDED_CODE_SIGN_IDENTITY_NAME:-ad-
 source "$PROJECT_DIR/Vendor/Python.xcframework/build/utils.sh"
 install_python Vendor/Python.xcframework
 install_site_packages Vendor/Python.xcframework app_packages
+
+# Touch a declared output inside the .app bundle so Xcode always re-runs CodeSign
+# after incremental web/ or src/wise_reader/ updates.
+date -u +"%Y-%m-%dT%H:%M:%SZ" > "$APP_DEST/.bundle-stamp"

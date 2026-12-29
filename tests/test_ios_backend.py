@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import plistlib
 from pathlib import Path
 
 import httpx
@@ -94,3 +95,17 @@ def test_ios_backend_session_guard_and_recovery(tmp_path: Path, monkeypatch: pyt
         th = ios_backend._STATE.get("thread")
         if th is not None:
             th.join(timeout=5.0)
+
+
+def test_ios_info_plist_adopts_uiscene_lifecycle():
+    """iOS 27+ (SDK 27.2) traps apps at launch unless UIApplicationSceneManifest + SceneDelegate are configured."""
+    plist_path = REPO_ROOT / "ios" / "EasySink" / "Info.plist"
+    with plist_path.open("rb") as fh:
+        info = plistlib.load(fh)
+    manifest = info.get("UIApplicationSceneManifest")
+    assert isinstance(manifest, dict), "Info.plist must declare UIApplicationSceneManifest"
+    configs = manifest.get("UISceneConfigurations", {}).get("UIWindowSceneSessionRoleApplication", [])
+    assert configs and configs[0].get("UISceneDelegateClassName") == "$(PRODUCT_MODULE_NAME).SceneDelegate"
+    app_delegate = (REPO_ROOT / "ios" / "EasySink" / "AppDelegate.swift").read_text(encoding="utf-8")
+    assert "UIWindowSceneDelegate" in app_delegate
+    assert "UIWindow(windowScene:" in app_delegate

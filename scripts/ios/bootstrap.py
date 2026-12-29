@@ -330,6 +330,7 @@ def generate_xcodeproj() -> Path:
 			);
 			name = "Bundle EasySink Python & Web";
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/app/.bundle-stamp",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;

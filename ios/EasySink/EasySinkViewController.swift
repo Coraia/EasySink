@@ -49,10 +49,6 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         immersiveActive
     }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
     override func viewDidLoad() {
         super.viewDidLoad()
         synthesizer.delegate = self
@@ -64,13 +60,6 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         setupWebView()
         setupSplashOverlay(theme: savedTheme)
         startEmbeddedBackend()
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWillEnterForeground),
-            name: UIApplication.willEnterForegroundNotification,
-            object: nil
-        )
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -334,7 +323,7 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
         }
     }
 
-    @objc private func handleWillEnterForeground() {
+    func recoverBackendIfNeeded() {
         guard backendOrigin != nil else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
@@ -421,7 +410,7 @@ final class EasySinkViewController: UIViewController, WKNavigationDelegate, WKUI
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         recordHostLog("WARN", "WKWebView WebContent process terminated; recovering")
         pageReady = false
-        handleWillEnterForeground()
+        recoverBackendIfNeeded()
         webView.reload()
     }
 
