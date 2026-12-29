@@ -2950,6 +2950,24 @@ body:has(.study-stage) {
     gap: 20px;
   }
 
+  @media (max-height: 700px) {
+    .study-book-empty .study-empty-epigraph {
+      margin: 14px auto 4px;
+    }
+    .study-book-empty .study-page-right {
+      padding: 4px 18px 16px;
+    }
+    .study-book-empty .study-page-right::before {
+      margin: 2px auto 12px;
+    }
+    .study-book-empty .study-empty-right {
+      gap: 12px;
+    }
+    .study-book-empty .study-empty-invite {
+      padding: 12px 20px;
+    }
+  }
+
   .study-spine {
     display: none;
   }
